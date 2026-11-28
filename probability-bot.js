@@ -1,6 +1,7 @@
 'use strict';
 const { CalibratedBot, quote } = require('./calibrated-bot');
 const ProbabilityFeed = require('./probability-feed');
+const { extractFeatures, predictUp, chooseSide } = require('./directional-engine');
 const SIDES = ['UP', 'DOWN'], EPS = 1e-6;
 const STRATEGY = Object.freeze({
   id: 'invented-btc5m-profit-only-v3',
@@ -58,11 +59,36 @@ class ProbabilityBot extends CalibratedBot {
   constructor(options = {}) {
     super(options);
     this.feed = options.feed || new ProbabilityFeed({ now: this.now });
+    this.directionalModel = options.directionalModel || null;
+    this.directionalDataset = options.directionalDataset || null;
+    this.datasetResolving = false; this.nextDatasetResolution = 0; this.datasetError = null;
     this.referenceKey = null; this.tradeSequence = 0;
     for (const r of Object.values(this.records)) { r.decision = null; r.model = null; r.lastExitAt = 0; }
   }
   start() { this.feed.start(); super.start(); }
   stop() { this.feed.stop(); super.stop(); }
+  async tick() {
+    await super.tick();
+    void this.resolveDirectionalOutcomes().catch(error => { this.datasetError = error.message; });
+  }
+  async resolveDirectionalOutcomes() {
+    if (!this.directionalDataset || this.datasetResolving || this.now() < this.nextDatasetResolution) return;
+    this.nextDatasetResolution = this.now() + 15000;
+    this.datasetResolving = true;
+    try {
+      const pending = await this.directionalDataset.pendingMarkets(this.now());
+      for (const row of pending.slice(0, 20)) {
+        try {
+          const market = await this.data.getMarket(row.marketId);
+          if (String(market.id) !== String(row.marketId)) continue;
+          const winner = this.data.resolvedWinner(market);
+          if (!winner) continue;
+          await this.directionalDataset.recordOutcome({ marketId: row.marketId, windowStart: row.windowStart,
+            label: winner === 'UP' ? 1 : 0, winner, at: this.now() });
+        } catch (error) { this.datasetError = error.message; }
+      }
+    } finally { this.datasetResolving = false; }
+  }
   async refresh(tf, now) {
     await this.feed.refreshHistory();
     // The inherited refresh only discovers current BTC 5m, fetches/normalizes books,
@@ -104,6 +130,42 @@ class ProbabilityBot extends CalibratedBot {
   decide(r, action, reason, extra = {}) {
     r.status = reason; r.decision = { at: this.now(), action, reason, ...extra };
   }
+  updateDirectionalShadow(r, m, now, fees, held) {
+    const beatPrice = this.feed.reference?.start === m.start ? this.feed.reference.price : null;
+    const features = extractFeatures({ now, end: m.end, beatPrice, binance: this.feed.binance });
+    if (!features) {
+      r.ai = { status: 'WAITING_FOR_FEATURES', at: now, reason: 'Waiting for a complete, fresh feature window and market reference.' };
+      return;
+    }
+    if (this.directionalDataset) {
+      const elapsed = now - m.start, minute = Math.round(elapsed / 60000);
+      if (minute >= 1 && minute <= 4 && Math.abs(elapsed - minute * 60000) <= 15000
+        && r.directionalSampleMinute !== minute) {
+        r.directionalSampleMinute = minute;
+        void this.directionalDataset.recordSnapshot({ marketId: m.id, windowStart: m.start,
+          windowEnd: m.end, at: now, features }).catch(error => { this.datasetError = error.message; });
+      }
+    }
+    if (!this.directionalModel) {
+      r.ai = { status: 'COLLECTING_DATA', at: now, reason: 'No trained candidate model loaded; the current selector remains active.' };
+      return;
+    }
+    const probabilityUp = predictUp(this.directionalModel, features);
+    if (probabilityUp == null) {
+      r.ai = { status: 'MODEL_UNAVAILABLE', at: now, reason: 'Candidate model does not match the feature schema.' };
+      return;
+    }
+    const asks = Object.fromEntries(SIDES.map(side => [side,
+      this.fresh(r.quotes[side], m, side, now) ? r.quotes[side] : null]));
+    const choice = chooseSide({ probabilityUp, asks, fees, minEdge: STRATEGY.minEdge });
+    r.ai = {
+      status: 'SHADOW', at: now, probabilityUp, probabilityDown: 1 - probabilityUp,
+      action: held ? 'HOLD' : choice.action, side: held ? held.side : choice.side,
+      edge: held ? null : choice.edge,
+      reason: held ? 'Existing position held; candidate signal is observation only.' : choice.reason,
+      activeStrategyUnchanged: true,
+    };
+  }
   consider(tf, now) {
     const r = this.records[tf], m = r.market, a = this.accounts[tf];
     if (!m || now < m.start || now >= m.end || m.raw?.closed || m.raw?.acceptingOrders === false) {
@@ -121,6 +183,7 @@ class ProbabilityBot extends CalibratedBot {
         conservativeEdge: fresh && q.bestAsk != null && fair != null && validFees(f)
           ? lower - q.bestAsk - unitFee(q.bestAsk, f) : null, fresh: !!fresh }];
     }));
+    this.updateDirectionalShadow(r, m, now, f, held);
     if (held) {
       r.pending = null;
       this.managePosition(held, r, a, now, model);
@@ -271,7 +334,9 @@ class ProbabilityBot extends CalibratedBot {
     const state = super.snapshot();
     return { ...state, strategy: STRATEGY, feed: this.feed.snapshot(),
       model: this.records['5m'].model, risk: { budget: this.riskBudget(this.accounts['5m']),
-        ...Object.fromEntries(['entryCapitalPercent', 'openCostPercent', 'targetShares'].map(k => [k, STRATEGY[k]])) } };
+        ...Object.fromEntries(['entryCapitalPercent', 'openCostPercent', 'targetShares'].map(k => [k, STRATEGY[k]])) },
+      directionalLearning: { mode: this.directionalModel ? 'SHADOW' : 'DATA_COLLECTION',
+        snapshotLoggingEnabled: !!this.directionalDataset, error: this.datasetError } };
   }
 }
 ProbabilityBot.STRATEGY = STRATEGY;
