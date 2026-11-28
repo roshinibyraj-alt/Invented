@@ -50,7 +50,8 @@ test('production HTTP exposes the new paper strategy, scores and mobile dashboar
   assert.match(ui.nodes.get('sides').innerHTML, /65\.0%/);
   assert.match(ui.nodes.get('decision').innerHTML, /positive conservative edge/);
   assert.match(ui.nodes.get('value').innerHTML, /CHEAP/);
-  assert.match(ui.nodes.get('explain').innerHTML, /not a trained or calibrated classifier/);
+  assert.match(ui.nodes.get('explain').innerHTML, /candidate is shown in shadow only/);
+  assert.match(ui.nodes.get('directional').innerHTML, /not collecting samples/);
   assert.match(ui.nodes.get('feed').innerHTML, /not the official TWAP stream/);
   assert.match(ui.nodes.get('account').innerHTML, /1,500\.00/);
   assert.match(ui.nodes.get('chart').innerHTML, /<svg/);

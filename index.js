@@ -32,12 +32,24 @@ async function main() {
   const fs = require('node:fs');
   const path = require('node:path');
   const PaperLedgerStore = require('./paper-ledger-store');
+  const { DirectionalDatasetStore } = require('./directional-dataset');
   const ledgerPath = process.env.PAPER_LEDGER_PATH || null;
   const ledgerStore = ledgerPath ? new PaperLedgerStore(ledgerPath) : null;
   if (ledgerPath && !fs.existsSync(path.dirname(ledgerStore.filePath))) {
     throw new Error(`Paper-history storage is not mounted at ${path.dirname(ledgerStore.filePath)}.`);
   }
-  const bot = new Bot({ ledgerStore });
+  const datasetPath = process.env.DIRECTIONAL_DATASET_PATH
+    || (ledgerPath ? path.join(path.dirname(ledgerStore.filePath), 'directional-samples.jsonl') : null);
+  const directionalDataset = datasetPath ? new DirectionalDatasetStore(datasetPath) : null;
+  if (directionalDataset) await directionalDataset.ready;
+  const bundledModelPath = path.join(__dirname, 'models', 'directional-candidate.json');
+  const modelPath = process.env.DIRECTIONAL_MODEL_PATH
+    || (fs.existsSync(bundledModelPath) ? bundledModelPath : null);
+  const directionalModel = modelPath ? JSON.parse(fs.readFileSync(modelPath, 'utf8')) : null;
+  if (directionalModel && directionalModel.schema !== 'btc5m-direction-v1') {
+    throw new Error('The configured directional model uses an unsupported schema.');
+  }
+  const bot = new Bot({ ledgerStore, directionalDataset, directionalModel });
   const savedLedger = ledgerStore?.load() || PaperLedgerStore.decodeBootstrap(process.env.PAPER_LEDGER_BOOTSTRAP);
   await restoreOrResetLedger(bot, savedLedger, Bot.STRATEGY.id);
   await bot.flushLedger();

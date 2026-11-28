@@ -6,7 +6,9 @@
   "main": "index.js",
   "scripts": {
     "start": "node index.js",
-    "test": "node --test test/probability.test.js test/probability-server.test.js test/wick-market-data.test.js test/paper-ledger-store.test.js"
+    "test": "node --test test/probability.test.js test/probability-server.test.js test/wick-market-data.test.js test/paper-ledger-store.test.js test/directional-engine.test.js",
+    "backfill:directional": "node scripts/backfill-directional.js",
+    "backtest:directional": "node scripts/backtest-directional.js"
   },
   "engines": {
     "node": ">=22"

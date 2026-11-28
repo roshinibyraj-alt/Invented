@@ -140,6 +140,7 @@ footer{font-size:13px;color:var(--mute);margin-top:16px;line-height:1.5}
 <section class="card" id="winCard"><div class="win"><div class="skel"></div><div class="skel" style="height:50px"></div></div></section>
 <section class="card"><div class="pad"><div class="lbl">UP / DOWN · best ask to buy</div><div id="sides"><div class="skel" style="height:150px"></div></div></div></section>
 <section class="card"><div class="pad"><div class="lbl">Live decision</div><div id="decision"><div class="skel"></div></div></div></section>
+<section class="card"><div class="pad"><div class="lbl">AI candidate · shadow only</div><div id="directional"><div class="skel"></div></div></div></section>
 <section class="card"><div class="pad"><div class="lbl">Cheap or expensive? Settlement odds vs. price</div><div id="value"><div class="skel" style="height:90px"></div></div></div></section>
 <section class="card"><div class="pad"><div class="lbl">Open positions</div><div id="positions"><div class="skel"></div></div></div></section>
 <section class="card"><div class="pad"><div class="lbl">Paper account · <span id="accHead"></span></div><div id="account"><div class="skel" style="height:80px"></div></div></div></section>
@@ -209,7 +210,7 @@ function render(){
   banner('feedBanner',fe.length?'Feed problem. '+fe.join(' · '):'');
   const p=s.persistence||{};
   banner('persistBanner',p.error?'Ledger save failing: '+p.error:p.enabled===false?'Ledger persistence disabled: paper history resets on restart.':'');
-  renderWindow(rec,s.model,f);renderSides(rec,s.model);renderDecision(rec,s.model);renderValue(rec,s.model);
+  renderWindow(rec,s.model,f);renderSides(rec,s.model);renderDecision(rec,s.model);renderDirectional(rec,s.directionalLearning);renderValue(rec,s.model);
   renderPositions(acc);renderAccount(acc);put('chart',acc?chart(acc.equityCurve||[]):'<div class="empty">Account data unavailable.</div>');
   renderHistory(acc);renderModel(s.model);renderFeed(f);renderRisk(rec,s);renderEvents();renderExplain();tick();
 }
@@ -246,6 +247,18 @@ function renderDecision(rec,m){
   const a=d.action||'WAIT',cls=/BUY|BOUGHT/.test(a)?'buy':/SELL|SOLD/.test(a)?'sell':'';
   put('decision',`<div class="decision"><div class="act ${cls}">${esc(a.replace('_',' '))}</div><div><p>${esc(d.reason||'')}</p>
    <small>${d.side?esc(d.side)+' · ':''}${fin(d.budget)?'budget '+usd(d.budget)+' · ':''}decided <span data-age="${d.at??''}">${age(d.at)}</span>${m?.status==='WAITING'?' · model waiting: '+esc(m.reason):''}</small></div></div>`);
+}
+
+function renderDirectional(rec,learning){
+  const a=rec.ai;
+  if(!a){put('directional',`<div class="empty">${learning?.snapshotLoggingEnabled?'Collecting aligned paper samples.':'Candidate selector is not collecting samples.'}</div>`);return;}
+  const label=a.action==='BUY'?`WOULD BUY ${a.side||''}`:a.action||'WAIT';
+  const cls=a.action==='BUY'?'buy':'';
+  const probabilities=fin(a.probabilityUp)?`<div class="rows"><div><span>UP probability</span><b>${pct(a.probabilityUp)}</b></div>
+    <div><span>DOWN probability</span><b>${pct(a.probabilityDown)}</b></div><div><span>fee-adjusted edge</span><b>${sCents(a.edge)}</b></div></div>`:'';
+  put('directional',`<div class="decision"><div class="act ${cls}">${esc(label)}</div><div><p>${esc(a.reason||a.status||'Waiting for features.')}</p>
+    <small>${esc(a.status||learning?.mode||'COLLECTING_DATA')} · candidate output only</small></div></div>${probabilities}
+    <div class="note">This selector does not place or exit trades. The existing paper strategy remains in control.${learning?.error?' Data logging: '+esc(learning.error):''}</div>`);
 }
 
 function renderValue(rec,m){
@@ -370,7 +383,7 @@ function renderExplain(){
   const s=state.strategy||{};
   put('explain',`<h2>How this strategy thinks</h2>
   <p class="warnbox">${esc(s.warning||'Uncalibrated statistical estimates, not guaranteed edge.')}</p>
-  <p>This is a statistical model, not FreqAI and not a trained or calibrated classifier. Its odds are estimates that can be wrong, and paper results are no promise of profit.</p>
+  <p>The active paper strategy uses its existing statistical model. The separately trained UP/DOWN candidate is shown in shadow only and cannot place or exit trades; all estimates can be wrong, and paper results are no promise of profit.</p>
   <ul>
   <li><b>Model:</b> ${esc(s.model||'')}</li>
   <li><b>Buy value, not the favourite:</b> ${esc(s.entrySelection||'Both sides compete on fee- and uncertainty-adjusted edge, even below 50% probability. Cheap alone is not sufficient.')}</li>
