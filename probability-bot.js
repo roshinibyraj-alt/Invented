@@ -3,14 +3,14 @@ const { CalibratedBot, quote } = require('./calibrated-bot');
 const ProbabilityFeed = require('./probability-feed');
 const SIDES = ['UP', 'DOWN'], EPS = 1e-6;
 const STRATEGY = Object.freeze({
-  id: 'invented-btc5m-time-aware-twap-value-v2',
+  id: 'invented-btc5m-profit-only-v3',
   name: 'BTC 5m · Time & value',
   mode: 'PAPER', timeframes: ['5m'], targetShares: 50,
   entryCapitalPercent: 2, openCostPercent: 5, minEdge: .03,
-  maxEntriesPerWindow: 3, cooldownSeconds: 15, entryCutoffSeconds: 20, latencyMs: 500,
+  maxEntriesPerWindow: 20, cooldownSeconds: 5, entryCutoffSeconds: 20, latencyMs: 500,
   model: 'Ten-minute BTC movement ensemble: diffusion, decaying momentum and evidence-weighted mean reversion.',
   entrySelection: 'Compare both sides by executable fee- and uncertainty-adjusted edge, not by highest win probability. A below-50% side can qualify. Equal-edge choices prefer the lower all-in price.',
-  exit: 'Sell when the executable net bid exceeds modeled value, or when probability deteriorates and selling remains within the uncertainty allowance. Otherwise hold to official settlement.',
+  exit: 'Strategy exits may sell only at executable bids whose proceeds are profitable after entry and exit fees; otherwise hold to official settlement.',
   warning: 'Uncalibrated statistical estimates, not guaranteed edge. Uses a final-60s Chainlink spot-average proxy for the official TWAP. Actual later books and taker fees determine paper fills. No recovery sizing or forced trades.',
 });
 const feesFor = m => ({
@@ -133,8 +133,10 @@ class ProbabilityBot extends CalibratedBot {
       r.pending = null; this.decide(r, 'WAIT', 'Final 20 seconds: manage existing positions only.'); return;
     }
     const count = [...a.positions, ...a.history].filter(p => p.windowStart === m.start).length;
-    if (count >= STRATEGY.maxEntriesPerWindow || now - r.lastExitAt < 15000) {
-      r.pending = null; this.decide(r, 'WAIT', count >= 3 ? 'Three-entry window limit reached.' : '15-second cooldown after an exit.'); return;
+    if (count >= STRATEGY.maxEntriesPerWindow || now - r.lastExitAt < STRATEGY.cooldownSeconds * 1000) {
+      r.pending = null; this.decide(r, 'WAIT', count >= STRATEGY.maxEntriesPerWindow
+        ? `${STRATEGY.maxEntriesPerWindow}-entry window limit reached.`
+        : `${STRATEGY.cooldownSeconds}-second cooldown after an exit.`); return;
     }
     if (!validFees(f)) {
       r.pending = null; this.decide(r, 'WAIT', 'Waiting for the market taker fee schedule.'); return;
@@ -180,23 +182,25 @@ class ProbabilityBot extends CalibratedBot {
     p.lastProbability = fair;
     const f = { rate: p.feeRate, exponent: p.feeExponent };
     const netBid = q.bestBid == null ? null : q.bestBid - unitFee(q.bestBid, f);
-    if (!p.exitIntent) {
-      let reason = null;
-      if (fair != null && netBid != null && netBid >= fair + .025) reason = 'BID_ABOVE_FAIR_VALUE';
-      else if (fair != null && netBid != null && fair < p.entryProbability - .08
-        && netBid >= fair - model.uncertaintyMargin) reason = 'PROBABILITY_DETERIORATED';
-      if (!reason) {
-        this.decide(r, 'HOLD', fair == null ? 'Model inputs unavailable: hold pending valid data or official settlement.'
-          : 'Holding has better modeled value than selling at the current net bid.', { side: p.side }); return;
-      }
+    let reason = null;
+    if (fair != null && netBid != null && netBid >= fair + .025) reason = 'BID_ABOVE_FAIR_VALUE';
+    else if (fair != null && netBid != null && fair < p.entryProbability - .08
+      && netBid >= fair - model.uncertaintyMargin) reason = 'PROBABILITY_DETERIORATED';
+    if (!reason) {
+      if (p.exitIntent) { p.exitIntent = null; this.dirty = true; }
+      this.decide(r, 'HOLD', fair == null ? 'Model inputs unavailable: hold pending valid data or official settlement.'
+        : 'No active strategy exit signal; holding the position.', { side: p.side }); return;
+    }
+    if (!p.exitIntent || p.exitIntent.reason !== reason) {
       p.exitIntent = { reason, at: now, bookAt: q.exchangeAt };
       this.dirty = true;
       this.decide(r, 'SELL_PENDING', reason === 'BID_ABOVE_FAIR_VALUE'
         ? 'Executable bid exceeds fair value: market sale requested.'
         : 'Probability deteriorated; current bid supports an uncertainty-aware exit.', { side: p.side }); return;
     }
-    this.decide(r, 'SELL_PENDING', 'Selling at later available bids; any unfilled remainder stays pending.', { side: p.side });
+    this.decide(r, 'SELL_PENDING', 'Strategy exit remains active; selling only at a net profit after fees.', { side: p.side });
     if (now - p.exitIntent.at < 500 || q.exchangeAt <= p.exitIntent.bookAt) return;
+    const entryCostPerShare = (p.cost + p.entryFees) / p.initialShares;
     const bids = new Set();
     p.exitDepth = p.exitDepth || {};
     for (const l of q.bids) {
@@ -207,6 +211,7 @@ class ProbabilityBot extends CalibratedBot {
       const n = Math.min(p.shares, d.available);
       if (n <= EPS) continue;
       const fee = Number((n * unitFee(l.price, f)).toFixed(5));
+      if (l.price - fee / n <= entryCostPerShare + EPS) continue;
       const proceeds = n * l.price - fee;
       p.shares -= n; d.available -= n; p.exitFees += fee; p.fees += fee;
       p.proceeds += proceeds; a.cash += proceeds;

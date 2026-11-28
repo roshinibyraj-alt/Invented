@@ -1,17 +1,16 @@
-# BTC 5-minute 94-cent paper bot
+# BTC 5-minute time-and-value paper bot
 
-This is a paper-only price-trigger strategy, not live trading.
+This is a paper-only strategy, not live trading.
 
-- BTC 5-minute UP/DOWN markets only; no model or 15-minute trading.
-- When exactly one side's fresh best ask is at least $0.94, buy a flat 300 shares.
-- Require enough visible asks and cash for all 300 shares, including fees. Do not resize or fabricate fills.
-- Wait at least 500 ms and observe a later fresh book before filling; actual ask sweep prices may exceed $0.94.
-- One entry per window; no re-entry after a stop, flips, recovery or compounding.
-- A held-side best bid at or below $0.90 latches a stop. After latency, sell into actual visible bids, including taker fees. Partial sales continue without reusing unchanged consumed depth. Sale proceeds are not guaranteed to equal $0.90.
-- Otherwise hold to official market resolution: winning shares pay $1, losing shares pay $0. A $0.99 quote is not a simulated $1 sale.
-- At expiry, any unsold remainder waits for official settlement and is never moved into the next market.
+- BTC 5-minute UP/DOWN markets only. A statistical ensemble estimates settlement probability from BTC movement and Chainlink/Binance history; its probabilities are experimental and uncalibrated.
+- Compare both sides on conservative estimated probability versus executable ask, including fees and an uncertainty margin. No trade is forced.
+- Target up to 50 shares per entry, limited to 2% of settled capital per entry and 5% total open cost.
+- Allow up to 20 entries per market window, with a 5-second cooldown after a completed exit and no new entries in the final 20 seconds.
+- Wait at least 500 ms and use a later fresh book for simulated fills; actual ask/bid depth and taker fees apply.
+- Strategy exits may sell only shares whose proceeds, net of exit fees, exceed their pro-rata entry cost including entry fees. If no profitable bid is available, keep holding until a profitable strategy exit becomes executable or official settlement.
+- At official settlement, winning shares pay $1 and losing shares pay $0. Holding a losing position to settlement can still realize a loss.
 
-The five-minute paper account starts at $1,500. Changing from the previous strategy archives the old ledger and resets history once. Subsequent restarts restore this strategy's saved positions, stops, and history.
+The five-minute paper account starts at $1,500. Changing strategy IDs archives the previous ledger and starts a fresh history once. Subsequent restarts restore this strategy's saved positions and history.
 
 ## Run
 

@@ -90,8 +90,10 @@ test('entry plans include per-level fees and reject prices without conservative 
 test('paper sizing is up to 50 shares, at most 2% settled capital, with no recovery sizing', () => {
   const f = fixture(), p = f.enter();
   near(p.shares, 50); assert.ok(p.cost + p.entryFees <= 30);
-  assert.equal(f.bot.snapshot().strategy.id, 'invented-btc5m-time-aware-twap-value-v2');
+  assert.equal(f.bot.snapshot().strategy.id, 'invented-btc5m-profit-only-v3');
   assert.equal(f.bot.snapshot().strategy.targetShares, 50);
+  assert.equal(f.bot.snapshot().strategy.maxEntriesPerWindow, 20);
+  assert.equal(f.bot.snapshot().strategy.cooldownSeconds, 5);
 });
 test('entry waits for later exchange book and uses actual new asks, not signal price', () => {
   const f = fixture(); f.book(); f.consider(); f.advance(); f.consider();
@@ -167,14 +169,29 @@ test('held position does not buy more or automatically flip when opposite side l
   const f = fixture(), p = f.enter(); f.advance(); f.book(); f.book('DOWN', .1, .09); f.consider();
   assert.equal(f.a.positions.length, 1); assert.equal(f.a.positions[0], p); assert.equal(f.r.pending, null);
 });
-test('model overpricing exit uses later actual bids, fees and permits a realized loss', () => {
+test('strategy exits never sell below entry cost after entry and exit fees', () => {
   const f = fixture(), p = f.enter();
   f.setModel({ up: .2, down: .8, lowerUp: .13, lowerDown: .73 });
   f.advance(); f.book('UP', .35, .34); f.consider(); assert.ok(p.exitIntent);
   assert.equal(f.a.history.length, 0);
   f.advance(); f.book('UP', .31, .30); f.consider();
-  assert.equal(p.status, 'MODEL_EXIT'); near(p.exitPrice, .30); assert.ok(p.pnl < 0);
+  assert.equal(p.status, 'OPEN'); near(p.shares, 50); assert.equal(f.a.history.length, 0);
+  near(f.a.cash, 1500 - p.cost - p.entryFees);
+  f.advance(500); f.book('UP', .51, .50); f.consider();
+  f.advance(500); f.book('UP', .51, .50); f.consider();
+  assert.equal(p.status, 'MODEL_EXIT'); assert.ok(p.pnl > 0);
   near(f.a.cash, 1500 + p.pnl); near(p.pnl, p.proceeds - p.cost - p.entryFees);
+});
+test('partial exits skip bid levels whose net proceeds do not cover entry cost', () => {
+  const f = fixture(), p = f.enter(); f.setModel({ up: .2, lowerUp: .13 });
+  const book = () => f.book('UP', .52, .50, 10, {
+    bids: [{ price: .50, size: 10 }, { price: .40, size: 50 }],
+  });
+  f.advance(); book(); f.consider();
+  f.advance(); book(); f.consider();
+  near(p.shares, 40);
+  assert.deepEqual(p.sales.map(sale => sale.price), [.50]);
+  assert.ok(p.proceeds > (p.cost + p.entryFees) * 10 / p.initialShares);
 });
 test('a profitable bid above fair value exits instead of requiring a fixed TP', () => {
   const f = fixture(), p = f.enter(); f.setModel({ up: .6, lowerUp: .53 });
@@ -190,18 +207,21 @@ test('missing model does not invent a stop or zero valuation', () => {
 });
 test('partial market exits cannot reuse unchanged visible liquidity and reconcile correctly', () => {
   const f = fixture(), p = f.enter(); f.setModel({ up: .2, lowerUp: .13 });
-  f.advance(); f.book('UP', .4, .39, 10); f.consider();
-  f.advance(); f.book('UP', .4, .39, 10); f.consider(); near(p.shares, 40);
-  f.advance(); f.book('UP', .4, .39, 10); f.consider(); near(p.shares, 40);
-  f.advance(); f.book('UP', .4, .39, 50); f.consider();
+  f.advance(); f.book('UP', .52, .50, 10); f.consider();
+  f.advance(); f.book('UP', .52, .50, 10); f.consider(); near(p.shares, 40);
+  f.advance(); f.book('UP', .52, .50, 10); f.consider(); near(p.shares, 40);
+  f.advance(); f.book('UP', .52, .50, 50); f.consider();
   assert.equal(p.status, 'MODEL_EXIT'); near(p.sales.reduce((s, x) => s + x.shares, 0), 50);
   near(f.a.cash, 1500 + p.pnl);
 });
 test('cooldown prevents immediate reverse entries; later opposite purchases require their own edge', () => {
-  const f = fixture(); f.enter(); f.setModel({ up: .2, down: .8, lowerUp: .13, lowerDown: .73 });
-  f.advance(); f.book('UP', .4, .39); f.consider(); f.advance(); f.book('UP', .4, .39); f.consider();
+  const f = fixture(); f.enter(); f.setModel({ up: .6, down: .4, lowerUp: .53, lowerDown: .33 });
+  f.advance(); f.book('UP', .82, .81); f.consider(); f.advance(); f.book('UP', .80, .79); f.consider();
+  assert.equal(f.a.history.length, 1); assert.ok(f.a.history[0].pnl > 0);
+  f.setModel({ up: .2, down: .8, lowerUp: .13, lowerDown: .73 });
   f.book('DOWN'); f.consider(); assert.equal(f.r.pending, null);
-  f.advance(15000); f.book('DOWN'); f.consider(); assert.equal(f.r.pending.side, 'DOWN');
+  f.advance(4999); f.book('DOWN'); f.consider(); assert.equal(f.r.pending, null);
+  f.advance(1); f.book('DOWN'); f.consider(); assert.equal(f.r.pending.side, 'DOWN');
 });
 test('global open-cost budget counts unresolved positions and never borrows cash', () => {
   const f = fixture(); const p = f.enter();
@@ -209,10 +229,15 @@ test('global open-cost budget counts unresolved positions and never borrows cash
   const budget = f.bot.riskBudget(f.a); assert.ok(budget < 6);
   f.a.cash = 0; assert.equal(f.bot.riskBudget(f.a), 0);
 });
-test('window entry limit blocks a fourth purchase without forcing a fallback', () => {
-  const f = fixture(); f.book();
-  f.a.history = Array.from({ length: 3 }, (_, i) => ({ id: String(i), windowStart: START, pnl: 1 }));
-  f.consider(); assert.equal(f.r.pending, null); assert.match(f.r.status, /Three-entry/);
+test('window entry limit allows more than ten entries and blocks entry 21', () => {
+  const f = fixture();
+  const limit = f.bot.snapshot().strategy.maxEntriesPerWindow;
+  assert.equal(limit, 20);
+  f.a.history = Array.from({ length: limit - 1 }, (_, i) => ({ id: String(i), windowStart: START, pnl: 0 }));
+  const p = f.enter();
+  assert.ok(p); assert.equal([...f.a.positions, ...f.a.history].filter(x => x.windowStart === START).length, 20);
+  const g = fixture(); g.a.history = Array.from({ length: limit }, (_, i) => ({ id: String(i), windowStart: START, pnl: 0 }));
+  g.book(); g.consider(); assert.equal(g.r.pending, null); assert.match(g.r.status, /20-entry/);
 });
 test('unchanged consumed ask size cannot be reused on another purchase', () => {
   const f = fixture(); f.enter();
@@ -225,8 +250,8 @@ test('unchanged consumed ask size cannot be reused on another purchase', () => {
 });
 test('official settlement pays only remaining shares once and includes prior sale fees', async () => {
   const f = fixture(), p = f.enter(); f.setModel({ up: .2, lowerUp: .13 });
-  f.advance(); f.book('UP', .4, .39, 10); f.consider();
-  f.advance(); f.book('UP', .4, .39, 10); f.consider(); near(p.shares, 40);
+  f.advance(); f.book('UP', .52, .50, 10); f.consider();
+  f.advance(); f.book('UP', .52, .50, 10); f.consider(); near(p.shares, 40);
   const netSold = p.proceeds;
   f.advance(300000); await f.bot.settle(f.now);
   assert.equal(p.status, 'RESOLVED'); near(p.payout, 40 + netSold); near(f.a.cash, 1500 + p.pnl);
@@ -239,8 +264,8 @@ test('official losing settlement is zero, never a modeled $1 credit at a 99-cent
 });
 test('restart restores open positions/cash and partial sales without duplicate fills', () => {
   const f = fixture(), p = f.enter(); f.setModel({ up: .2, lowerUp: .13 });
-  f.advance(); f.book('UP', .4, .39, 10); f.consider();
-  f.advance(); f.book('UP', .4, .39, 10); f.consider();
+  f.advance(); f.book('UP', .52, .50, 10); f.consider();
+  f.advance(); f.book('UP', .52, .50, 10); f.consider();
   const saved = structuredClone({ strategyId: ProbabilityBot.STRATEGY.id, accounts: f.bot.accounts, events: [], tradeSequence: 1 });
   const g = fixture(); g.advance(f.now - g.now); g.bot.restoreLedger(saved);
   g.setModel({ up: .2, lowerUp: .13 }); g.advance(); g.book('UP', .4, .39, 10); g.consider();
