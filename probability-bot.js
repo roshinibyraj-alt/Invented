@@ -2,6 +2,7 @@
 const { CalibratedBot, quote } = require('./calibrated-bot');
 const ProbabilityFeed = require('./probability-feed');
 const SIDES = ['UP', 'DOWN'], EPS = 1e-6;
+const VALIDATION_SAMPLE_LIMIT = 5000;
 const STRATEGY = Object.freeze({
   id: 'invented-btc5m-profit-only-v3',
   name: 'BTC 5m · Time & value',
@@ -61,6 +62,7 @@ class ProbabilityBot extends CalibratedBot {
     super(options);
     this.feed = options.feed || new ProbabilityFeed({ now: this.now });
     this.entriesPaused = options.entriesPaused ?? STRATEGY.entriesPaused;
+    this.validationSamples = [];
     this.referenceKey = null; this.tradeSequence = 0;
     for (const r of Object.values(this.records)) { r.decision = null; r.model = null; r.lastExitAt = 0; }
   }
@@ -107,6 +109,45 @@ class ProbabilityBot extends CalibratedBot {
   decide(r, action, reason, extra = {}) {
     r.status = reason; r.decision = { at: this.now(), action, reason, ...extra };
   }
+  recordValidationForecast(tf, m, r, model, now) {
+    if (tf !== '5m' || !m || model.status !== 'READY') return;
+    const secondsRemaining = (m.end - now) / 1000;
+    if (secondsRemaining < 60 || secondsRemaining > 120) return;
+    if (this.validationSamples.some(sample => sample.windowStart === m.start)) return;
+    const f = feesFor(m);
+    const quotes = Object.fromEntries(SIDES.map(side => {
+      const q = r.quotes[side], edge = r.edges[side];
+      return [side, { bestBid: edge.bid, bestAsk: edge.ask, feePerShare: edge.feePerShare,
+        fresh: edge.fresh, exchangeAt: q?.exchangeAt ?? null }];
+    }));
+    this.validationSamples.unshift({
+      marketId: String(m.id), marketSlug: m.slug, windowStart: m.start, windowEnd: m.end,
+      observedAt: now, secondsRemaining, probabilityUp: model.up, probabilityDown: model.down,
+      lowerUp: model.lowerUp, lowerDown: model.lowerDown, uncertaintyMargin: model.uncertaintyMargin,
+      spot: model.spot, beatPrice: model.beatPrice, feeRate: f.rate, feeExponent: f.exponent,
+      quotes, winner: null, resolvedAt: null, lastResolutionCheckAt: 0,
+    });
+    this.validationSamples = this.validationSamples.slice(0, VALIDATION_SAMPLE_LIMIT);
+    this.dirty = true;
+  }
+  validationSummary() {
+    const resolved = this.validationSamples.filter(sample => sample.winner === 'UP' || sample.winner === 'DOWN');
+    if (!resolved.length) return { enabled: true, entriesPaused: this.entriesPaused,
+      sampleWindowSecondsRemaining: [60, 120], totalSamples: this.validationSamples.length,
+      resolvedSamples: 0, pendingSamples: this.validationSamples.length };
+    const upRate = resolved.filter(sample => sample.winner === 'UP').length / resolved.length;
+    const meanUp = resolved.reduce((sum, sample) => sum + sample.probabilityUp, 0) / resolved.length;
+    const brierUp = resolved.reduce((sum, sample) => {
+      const observed = sample.winner === 'UP' ? 1 : 0;
+      return sum + (sample.probabilityUp - observed) ** 2;
+    }, 0) / resolved.length;
+    const accuracyAt50 = resolved.filter(sample => (sample.probabilityUp >= .5) === (sample.winner === 'UP')).length
+      / resolved.length;
+    return { enabled: true, entriesPaused: this.entriesPaused, sampleWindowSecondsRemaining: [60, 120],
+      totalSamples: this.validationSamples.length, resolvedSamples: resolved.length,
+      pendingSamples: this.validationSamples.length - resolved.length,
+      meanPredictedUp: meanUp, observedUpRate: upRate, brierScoreUp: brierUp, accuracyAt50 };
+  }
   consider(tf, now) {
     const r = this.records[tf], m = r.market, a = this.accounts[tf];
     if (!m || now < m.start || now >= m.end || m.raw?.closed || m.raw?.acceptingOrders === false) {
@@ -124,6 +165,7 @@ class ProbabilityBot extends CalibratedBot {
         conservativeEdge: fresh && q.bestAsk != null && fair != null && validFees(f)
           ? lower - q.bestAsk - unitFee(q.bestAsk, f) : null, fresh: !!fresh }];
     }));
+    this.recordValidationForecast(tf, m, r, model, now);
     if (held) {
       r.pending = null;
       this.managePosition(held, r, a, now, model);
@@ -248,6 +290,28 @@ class ProbabilityBot extends CalibratedBot {
   }
   // The old fixed 90c stop must never run in the replacement strategy.
   stopPosition() { throw new Error('Fixed-price stop is not part of the probability strategy.'); }
+  async settle(now) {
+    await super.settle(now);
+    let changed = false;
+    for (const sample of this.validationSamples) {
+      if (sample.winner === 'UP' || sample.winner === 'DOWN' || now < sample.windowEnd
+        || now - (sample.lastResolutionCheckAt || 0) < 30000) continue;
+      sample.lastResolutionCheckAt = now;
+      changed = true;
+      try {
+        const market = await this.data.getMarket(sample.marketId);
+        if (String(market.id) !== sample.marketId) continue;
+        const winner = this.data.resolvedWinner(market);
+        if (winner === 'UP' || winner === 'DOWN') {
+          sample.winner = winner;
+          sample.resolvedAt = this.now();
+        }
+      } catch (_) {
+        // Retry unresolved forecasts later; a feed or Gamma error is not an outcome.
+      }
+    }
+    if (changed) this.dirty = true;
+  }
   restoreLedger(saved) {
     if (saved.strategyId !== STRATEGY.id || !saved.accounts?.['5m']) throw new Error('Wrong probability ledger.');
     const a = saved.accounts['5m'];
@@ -268,6 +332,11 @@ class ProbabilityBot extends CalibratedBot {
     if (Math.abs(cash - a.cash) > .0001) throw new Error('Probability ledger cash reconciliation failed.');
     this.accounts = saved.accounts; this.events = saved.events || [];
     this.tradeSequence = saved.tradeSequence || 0;
+    this.validationSamples = (Array.isArray(saved.validationSamples) ? saved.validationSamples : [])
+      .filter(sample => sample && Number.isFinite(sample.windowStart) && Number.isFinite(sample.windowEnd)
+        && Number.isFinite(sample.probabilityUp) && sample.probabilityUp >= 0 && sample.probabilityUp <= 1
+        && Number.isFinite(sample.probabilityDown) && sample.probabilityDown >= 0 && sample.probabilityDown <= 1)
+      .slice(0, VALIDATION_SAMPLE_LIMIT);
     const r = this.records['5m'];
     r.lastExitAt = Math.max(0, ...a.history.map(p => p.closedAt || 0));
     r.entryDepths = saved.entryDepths || {};
@@ -276,7 +345,8 @@ class ProbabilityBot extends CalibratedBot {
     if (!this.ledgerStore) return;
     const payload = JSON.parse(JSON.stringify({ strategyId: STRATEGY.id, accounts: this.accounts,
       events: this.events, tradeSequence: this.tradeSequence,
-      entryDepths: this.records['5m'].entryDepths || {}, savedAt: this.now() }));
+      entryDepths: this.records['5m'].entryDepths || {}, validationSamples: this.validationSamples,
+      savedAt: this.now() }));
     const write = this.saveChain.catch(() => {}).then(() => this.ledgerStore.save(payload));
     this.saveChain = write;
     try { await write; this.lastSavedAt = this.now(); this.persistenceError = null; }
@@ -285,7 +355,8 @@ class ProbabilityBot extends CalibratedBot {
   snapshot() {
     const state = super.snapshot();
     return { ...state, strategy: { ...STRATEGY, entriesPaused: this.entriesPaused }, feed: this.feed.snapshot(),
-      model: this.records['5m'].model, risk: { budget: this.riskBudget(this.accounts['5m']),
+      model: this.records['5m'].model, validation: this.validationSummary(),
+      risk: { budget: this.riskBudget(this.accounts['5m']),
         ...Object.fromEntries(['entryCapitalPercent', 'openCostPercent', 'targetShares'].map(k => [k, STRATEGY[k]])) } };
   }
 }

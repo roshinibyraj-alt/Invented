@@ -189,6 +189,23 @@ test('production entry pause blocks new buys but continues managing held positio
   assert.equal(p.exitIntent.reason, 'BID_ABOVE_FAIR_VALUE');
   assert.equal(managed.r.decision.action, 'SELL_PENDING');
 });
+test('paused validation records one forecast per window and resolves it officially', async () => {
+  const f = fixture();
+  f.bot.entriesPaused = true;
+  f.advance(200000); // 90 seconds remain in the five-minute window.
+  f.book('UP', .40, .39); f.book('DOWN', .61, .60);
+  f.consider();
+  assert.equal(f.a.positions.length, 0);
+  assert.equal(f.bot.validationSamples.length, 1);
+  assert.equal(f.bot.validationSamples[0].secondsRemaining, 90);
+  assert.equal(f.bot.validationSamples[0].quotes.UP.fresh, true);
+  f.advance(5000); f.book('UP', .41, .40); f.book('DOWN', .60, .59); f.consider();
+  assert.equal(f.bot.validationSamples.length, 1);
+  f.advance(85000); await f.bot.settle(f.now);
+  assert.equal(f.bot.validationSamples[0].winner, 'UP');
+  assert.equal(f.bot.validationSummary().resolvedSamples, 1);
+  near(f.bot.validationSummary().brierScoreUp, .09);
+});
 test('strategy exits never sell below entry cost after entry and exit fees', () => {
   const f = fixture(), p = f.enter();
   f.setModel({ up: .2, down: .8, lowerUp: .13, lowerDown: .73 });
@@ -309,8 +326,13 @@ test('restart restores open positions/cash and partial sales without duplicate f
   const f = fixture(), p = f.enter(); f.setModel({ up: .2, lowerUp: .13 });
   f.advance(); f.book('UP', .52, .50, 10); f.consider();
   f.advance(); f.book('UP', .52, .50, 10); f.consider();
-  const saved = structuredClone({ strategyId: ProbabilityBot.STRATEGY.id, accounts: f.bot.accounts, events: [], tradeSequence: 1 });
+  f.bot.validationSamples = [{ marketId: 'm', marketSlug: 'btc-updown-5m-test', windowStart: START,
+    windowEnd: START + 300000, observedAt: START + 100000, secondsRemaining: 200,
+    probabilityUp: .7, probabilityDown: .3, winner: null }];
+  const saved = structuredClone({ strategyId: ProbabilityBot.STRATEGY.id, accounts: f.bot.accounts,
+    events: [], tradeSequence: 1, validationSamples: f.bot.validationSamples });
   const g = fixture(); g.advance(f.now - g.now); g.bot.restoreLedger(saved);
+  assert.deepEqual(g.bot.validationSamples, saved.validationSamples);
   g.setModel({ up: .2, lowerUp: .13 }); g.advance(); g.book('UP', .4, .39, 10); g.consider();
   near(g.a.cash, 1500); // fixture reference is replaced on restore; restored account checked below.
   near(g.bot.accounts['5m'].positions[0].shares, 40);

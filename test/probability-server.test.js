@@ -45,6 +45,8 @@ test('production HTTP exposes the new paper strategy, scores and mobile dashboar
   assert.equal(state.strategy.id, ProbabilityBot.STRATEGY.id); assert.equal(state.model.up, .65);
   assert.equal(state.strategy.entriesPaused, true);
   assert.equal(state.strategy.modelExitHoldBidAbove, .80);
+  assert.equal(state.validation.enabled, true);
+  assert.equal(state.validation.resolvedSamples, 0);
   const html = await (await fetch(url)).text();
   assert.match(html, /viewport/); assert.doesNotMatch(html, /94.cent entry|90.cent stop|94¢ Entry/);
   const ui = await render(html, () => s);
