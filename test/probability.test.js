@@ -205,6 +205,19 @@ test('paused validation records one forecast per window and resolves it official
   assert.equal(f.bot.validationSamples[0].winner, 'UP');
   assert.equal(f.bot.validationSummary().resolvedSamples, 1);
   near(f.bot.validationSummary().brierScoreUp, .09);
+  assert.equal(f.bot.validationSummary().recentSamples[0].winner, 'UP');
+});
+test('validation audit keeps a forecast pending until the official result is final', async () => {
+  const f = fixture();
+  f.data.resolvedWinner = () => null;
+  f.bot.validationSamples = [{ marketId: 'm', marketSlug: 'btc-updown-5m-test',
+    windowStart: START, windowEnd: START + 300000, observedAt: START + 100000,
+    secondsRemaining: 200, probabilityUp: .7, probabilityDown: .3, winner: null }];
+  f.advance(300000); await f.bot.settle(f.now);
+  const summary = f.bot.validationSummary();
+  assert.equal(summary.resolvedSamples, 0);
+  assert.equal(summary.pendingSamples, 1);
+  assert.match(summary.recentSamples[0].resolutionError, /not closed/);
 });
 test('strategy exits never sell below entry cost after entry and exit fees', () => {
   const f = fixture(), p = f.enter();

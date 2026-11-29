@@ -63,6 +63,7 @@ class ProbabilityBot extends CalibratedBot {
     this.feed = options.feed || new ProbabilityFeed({ now: this.now });
     this.entriesPaused = options.entriesPaused ?? STRATEGY.entriesPaused;
     this.validationSamples = [];
+    this.validationError = null;
     this.referenceKey = null; this.tradeSequence = 0;
     for (const r of Object.values(this.records)) { r.decision = null; r.model = null; r.lastExitAt = 0; }
   }
@@ -132,9 +133,17 @@ class ProbabilityBot extends CalibratedBot {
   }
   validationSummary() {
     const resolved = this.validationSamples.filter(sample => sample.winner === 'UP' || sample.winner === 'DOWN');
-    if (!resolved.length) return { enabled: true, entriesPaused: this.entriesPaused,
+    const summary = { enabled: true, entriesPaused: this.entriesPaused,
       sampleWindowSecondsRemaining: [60, 120], totalSamples: this.validationSamples.length,
-      resolvedSamples: 0, pendingSamples: this.validationSamples.length };
+      resolvedSamples: resolved.length, pendingSamples: this.validationSamples.length - resolved.length,
+      lastResolutionError: this.validationError,
+      recentSamples: this.validationSamples.slice(0, 20).map(sample => ({
+        marketId: sample.marketId, marketSlug: sample.marketSlug, windowStart: sample.windowStart,
+        observedAt: sample.observedAt, secondsRemaining: sample.secondsRemaining,
+        probabilityUp: sample.probabilityUp, winner: sample.winner, resolvedAt: sample.resolvedAt,
+        lastResolutionCheckAt: sample.lastResolutionCheckAt, resolutionError: sample.resolutionError || null,
+      })) };
+    if (!resolved.length) return summary;
     const upRate = resolved.filter(sample => sample.winner === 'UP').length / resolved.length;
     const meanUp = resolved.reduce((sum, sample) => sum + sample.probabilityUp, 0) / resolved.length;
     const brierUp = resolved.reduce((sum, sample) => {
@@ -143,10 +152,8 @@ class ProbabilityBot extends CalibratedBot {
     }, 0) / resolved.length;
     const accuracyAt50 = resolved.filter(sample => (sample.probabilityUp >= .5) === (sample.winner === 'UP')).length
       / resolved.length;
-    return { enabled: true, entriesPaused: this.entriesPaused, sampleWindowSecondsRemaining: [60, 120],
-      totalSamples: this.validationSamples.length, resolvedSamples: resolved.length,
-      pendingSamples: this.validationSamples.length - resolved.length,
-      meanPredictedUp: meanUp, observedUpRate: upRate, brierScoreUp: brierUp, accuracyAt50 };
+    return { ...summary, meanPredictedUp: meanUp, observedUpRate: upRate,
+      brierScoreUp: brierUp, accuracyAt50 };
   }
   consider(tf, now) {
     const r = this.records[tf], m = r.market, a = this.accounts[tf];
@@ -300,14 +307,24 @@ class ProbabilityBot extends CalibratedBot {
       changed = true;
       try {
         const market = await this.data.getMarket(sample.marketId);
-        if (String(market.id) !== sample.marketId) continue;
+        if (!market || (String(market.id) !== sample.marketId && market.slug !== sample.marketSlug)) {
+          sample.resolutionError = 'Official market identity did not match the recorded forecast.';
+          this.validationError = sample.resolutionError;
+          continue;
+        }
         const winner = this.data.resolvedWinner(market);
         if (winner === 'UP' || winner === 'DOWN') {
           sample.winner = winner;
           sample.resolvedAt = this.now();
+          sample.resolutionError = null;
+          this.validationError = null;
+          this.log(`Validation forecast ${sample.marketSlug} officially resolved ${winner}.`);
+        } else {
+          sample.resolutionError = 'Official market is not closed or has no final outcome.';
         }
-      } catch (_) {
-        // Retry unresolved forecasts later; a feed or Gamma error is not an outcome.
+      } catch (error) {
+        sample.resolutionError = String(error?.message || 'Official outcome lookup failed.').slice(0, 180);
+        this.validationError = sample.resolutionError;
       }
     }
     if (changed) this.dirty = true;
