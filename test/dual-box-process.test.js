@@ -6,7 +6,7 @@ test('real process archives old ledger, starts new engine, and persists one-time
  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'dualbox-start-'));
  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
  const file=path.join(dir,'ledger.json');
- fs.writeFileSync(file,JSON.stringify({strategyId:'invented-btc5m-cheap-only-tpsl-v7',accounts:{}}));
+ fs.writeFileSync(file,JSON.stringify({strategyId:'invented-btc5m-dual-box-maker-adaptive-v8',accounts:{}}));
  const portServer=net.createServer();await new Promise(r=>portServer.listen(0,'127.0.0.1',r));
  const port=portServer.address().port;await new Promise(r=>portServer.close(r));
  const child=spawn(process.execPath,['index.js'],{cwd:path.join(__dirname,'..'),
@@ -20,7 +20,7 @@ test('real process archives old ledger, starts new engine, and persists one-time
   await new Promise(r=>setTimeout(r,50));
  }
  assert.ok(state,'HTTP startup timed out: '+output);
- assert.equal(state.strategy.id,'invented-btc5m-dual-box-maker-adaptive-v8');
+ assert.equal(state.strategy.id,'invented-btc5m-dual-box-taker-adaptive-v9');
  assert.equal(state.accounts['5m'].cash,1500);assert.equal(state.accounts['5m'].totalClosed,0);
  assert.equal(state.accounts['5m'].positions.length,0);
  assert.equal(state.boxes.UP.paused,false);assert.equal(state.boxes.DOWN.paused,false);

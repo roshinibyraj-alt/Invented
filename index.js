@@ -50,7 +50,7 @@ async function main() {
     return;
   }
 
-  const { DualBoxBot: Bot } = require('./dual-box-bot');
+  const { DualTakerBot: Bot } = require('./dual-taker-bot');
   const startServer = require('./server');
   const fs = require('node:fs');
   const path = require('node:path');
@@ -67,7 +67,7 @@ async function main() {
   bot.start();
   const server = startServer(bot, process.env.PORT || 3000);
 
-  console.log(`MODE: PAPER ONLY -- BTC 5m dual independent boxes. Post-only $0.45 limit buys, 100 shares base per side, with 500 ms submission latency and Polymarket market WebSocket trade/book updates. TP: $0.99 bid credited at synthetic $1/share; SL: $0.01 bid, visible-bid fills. User-requested zero fees on all exits; maker rebates are estimated from simulated rolling 30-day volume. No live execution.`);
+  console.log('MODE: PAPER ONLY -- BTC 5m dual window-opening taker boxes. Base 100 shares per active side at available asks after 500 ms latency, entry taker fees from market schedule. TP $0.99 bid credited at synthetic $1/share; SL $0.01 bid at available depth. Exit fees zero by user request. No maker rebates or live execution.');
 
   let stopping = false;
   const shutdown = async () => {

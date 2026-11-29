@@ -1,6 +1,6 @@
 'use strict';
 const test=require('node:test'),assert=require('node:assert/strict'),vm=require('node:vm');
-const {DualBoxBot,STRATEGY}=require('../dual-box-bot');
+const {DualTakerBot:DualBoxBot,STRATEGY}=require('../dual-taker-bot');
 const startServer=require('../server');
 test('live HTTP exposes dual-box state, health and black mobile dashboard',async t=>{
  const bot=new DualBoxBot({feed:{snapshot:()=>({})}});bot.status='RUNNING';
@@ -10,9 +10,9 @@ test('live HTTP exposes dual-box state, health and black mobile dashboard',async
  assert.equal((await fetch(url+'/api/healthz')).status,200);
  const state=await(await fetch(url+'/api/state')).json();
  assert.equal(state.strategy.id,STRATEGY.id);
- assert.equal(state.boxes.UP.orderValue,45);assert.equal(state.boxes.DOWN.paused,false);
+ assert.equal(state.boxes.UP.baseShares,100);assert.equal(state.boxes.DOWN.paused,false);
  const html=await(await fetch(url)).text();
- assert.match(html,/dual-box-maker-v8/);assert.match(html,/background:#000/);
+ assert.match(html,/dual-box-taker-v9/);assert.match(html,/background:#000/);
  assert.match(html,/viewport/);assert.match(html,/PAPER ONLY/);
  assert.ok(html.indexOf('id="boxes"')<html.indexOf('id="paper-account"'));
  const nodes=new Map();

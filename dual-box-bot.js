@@ -530,7 +530,7 @@ class DualBoxBot extends ProbabilityBot {
     await super.settle(now);
     const a = this.accounts['5m'];
     for (const p of a.history) {
-      if (p.strategyId !== STRATEGY.id || p.rebateIncludedInPnl) continue;
+      if (p.strategyId !== this.constructor.STRATEGY.id || p.rebateIncludedInPnl) continue;
       p.pnl = p.payout - p.cost - (p.entryFees || 0) - (p.exitFees || 0) + (p.makerRebateAccrued || 0);
       p.rebateIncludedInPnl = true;
       this.dirty = true;
@@ -544,10 +544,10 @@ class DualBoxBot extends ProbabilityBot {
     for (const window of Object.values(this.boxWindows).sort((x, y) => x.windowStart - y.windowStart)) {
       if (window.completed || window.skippedLate || now < window.windowEnd) continue;
       if (!SIDES.every(side => terminalOrder(window.orders[side].status))) continue;
-      const unresolved = a.positions.some(p => p.strategyId === STRATEGY.id && p.windowStart === window.windowStart);
+      const unresolved = a.positions.some(p => p.strategyId === this.constructor.STRATEGY.id && p.windowStart === window.windowStart);
       if (unresolved) continue;
       const pnl = Object.fromEntries(SIDES.map(side => [side, round(a.history
-        .filter(p => p.strategyId === STRATEGY.id && p.boxSide === side && p.windowStart === window.windowStart)
+        .filter(p => p.strategyId === this.constructor.STRATEGY.id && p.boxSide === side && p.windowStart === window.windowStart)
         .reduce((sum, p) => sum + (p.pnl || 0), 0), 8)]));
       window.completed = true; window.completedAt = now; window.pnl = pnl;
       this.boxResults.push({ windowStart: window.windowStart, completedAt: now, pnl });
@@ -611,7 +611,7 @@ class DualBoxBot extends ProbabilityBot {
   restoreLedger(saved) {
     const oldId = ProbabilityBot.STRATEGY.id;
     const compatibleOldIds = [oldId, 'invented-btc5m-independent-phases-tpsl-v6'];
-    if (saved.strategyId !== STRATEGY.id && !compatibleOldIds.includes(saved.strategyId)) {
+    if (saved.strategyId !== this.constructor.STRATEGY.id && !compatibleOldIds.includes(saved.strategyId)) {
       throw new Error('Wrong dual-box paper ledger.');
     }
     const a = saved.accounts?.['5m'];
@@ -673,7 +673,7 @@ class DualBoxBot extends ProbabilityBot {
   async flushLedger() {
     if (!this.ledgerStore) return;
     const payload = JSON.parse(JSON.stringify({
-      strategyId: STRATEGY.id, accounts: this.accounts, events: this.events,
+      strategyId: this.constructor.STRATEGY.id, accounts: this.accounts, events: this.events,
       tradeSequence: this.tradeSequence, entryDepths: this.records['5m'].entryDepths || {},
       exitDepths: this.records['5m'].exitDepths || {}, validationSamples: this.validationSamples,
       ledgerReset: this.ledgerReset, boxState: this.boxState, boxWindows: this.boxWindows,
@@ -691,7 +691,7 @@ class DualBoxBot extends ProbabilityBot {
     const state = super.snapshot(), a = state.accounts['5m'], market = this.records['5m'].market;
     const window = market ? this.boxWindows[String(market.start)] : null;
     const boxes = Object.fromEntries(SIDES.map(side => {
-      const positions = a.positions.filter(p => p.strategyId === STRATEGY.id && p.boxSide === side);
+      const positions = a.positions.filter(p => p.strategyId === this.constructor.STRATEGY.id && p.boxSide === side);
       const shares = positions.reduce((sum, p) => sum + p.shares, 0);
       const quoteNow = this.records['5m'].quotes[side];
       const fresh = market && this.fresh(quoteNow, market, side, state.now);
