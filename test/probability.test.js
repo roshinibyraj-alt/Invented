@@ -94,6 +94,7 @@ test('paper sizing is up to 50 shares, at most 2% settled capital, with no recov
   assert.equal(f.bot.snapshot().strategy.targetShares, 50);
   assert.equal(f.bot.snapshot().strategy.maxEntriesPerWindow, 20);
   assert.equal(f.bot.snapshot().strategy.cooldownSeconds, 5);
+  assert.equal(f.bot.snapshot().strategy.modelExitHoldBidAbove, .80);
 });
 test('entry waits for later exchange book and uses actual new asks, not signal price', () => {
   const f = fixture(); f.book(); f.consider(); f.advance(); f.consider();
@@ -193,11 +194,33 @@ test('partial exits skip bid levels whose net proceeds do not cover entry cost',
   assert.deepEqual(p.sales.map(sale => sale.price), [.50]);
   assert.ok(p.proceeds > (p.cost + p.entryFees) * 10 / p.initialShares);
 });
-test('a profitable bid above fair value exits instead of requiring a fixed TP', () => {
+test('model exits are blocked above 80 cents and cancel any pending exit intent', () => {
+  const cases = [
+    { entryProbability: .7, model: { up: .2, lowerUp: .13 } },
+    { entryProbability: .95, model: { up: .84, lowerUp: .77 } },
+  ];
+  for (const scenario of cases) {
+    const f = fixture(), p = f.enter();
+    p.entryProbability = scenario.entryProbability;
+    f.setModel(scenario.model);
+    f.advance(); f.book('UP', .82, .81);
+    p.exitIntent = { reason: 'PROBABILITY_DETERIORATED', at: f.now - 1000,
+      bookAt: f.r.quotes.UP.exchangeAt - 1000 };
+    f.consider();
+    assert.equal(p.status, 'OPEN');
+    assert.equal(p.shares, 50);
+    assert.equal(p.exitIntent, null);
+    assert.equal(f.a.history.length, 0);
+    assert.equal(f.r.decision.action, 'HOLD');
+    assert.match(f.r.decision.reason, /above \$0\.80; model exits are paused/);
+  }
+});
+test('a profitable exit at exactly 80 cents remains eligible', () => {
   const f = fixture(), p = f.enter(); f.setModel({ up: .6, lowerUp: .53 });
-  f.advance(); f.book('UP', .82, .81); f.consider();
-  f.advance(); f.book('UP', .80, .79); f.consider();
-  assert.equal(p.status, 'MODEL_EXIT'); assert.ok(p.pnl > 0); near(p.exitPrice, .79);
+  f.advance(); f.book('UP', .81, .80); f.consider();
+  assert.equal(f.r.decision.action, 'SELL_PENDING');
+  f.advance(500); f.book('UP', .81, .80); f.consider();
+  assert.equal(p.status, 'MODEL_EXIT'); assert.ok(p.pnl > 0); near(p.exitPrice, .80);
 });
 test('missing model does not invent a stop or zero valuation', () => {
   const f = fixture(); f.enter(); f.advance(); f.setModel({ status: 'WAITING', reason: 'feed stale' });
@@ -216,7 +239,8 @@ test('partial market exits cannot reuse unchanged visible liquidity and reconcil
 });
 test('cooldown prevents immediate reverse entries; later opposite purchases require their own edge', () => {
   const f = fixture(); f.enter(); f.setModel({ up: .6, down: .4, lowerUp: .53, lowerDown: .33 });
-  f.advance(); f.book('UP', .82, .81); f.consider(); f.advance(); f.book('UP', .80, .79); f.consider();
+  f.advance(); f.book('UP', .81, .80); f.consider();
+  f.advance(500); f.book('UP', .81, .80); f.consider();
   assert.equal(f.a.history.length, 1); assert.ok(f.a.history[0].pnl > 0);
   f.setModel({ up: .2, down: .8, lowerUp: .13, lowerDown: .73 });
   f.book('DOWN'); f.consider(); assert.equal(f.r.pending, null);

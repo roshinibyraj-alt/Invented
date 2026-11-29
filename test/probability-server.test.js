@@ -43,6 +43,7 @@ test('production HTTP exposes the new paper strategy, scores and mobile dashboar
   const health = await fetch(url + '/api/healthz'); assert.equal(health.status, 200);
   const state = await (await fetch(url + '/api/state')).json();
   assert.equal(state.strategy.id, ProbabilityBot.STRATEGY.id); assert.equal(state.model.up, .65);
+  assert.equal(state.strategy.modelExitHoldBidAbove, .80);
   const html = await (await fetch(url)).text();
   assert.match(html, /viewport/); assert.doesNotMatch(html, /94.cent entry|90.cent stop|94¢ Entry/);
   const ui = await render(html, () => s);
@@ -51,6 +52,7 @@ test('production HTTP exposes the new paper strategy, scores and mobile dashboar
   assert.match(ui.nodes.get('decision').innerHTML, /positive conservative edge/);
   assert.match(ui.nodes.get('value').innerHTML, /CHEAP/);
   assert.match(ui.nodes.get('explain').innerHTML, /not a trained or calibrated classifier/);
+  assert.match(ui.nodes.get('explain').innerHTML, /held token’s fresh best bid is above \$0\.80/);
   assert.match(ui.nodes.get('feed').innerHTML, /not the official TWAP stream/);
   assert.match(ui.nodes.get('account').innerHTML, /1,500\.00/);
   assert.match(ui.nodes.get('chart').innerHTML, /<svg/);

@@ -8,9 +8,10 @@ const STRATEGY = Object.freeze({
   mode: 'PAPER', timeframes: ['5m'], targetShares: 50,
   entryCapitalPercent: 2, openCostPercent: 5, minEdge: .03,
   maxEntriesPerWindow: 20, cooldownSeconds: 5, entryCutoffSeconds: 20, latencyMs: 500,
+  modelExitHoldBidAbove: .80,
   model: 'Ten-minute BTC movement ensemble: diffusion, decaying momentum and evidence-weighted mean reversion.',
   entrySelection: 'Compare both sides by executable fee- and uncertainty-adjusted edge, not by highest win probability. A below-50% side can qualify. Equal-edge choices prefer the lower all-in price.',
-  exit: 'Strategy exits may sell only at executable bids whose proceeds are profitable after entry and exit fees; otherwise hold to official settlement.',
+  exit: 'Model exits are paused while the held token’s fresh best bid is above $0.80. At or below $0.80, strategy exits still require a net profit after entry and exit fees; otherwise hold to official settlement.',
   warning: 'Uncalibrated statistical estimates, not guaranteed edge. Uses a final-60s Chainlink spot-average proxy for the official TWAP. Actual later books and taker fees determine paper fills. No recovery sizing or forced trades.',
 });
 const feesFor = m => ({
@@ -180,6 +181,13 @@ class ProbabilityBot extends CalibratedBot {
     }
     const fair = model.status === 'READY' ? (p.side === 'UP' ? model.up : model.down) : null;
     p.lastProbability = fair;
+    if (q.bestBid > STRATEGY.modelExitHoldBidAbove) {
+      if (p.exitIntent) { p.exitIntent = null; this.dirty = true; }
+      this.decide(r, 'HOLD',
+        `Held token best bid $${q.bestBid.toFixed(4)} is above $${STRATEGY.modelExitHoldBidAbove.toFixed(2)}; model exits are paused.`,
+        { side: p.side, bestBid: q.bestBid, modelExitHoldBidAbove: STRATEGY.modelExitHoldBidAbove });
+      return;
+    }
     const f = { rate: p.feeRate, exponent: p.feeExponent };
     const netBid = q.bestBid == null ? null : q.bestBid - unitFee(q.bestBid, f);
     let reason = null;

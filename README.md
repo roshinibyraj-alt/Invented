@@ -7,7 +7,7 @@ This is a paper-only strategy, not live trading.
 - Target up to 50 shares per entry, limited to 2% of settled capital per entry and 5% total open cost.
 - Allow up to 20 entries per market window, with a 5-second cooldown after a completed exit and no new entries in the final 20 seconds.
 - Wait at least 500 ms and use a later fresh book for simulated fills; actual ask/bid depth and taker fees apply.
-- Strategy exits may sell only shares whose proceeds, net of exit fees, exceed their pro-rata entry cost including entry fees. If no profitable bid is available, keep holding until a profitable strategy exit becomes executable or official settlement.
+- Model exits are paused while the held token's fresh best bid is above $0.80. At or below $0.80, strategy exits may sell only shares whose proceeds, net of exit fees, exceed their pro-rata entry cost including entry fees. Otherwise, hold to official settlement.
 - At official settlement, winning shares pay $1 and losing shares pay $0. Holding a losing position to settlement can still realize a loss.
 
 The five-minute paper account starts at $1,500. Changing strategy IDs archives the previous ledger and starts a fresh history once. Subsequent restarts restore this strategy's saved positions and history.
