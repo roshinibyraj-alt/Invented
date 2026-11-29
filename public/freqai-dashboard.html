@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>BTC 5m · Timed Threshold Entries · Paper</title>
+<title>BTC 5m · Cheap-only Entries · Paper</title>
 <meta name="description" content="BTC five-minute paper strategy with scheduled 50-share entries gated by strict token-price thresholds.">
 <meta name="theme-color" content="#14233a">
 <style>
@@ -252,7 +252,7 @@ function render(){
 
 function slotFor(elapsed){
   if(elapsed>=0&&elapsed<=90){const index=Math.min(6,Math.floor(elapsed/15));return{phase:'cheap',index,at:index*15};}
-  if(elapsed>=105&&elapsed<=195){const index=Math.floor((elapsed-105)/15);return{phase:'expensive',index,at:105+index*15};}
+  if(elapsed>=105&&elapsed<=195){const index=Math.floor((elapsed-105)/15);return{phase:'lateCheap',index,at:105+index*15};}
   return null;
 }
 
@@ -260,7 +260,6 @@ function plainReason(reason){
   const r=String(reason||'');
   if(/already (filled|skipped)/i.test(r))return 'This 15-second slot is complete. The bot is waiting for the next slot.';
   if(/must be below/i.test(r))return 'Skipped: the cheaper side was not strictly below 50¢.';
-  if(/must be above/i.test(r))return 'Skipped: the selected side was not above 50¢ and more expensive than the other side.';
   if(/fresh two-sided asks/i.test(r))return 'Waiting for fresh prices on both UP and DOWN.';
   if(/Insufficient available paper cash/i.test(r))return 'Skipped: available paper cash cannot cover all 50 shares.';
   if(/Insufficient fresh visible ask depth/i.test(r))return 'Skipped: there is not enough eligible ask depth for all 50 shares.';
@@ -285,11 +284,11 @@ function renderWindow(rec,schedule,strategy){
   }else if(elapsed<105){
     phase='NO-TRADE PAUSE · 90–105s';title='Waiting for the second phase';note='No new buys during this 15-second gap. TP/SL exits remain active.';
   }else if(elapsed<=195){
-    phase='EXPENSIVE-SIDE PHASE · 105–195s';
+    phase='CHEAP-SIDE PHASE · 105–195s';
     title=attempt?.status==='FILLED'?`Bought 50 ${attempt.side} shares`:attempt?.status==='SKIPPED'?'This slot was skipped':`Next check: ${slot?.at??105}s`;
-    note=attempt?.status==='FILLED'?`Average buy price ${cents(attempt.entryPrice)}. The bot will check again at the next 15-second slot.`:attempt?.status==='SKIPPED'?plainReason(attempt.reason):`Choose the currently more expensive side above ${cents(strategy?.expensiveThreshold??.5)}. Earlier buys do not matter.`;
+    note=attempt?.status==='FILLED'?`Average buy price ${cents(attempt.entryPrice)}. The bot will check again at the next 15-second slot.`:attempt?.status==='SKIPPED'?plainReason(attempt.reason):`Choose the currently cheaper side below ${cents(strategy?.cheapThreshold??.5)}. Every slot uses the cheap rule.`;
   }
-  const selection='Side chosen independently at each slot · 50¢ qualifies for neither phase';
+  const selection='Cheap side at every slot · choose independently · exactly 50¢ is excluded';
   put('winCard',`<div class="win"><div class="eyebrow">${esc(mk.title||'BTC five-minute market')} · ${tm(mk.start)}–${tm(mk.end)}</div>
     <div class="hero-main"><div><span class="phase-pill">${esc(phase)}</span><div class="hero-title">${esc(title)}</div>
     <div class="hero-note">${esc(note)}</div><div class="hero-note" style="margin-top:8px">${esc(selection)} · ${filled} of 14 slots filled</div></div>
@@ -323,12 +322,12 @@ function renderSchedule(schedule,mk,strategy){
     const title=x?.reason||`${at}s scheduled slot`;
     return `<div class="slot ${cls}" title="${esc(title)}"><b>${at}s</b><span>${label}</span></div>`;
   }).join('')}</div>`;
-  const cheap=[0,15,30,45,60,75,90],expensive=[105,120,135,150,165,180,195];
+  const cheap=[0,15,30,45,60,75,90],lateCheap=[105,120,135,150,165,180,195];
   const filled=Object.values(attempts).filter(x=>x.status==='FILLED').length,skipped=Object.values(attempts).filter(x=>x.status==='SKIPPED').length;
   $('slotCount').textContent=`${filled} bought · ${skipped} skipped`;
   put('schedule',`<div class="schedule-group"><div class="schedule-head"><span>1 · Buy the currently cheaper side</span><small>50 shares · ask below ${cents(strategy?.cheapThreshold??.5)}</small></div>${slots('cheap',cheap)}</div>
     <div class="schedule-gap">No new buys from 90s to 105s · TP/SL stays active</div>
-    <div class="schedule-group"><div class="schedule-head"><span>2 · Buy either side that is currently more expensive</span><small>50 shares · ask above ${cents(strategy?.expensiveThreshold??.5)}</small></div>${slots('expensive',expensive)}</div>
+    <div class="schedule-group"><div class="schedule-head"><span>2 · Keep buying the currently cheaper side</span><small>50 shares · ask below ${cents(strategy?.cheapThreshold??.5)}</small></div>${slots('lateCheap',lateCheap)}</div>
     <p class="note">Each slot runs once. “No record” means no fill or skip was recorded for that slot. Full depth and enough paper cash are required.</p>`);
 }
 
@@ -339,15 +338,14 @@ function renderSides(rec,schedule,strategy){
     const stale=!fin(x.updatedAt)||nowS()-x.updatedAt>3000;
     const other=q[side==='UP'?'DOWN':'UP'];
     const cheap=fin(x.bestAsk)&&x.bestAsk<(strategy?.cheapThreshold??.5)&&fin(other?.bestAsk)&&x.bestAsk<other.bestAsk;
-    const expensive=fin(x.bestAsk)&&x.bestAsk>(strategy?.expensiveThreshold??.5)&&fin(other?.bestAsk)&&x.bestAsk>other.bestAsk;
-    const eligible=!stale&&((active?.phase==='cheap'&&cheap)||(active?.phase==='expensive'&&expensive));
-    const gate=stale?'STALE PRICE':eligible?'PRICE GATE PASSES':cheap?'BELOW 50¢':expensive?'ABOVE 50¢':'NO PRICE GATE';
+    const eligible=!stale&&!!active&&cheap;
+    const gate=stale?'STALE PRICE':eligible?'PRICE GATE PASSES':cheap?'BELOW 50¢':'NOT CHEAP';
     return `<div class="side ${cls}${eligible?' pick':''}${stale?' stale':''}"><h3><span>${side}</span><span class="chip ${stale?'stale':''}">${gate}</span></h3>
      <div class="ask">${fin(x.bestAsk)?(x.bestAsk*100).toFixed(1):'--'}<span style="font-size:22px">¢</span></div>
      <div class="cap">cost per share before fees · <span data-age="${x.updatedAt??''}">${fin(x.updatedAt)?age(x.updatedAt):'no price'}</span></div>
      <div class="rows"><div><span>best bid now</span><b>${cents(x.bestBid)}</b></div><div><span>cheap rule</span><b>&lt;${cents(strategy?.cheapThreshold??.5)}</b></div>
-      <div><span>expensive rule</span><b>&gt;${cents(strategy?.expensiveThreshold??.5)}</b></div></div></div>`};
-  put('sides',`<div class="sides">${box('UP')}${box('DOWN')}</div><div class="note">No side lock: each slot independently chooses the cheaper side below 50¢ or the more expensive side above 50¢ for its phase. Exactly 50¢ is excluded. The model forecast does not pick trades.</div>`);
+      <div><span>all 14 slots</span><b>Cheap only</b></div></div></div>`};
+  put('sides',`<div class="sides">${box('UP')}${box('DOWN')}</div><div class="note">All slots buy cheap only: each slot independently chooses the currently cheaper side below 50¢. Exactly 50¢ is excluded. No expensive-side buys. The model forecast does not pick trades.</div>`);
 }
 
 function renderDecision(rec,schedule){
@@ -369,7 +367,7 @@ function renderPositions(a){
   if(!a){put('positions','<div class="empty">Account data unavailable.</div>');return;}
   const ps=a.positions||[];
   put('positions',ps.length?ps.map(p=>{const m=p.mark,cls=p.side==='UP'?'up':'down';
-    const waiting=p.status==='AWAITING_RESOLUTION',phase=p.scheduledPhase?`${p.scheduledPhase} · ${p.scheduledSecond}s`:'Earlier strategy position';
+    const waiting=p.status==='AWAITING_RESOLUTION',phase=p.scheduledPhase?`${p.scheduledPhase==='lateCheap'?'late cheap':p.scheduledPhase} · ${p.scheduledSecond}s`:'Earlier strategy position';
     return `<div class="pos ${cls}"><h4><span style="color:var(--${cls})">${esc(p.side)} · ${n(p.shares,0)} shares</span><span class="chip">${waiting?'Waiting for official result':p.status==='STOP_PENDING'?'Stop triggered · filling':'Open · TP/SL active'}</span></h4>
     <div class="kv k3"><div><b>${usd(p.cost)}</b><span>amount spent</span></div><div><b>${cents(p.entryPrice)}</b><span>average buy price</span></div><div><b>${usd(p.fees,4)}</b><span>fees paid</span></div>
     <div><b>${m&&fin(m.value)?usd(m.value):U}</b><span>market value at current bids</span></div><div><b class="${pc(p.unrealizedPnl)}">${sUsd(p.unrealizedPnl)}</b><span>open P&amp;L</span></div><div><b>${esc(phase)}</b><span>when entered</span></div>
@@ -458,7 +456,7 @@ function renderRisk(rec,s){
   const r=s.risk||{},st=s.strategy||{},mk=rec.market;
   put('risk',`<div class="kv k3"><div><b>${usd(r.availableCash)}</b><span>available paper cash</span></div><div><b>${fin(r.targetShares)?r.targetShares:U}</b><span>shares per eligible slot</span></div>
    <div><b>${r.maxEntriesPerWindow??'?'}</b><span>maximum slots / window</span></div><div><b>&lt;${cents(st.cheapThreshold)}</b><span>cheap-side ask gate</span></div>
-   <div><b>&gt;${cents(st.expensiveThreshold)}</b><span>expensive-side ask gate</span></div><div><b>${r.filledSlotsThisWindow??0}</b><span>filled slots this window</span></div>
+   <div><b>Cheap only</b><span>selection at every slot</span></div><div><b>${r.filledSlotsThisWindow??0}</b><span>filled slots this window</span></div>
    <div><b>Fresh asks</b><span>both side books required</span></div><div><b>Full depth</b><span>no partial 50-share buys</span></div><div><b>Settlement</b><span>no strategy exits</span></div></div>
    ${mk?`<table class="t" style="margin-top:12px"><tbody><tr><td>id</td><td style="overflow-wrap:anywhere">${esc(mk.id)}</td></tr><tr><td>slug</td><td style="overflow-wrap:anywhere">${esc(mk.slug)}</td></tr><tr><td>UP token</td><td style="overflow-wrap:anywhere;font-size:11px">${esc(mk.tokens?.UP)}</td></tr><tr><td>DOWN token</td><td style="overflow-wrap:anywhere;font-size:11px">${esc(mk.tokens?.DOWN)}</td></tr><tr><td>market status</td><td>${esc(rec.status||'')}</td></tr></tbody></table>`:'<p class="note">No current market.</p>'}`);
 }
@@ -474,7 +472,7 @@ function renderExplain(){
   <p>Trade selection is based only on the clock, the two token asks, and the fixed share size. The separate probability model is retained for passive research comparison and does not affect orders.</p>
   <ul>
   <li><b>Cheap phase:</b> at 0, 15, 30, 45, 60, 75, and 90 seconds, choose the currently cheaper side independently and attempt 50 shares with every fill strictly below $0.50. The side can change between slots.</li>
-  <li><b>Expensive phase:</b> at 105, 120, 135, 150, 165, 180, and 195 seconds, choose the currently more expensive side independently and attempt 50 shares with every fill strictly above $0.50. No earlier cheap-side entry is required. Exactly $0.50 qualifies for neither phase; tied asks are skipped.</li>
+  <li><b>Later cheap slots:</b> at 105, 120, 135, 150, 165, 180, and 195 seconds, keep choosing the currently cheaper side independently and attempt 50 shares with every fill strictly below $0.50. No expensive-side entries. Exactly $0.50 and tied asks are skipped.</li>
   <li><b>No other entries:</b> no new buys in the 90–105 second gap or after 195 seconds. TP/SL stays active until window close. Each slot can fill at most once; stale books, insufficient depth, unknown fees, or insufficient available cash cause the slot to be skipped.</li>
   <li><b>TP, SL, then resolution:</b> ${esc(s.exit||'')}</li>
   <li><b>Position sizing:</b> exactly ${s.targetShares??50} shares per qualifying slot. No per-entry or open-cost percentage cap; available paper cash and full visible order-book depth remain required.</li></ul>

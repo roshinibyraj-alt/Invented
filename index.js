@@ -7,6 +7,17 @@ async function restoreOrResetLedger(bot, savedLedger, strategyId) {
     await bot.flushLedger();
     return 'restored';
   }
+  if (savedLedger && savedStrategyId === 'invented-btc5m-independent-phases-tpsl-v6'
+    && strategyId === 'invented-btc5m-cheap-only-tpsl-v7') {
+    // Keep processed late slots processed even though their new selection rule is cheap-only.
+    const windowSchedules = Object.fromEntries(Object.entries(savedLedger.windowSchedules || {}).map(([key, schedule]) =>
+      [key, { ...schedule, attempts: Object.fromEntries(Object.entries(schedule.attempts || {}).map(([slot, attempt]) =>
+        [slot.replace(/^expensive-/, 'lateCheap-'), attempt])) }]));
+    bot.restoreLedger({ ...savedLedger, strategyId, windowSchedules });
+    bot.log('Switched to cheap-only entries; existing paper history, positions, and processed slots preserved.');
+    await bot.flushLedger();
+    return 'migrated';
+  }
   if (savedLedger) {
     if (!bot.ledgerStore?.archive) throw new Error('Cannot replace the strategy without archiving the prior paper ledger.');
     await bot.ledgerStore.archive(savedLedger);
@@ -46,7 +57,7 @@ async function main() {
   bot.start();
   const server = startServer(bot, process.env.PORT || 3000);
 
-  console.log(`MODE: PAPER ONLY -- BTC 5m independent timed phases. Buy 50 shares every 15 seconds from 0-90s on the currently cheaper side strictly below $0.50; from 105-195s buy the currently more expensive side strictly above $0.50. Side selection is independent at each slot with no lock or earlier-entry requirement. TP: $0.99 bid credited at synthetic $1/share. SL: $0.01 bid, filled at available bids. Remaining shares await official settlement. ${bot.entriesPaused ? 'New paper entries paused.' : 'New paper entries enabled.'} Cash, fresh-book, visible-depth, and fee safeguards remain; no live execution.`);
+  console.log(`MODE: PAPER ONLY -- BTC 5m cheap-only timed entries. Buy 50 shares every 15 seconds from 0-90s and 105-195s on the currently cheaper side strictly below $0.50. Side selection is independent at each slot with no lock. TP: $0.99 bid credited at synthetic $1/share. SL: $0.01 bid, filled at available bids. Remaining shares await official settlement. ${bot.entriesPaused ? 'New paper entries paused.' : 'New paper entries enabled.'} Cash, fresh-book, visible-depth, and fee safeguards remain; no live execution.`);
 
   let stopping = false;
   const shutdown = async () => {

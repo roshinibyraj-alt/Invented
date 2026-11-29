@@ -4,17 +4,17 @@ const ProbabilityFeed = require('./probability-feed');
 const SIDES = ['UP', 'DOWN'], EPS = 1e-6;
 const VALIDATION_SAMPLE_LIMIT = 5000;
 const STRATEGY = Object.freeze({
-  id: 'invented-btc5m-independent-phases-tpsl-v6',
-  name: 'BTC 5m · Timed entries + TP/SL',
+  id: 'invented-btc5m-cheap-only-tpsl-v7',
+  name: 'BTC 5m · Cheap-only entries + TP/SL',
   mode: 'PAPER', timeframes: ['5m'], targetShares: 50,
-  cheapThreshold: .50, expensiveThreshold: .50, intervalSeconds: 15,
+  cheapThreshold: .50, entryMode: 'cheap-only', intervalSeconds: 15,
   cheapPhaseStartSeconds: 0, cheapPhaseEndSeconds: 90,
-  expensivePhaseStartSeconds: 105, expensivePhaseEndSeconds: 195,
+  latePhaseStartSeconds: 105, latePhaseEndSeconds: 195,
   maxEntriesPerWindow: 14,
   takeProfitBid: .99, takeProfitAccountingPrice: 1, stopLossBid: .01,
   entriesPaused: false,
   model: 'Passive research comparator only; it does not select, block, or exit trades.',
-  entrySelection: 'Choose independently at every slot: in the cheap phase buy the currently lower-ask side strictly below $0.50; in the expensive phase buy the currently higher-ask side strictly above $0.50. No side is locked and expensive entries do not require earlier cheap entries.',
+  entrySelection: 'At all 14 scheduled slots, independently buy the currently lower-ask side strictly below $0.50. No expensive-side entries and no side lock. Exactly $0.50 and tied asks do not qualify.',
   exit: 'Before window close, a fresh best bid at or above $0.99 triggers synthetic paper take-profit credited at $1 per share; a fresh best bid at or below $0.01 triggers liquidation at available bids, net of fees. Any remaining shares wait for official resolution after window close. No model exits.',
   warning: 'Paper simulation only. The $0.99 take-profit is credited at a synthetic $1 per share without exit fees or depth simulation; it is not an executable return. Stop losses use visible bid depth and fees, so fills may be partial or below $0.01. Entries require fresh asks, visible depth, known fees, and available cash.',
 });
@@ -101,10 +101,10 @@ class ProbabilityBot extends CalibratedBot {
       const index = Math.min(6, Math.floor(elapsedSeconds / STRATEGY.intervalSeconds));
       return { phase: 'cheap', index, atSecond: index * STRATEGY.intervalSeconds };
     }
-    if (elapsedSeconds >= STRATEGY.expensivePhaseStartSeconds
-      && elapsedSeconds <= STRATEGY.expensivePhaseEndSeconds) {
-      const index = Math.floor((elapsedSeconds - STRATEGY.expensivePhaseStartSeconds) / STRATEGY.intervalSeconds);
-      return { phase: 'expensive', index, atSecond: STRATEGY.expensivePhaseStartSeconds + index * STRATEGY.intervalSeconds };
+    if (elapsedSeconds >= STRATEGY.latePhaseStartSeconds
+      && elapsedSeconds <= STRATEGY.latePhaseEndSeconds) {
+      const index = Math.floor((elapsedSeconds - STRATEGY.latePhaseStartSeconds) / STRATEGY.intervalSeconds);
+      return { phase: 'lateCheap', index, atSecond: STRATEGY.latePhaseStartSeconds + index * STRATEGY.intervalSeconds };
     }
     return null;
   }
@@ -193,15 +193,15 @@ class ProbabilityBot extends CalibratedBot {
       return;
     }
     const elapsedSeconds = (now - m.start) / 1000;
-    if (elapsedSeconds > STRATEGY.expensivePhaseEndSeconds) {
+    if (elapsedSeconds > STRATEGY.latePhaseEndSeconds) {
       r.pending = null; this.decide(r, 'WAIT', 'Entry schedule ended after 195 seconds; no more trades this window.'); return;
     }
     const slot = this.scheduledSlot(elapsedSeconds);
     if (!slot) {
       r.pending = null;
       this.decide(r, 'WAIT', elapsedSeconds > STRATEGY.cheapPhaseEndSeconds
-        && elapsedSeconds < STRATEGY.expensivePhaseStartSeconds
-        ? 'Scheduled pause from 90 to 105 seconds; waiting for the expensive-side phase.'
+        && elapsedSeconds < STRATEGY.latePhaseStartSeconds
+        ? 'Scheduled pause from 90 to 105 seconds; waiting for the next cheap-side slots.'
         : 'Outside a scheduled entry slot.');
       return;
     }
@@ -224,9 +224,7 @@ class ProbabilityBot extends CalibratedBot {
       });
       return;
     }
-    const side = up.bestAsk === down.bestAsk ? null : slot.phase === 'cheap'
-      ? (up.bestAsk < down.bestAsk ? 'UP' : 'DOWN')
-      : (up.bestAsk > down.bestAsk ? 'UP' : 'DOWN');
+    const side = up.bestAsk === down.bestAsk ? null : up.bestAsk < down.bestAsk ? 'UP' : 'DOWN';
     if (!side) {
       const reason = 'UP and DOWN asks are equal; no unique side qualifies for this phase.';
       this.recordAttempt(schedule, slotKey, { status: 'SKIPPED', reason, at: now, phase: slot.phase, atSecond: slot.atSecond });
@@ -234,14 +232,10 @@ class ProbabilityBot extends CalibratedBot {
       return;
     }
     const q = r.quotes[side], other = r.quotes[side === 'UP' ? 'DOWN' : 'UP'];
-    const threshold = slot.phase === 'cheap' ? STRATEGY.cheapThreshold : STRATEGY.expensiveThreshold;
-    const qualifies = slot.phase === 'cheap'
-      ? q.bestAsk < threshold && q.bestAsk < other.bestAsk
-      : q.bestAsk > threshold && q.bestAsk > other.bestAsk;
+    const threshold = STRATEGY.cheapThreshold;
+    const qualifies = q.bestAsk < threshold && q.bestAsk < other.bestAsk;
     if (!qualifies) {
-      const reason = slot.phase === 'cheap'
-        ? `${side} ask must be below $${threshold.toFixed(2)} and lower than the opposite ask.`
-        : `${side} ask must be above $${threshold.toFixed(2)} and higher than the opposite ask.`;
+      const reason = `${side} ask must be below $${threshold.toFixed(2)} and lower than the opposite ask.`;
       this.recordAttempt(schedule, slotKey, { status: 'SKIPPED', reason, at: now, phase: slot.phase, atSecond: slot.atSecond, side, ask: q.bestAsk });
       this.decide(r, 'WAIT', `Slot ${slot.atSecond}s skipped: ${reason}`, {
         side, phase: slot.phase, scheduledSecond: slot.atSecond, ask: q.bestAsk,
@@ -254,9 +248,7 @@ class ProbabilityBot extends CalibratedBot {
       r.pending = null; this.decide(r, 'WAIT', reason, { side, phase: slot.phase, scheduledSecond: slot.atSecond }); return;
     }
     const depthBook = this.entryBook(r, m, side);
-    const allowPrice = slot.phase === 'cheap'
-      ? price => price < STRATEGY.cheapThreshold
-      : price => price > STRATEGY.expensiveThreshold;
+    const allowPrice = price => price < STRATEGY.cheapThreshold;
     const plan = fixedSharePlan(depthBook, a.cash, f, allowPrice);
     if (!plan) {
       const fullDepthPlan = fixedSharePlan(depthBook, Number.MAX_VALUE, f, allowPrice);
@@ -268,9 +260,7 @@ class ProbabilityBot extends CalibratedBot {
         side, phase: slot.phase, scheduledSecond: slot.atSecond, cash: a.cash,
       }); return;
     }
-    const entryReason = `${slot.phase} phase, ${slot.atSecond}s slot: ${slot.phase === 'cheap'
-      ? 'currently cheaper side ask below $0.50'
-      : 'currently more expensive side ask above $0.50; independent of earlier entries'}.`;
+    const entryReason = `Cheap-only ${slot.atSecond}s slot: currently cheaper side ask strictly below $0.50.`;
     const position = {
       id: `timed-${m.start}-${slot.phase}-${slot.index}-${++this.tradeSequence}`, timeframe: tf,
       marketId: m.id, marketSlug: m.slug, title: m.title, tokenId: m.tokens[side],
@@ -444,7 +434,7 @@ class ProbabilityBot extends CalibratedBot {
     for (const [key, value] of Object.entries(saved.windowSchedules || {})) {
       if (!value || !Number.isFinite(value.windowStart)) continue;
       const attempts = Object.fromEntries(Object.entries(value.attempts || {}).filter(([slot, attempt]) =>
-        /^(cheap|expensive)-[0-6]$/.test(slot) && attempt
+        /^(cheap|lateCheap)-[0-6]$/.test(slot) && attempt
         && ['FILLED', 'SKIPPED'].includes(attempt.status)));
       this.windowSchedules[key] = { windowStart: value.windowStart, attempts };
     }

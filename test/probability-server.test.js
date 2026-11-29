@@ -50,7 +50,7 @@ test('production HTTP exposes the new paper strategy, scores and mobile dashboar
   assert.equal(state.strategy.id, ProbabilityBot.STRATEGY.id); assert.equal(state.model.up, .65);
   assert.equal(state.strategy.entriesPaused, false);
   assert.equal(state.strategy.cheapThreshold, .50);
-  assert.equal(state.strategy.expensiveThreshold, .50);
+  assert.equal(state.strategy.entryMode, 'cheap-only');
   assert.equal(state.strategy.maxEntriesPerWindow, 14);
   assert.equal(state.validation.enabled, true);
   assert.equal(state.validation.entriesPaused, false);
@@ -66,7 +66,7 @@ test('production HTTP exposes the new paper strategy, scores and mobile dashboar
   assert.match(ui.nodes.get('decision').innerHTML, /Bought 50 UP shares/);
   assert.match(ui.nodes.get('schedule').innerHTML, /15s/);
   assert.match(ui.nodes.get('schedule').innerHTML, /BOUGHT/);
-  assert.match(ui.nodes.get('schedule').innerHTML, /either side that is currently more expensive/);
+  assert.match(ui.nodes.get('schedule').innerHTML, /Keep buying the currently cheaper side/);
   assert.doesNotMatch(ui.nodes.get('sides').innerHTML, /fixed for the whole|locked|LOCKED/);
   assert.match(ui.nodes.get('sides').innerHTML, /each slot independently chooses/);
   assert.match(ui.nodes.get('winCard').innerHTML, /NO-TRADE PAUSE/);
