@@ -21,7 +21,7 @@ function fixture() {
   const feed = { start() {}, stop() {}, async refreshHistory() {}, async refreshReference() {},
     evaluate: () => ({ ...model, at: now }), snapshot: () => ({}) };
   const data = { getMarket: async id => ({ id }), resolvedWinner: () => 'UP' };
-  const bot = new ProbabilityBot({ now: () => now, feed, marketData: data }), r = bot.records['5m'], a = bot.accounts['5m'];
+  const bot = new ProbabilityBot({ now: () => now, feed, marketData: data, entriesPaused: false }), r = bot.records['5m'], a = bot.accounts['5m'];
   r.market = { id: 'm', slug: 'btc-updown-5m-test', title: 'BTC', start: START, end: START + 300000,
     tokens: { UP: 'u', DOWN: 'd' }, feesEnabled: true, feeSchedule: { rate: .05, exponent: 1 } };
   function book(side = 'UP', ask = .4, bid = .39, size = 500, overrides = {}) {
@@ -169,6 +169,25 @@ test('no entry in last 20 seconds, including pending requests crossing the cutof
 test('held position does not buy more or automatically flip when opposite side looks attractive', () => {
   const f = fixture(), p = f.enter(); f.advance(); f.book(); f.book('DOWN', .1, .09); f.consider();
   assert.equal(f.a.positions.length, 1); assert.equal(f.a.positions[0], p); assert.equal(f.r.pending, null);
+});
+test('production entry pause blocks new buys but continues managing held positions', () => {
+  const f = fixture();
+  const production = new ProbabilityBot({ now: () => f.now, feed: f.feed, marketData: f.data });
+  assert.equal(production.snapshot().strategy.entriesPaused, true);
+  f.bot.entriesPaused = true;
+  f.book('UP'); f.bot.consider('5m', f.now);
+  assert.equal(f.a.positions.length, 0);
+  assert.equal(f.r.pending, null);
+  assert.equal(f.r.decision.action, 'WAIT');
+  assert.match(f.r.decision.reason, /entries are paused for validation/);
+
+  const managed = fixture(), p = managed.enter();
+  managed.bot.entriesPaused = true;
+  managed.setModel({ up: .2, lowerUp: .13 });
+  managed.advance(); managed.book('UP', .52, .50); managed.consider();
+  assert.equal(p.status, 'OPEN');
+  assert.equal(p.exitIntent.reason, 'BID_ABOVE_FAIR_VALUE');
+  assert.equal(managed.r.decision.action, 'SELL_PENDING');
 });
 test('strategy exits never sell below entry cost after entry and exit fees', () => {
   const f = fixture(), p = f.enter();

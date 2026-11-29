@@ -44,7 +44,7 @@ async function main() {
   bot.start();
   const server = startServer(bot, process.env.PORT || 3000);
 
-  console.log('MODE: PAPER ONLY -- BTC 5m time-aware TWAP probability ensemble; 10-minute actual BTC movements, cost-aware entries and model exits. Up to 50 shares, 2% entry budget and 5% open-cost cap. No recovery or live execution.');
+  console.log(`MODE: PAPER ONLY -- BTC 5m time-aware TWAP probability ensemble; 10-minute actual BTC movements, cost-aware entries and model exits. Up to 50 shares, 2% entry budget and 5% open-cost cap. ${bot.entriesPaused ? 'New paper entries paused for validation; existing positions remain managed.' : 'New paper entries enabled.'} No recovery or live execution.`);
 
   let stopping = false;
   const shutdown = async () => {

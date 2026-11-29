@@ -8,6 +8,7 @@ const STRATEGY = Object.freeze({
   mode: 'PAPER', timeframes: ['5m'], targetShares: 50,
   entryCapitalPercent: 2, openCostPercent: 5, minEdge: .03,
   maxEntriesPerWindow: 20, cooldownSeconds: 5, entryCutoffSeconds: 20, latencyMs: 500,
+  entriesPaused: true,
   modelExitHoldBidAbove: .80,
   model: 'Ten-minute BTC movement ensemble: diffusion, decaying momentum and evidence-weighted mean reversion.',
   entrySelection: 'Compare both sides by executable fee- and uncertainty-adjusted edge, not by highest win probability. A below-50% side can qualify. Equal-edge choices prefer the lower all-in price.',
@@ -59,6 +60,7 @@ class ProbabilityBot extends CalibratedBot {
   constructor(options = {}) {
     super(options);
     this.feed = options.feed || new ProbabilityFeed({ now: this.now });
+    this.entriesPaused = options.entriesPaused ?? STRATEGY.entriesPaused;
     this.referenceKey = null; this.tradeSequence = 0;
     for (const r of Object.values(this.records)) { r.decision = null; r.model = null; r.lastExitAt = 0; }
   }
@@ -125,6 +127,11 @@ class ProbabilityBot extends CalibratedBot {
     if (held) {
       r.pending = null;
       this.managePosition(held, r, a, now, model);
+      return;
+    }
+    if (this.entriesPaused) {
+      r.pending = null;
+      this.decide(r, 'WAIT', 'New paper entries are paused for validation; existing positions remain managed and settle normally.');
       return;
     }
     if (model.status !== 'READY') {
@@ -277,7 +284,7 @@ class ProbabilityBot extends CalibratedBot {
   }
   snapshot() {
     const state = super.snapshot();
-    return { ...state, strategy: STRATEGY, feed: this.feed.snapshot(),
+    return { ...state, strategy: { ...STRATEGY, entriesPaused: this.entriesPaused }, feed: this.feed.snapshot(),
       model: this.records['5m'].model, risk: { budget: this.riskBudget(this.accounts['5m']),
         ...Object.fromEntries(['entryCapitalPercent', 'openCostPercent', 'targetShares'].map(k => [k, STRATEGY[k]])) } };
   }
