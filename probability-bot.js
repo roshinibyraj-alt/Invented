@@ -9,7 +9,7 @@ const STRATEGY = Object.freeze({
   mode: 'PAPER', timeframes: ['5m'], targetShares: 50,
   entryCapitalPercent: 2, openCostPercent: 5, minEdge: .03,
   maxEntriesPerWindow: 20, cooldownSeconds: 5, entryCutoffSeconds: 20, latencyMs: 500,
-  entriesPaused: true,
+  entriesPaused: false,
   modelExitHoldBidAbove: .80,
   model: 'Ten-minute BTC movement ensemble: diffusion, decaying momentum and evidence-weighted mean reversion.',
   entrySelection: 'Compare both sides by executable fee- and uncertainty-adjusted edge, not by highest win probability. A below-50% side can qualify. Equal-edge choices prefer the lower all-in price.',

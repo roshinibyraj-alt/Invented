@@ -21,7 +21,7 @@ function fixture() {
   const feed = { start() {}, stop() {}, async refreshHistory() {}, async refreshReference() {},
     evaluate: () => ({ ...model, at: now }), snapshot: () => ({}) };
   const data = { getMarket: async id => ({ id }), resolvedWinner: () => 'UP' };
-  const bot = new ProbabilityBot({ now: () => now, feed, marketData: data, entriesPaused: false }), r = bot.records['5m'], a = bot.accounts['5m'];
+  const bot = new ProbabilityBot({ now: () => now, feed, marketData: data }), r = bot.records['5m'], a = bot.accounts['5m'];
   r.market = { id: 'm', slug: 'btc-updown-5m-test', title: 'BTC', start: START, end: START + 300000,
     tokens: { UP: 'u', DOWN: 'd' }, feesEnabled: true, feeSchedule: { rate: .05, exponent: 1 } };
   function book(side = 'UP', ask = .4, bid = .39, size = 500, overrides = {}) {
@@ -170,10 +170,11 @@ test('held position does not buy more or automatically flip when opposite side l
   const f = fixture(), p = f.enter(); f.advance(); f.book(); f.book('DOWN', .1, .09); f.consider();
   assert.equal(f.a.positions.length, 1); assert.equal(f.a.positions[0], p); assert.equal(f.r.pending, null);
 });
-test('production entry pause blocks new buys but continues managing held positions', () => {
+test('configured entry pause blocks new buys but continues managing held positions', () => {
   const f = fixture();
   const production = new ProbabilityBot({ now: () => f.now, feed: f.feed, marketData: f.data });
-  assert.equal(production.snapshot().strategy.entriesPaused, true);
+  assert.equal(production.snapshot().strategy.entriesPaused, false);
+  assert.equal(production.snapshot().validation.entriesPaused, false);
   f.bot.entriesPaused = true;
   f.book('UP'); f.bot.consider('5m', f.now);
   assert.equal(f.a.positions.length, 0);
