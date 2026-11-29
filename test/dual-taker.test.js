@@ -70,11 +70,51 @@ test('official settlement and restart reconcile fee-bearing ledger without a sec
  let archives=0;g.b.ledgerStore={save:async()=>{},archive:async()=>{archives++;}};
  assert.equal(await restoreOrResetLedger(g.b,saved,STRATEGY.id),'restored');assert.equal(archives,0);
 });
-test('10-window review retains pause rule and adds 30 dollars, not 30 shares',()=>{
+test('each box independently latches paused once cumulative realized P&L reaches $300',()=>{
+ const f=fixture();
+ f.b.boxState.UP.cumulativePnl=299.99;
+ assert.equal(f.b.updateProfitTargetPauses(),false);
+ assert.equal(f.b.boxState.UP.paused,false);
+ f.b.boxState.UP.cumulativePnl=300;
+ assert.equal(f.b.updateProfitTargetPauses(),true);
+ assert.equal(f.b.boxState.UP.paused,true);
+ assert.equal(f.b.boxState.UP.profitTargetReached,true);
+ assert.equal(f.b.boxState.DOWN.paused,false);
+ f.b.boxState.UP.cumulativePnl=250;
+ f.b.updateProfitTargetPauses();
+ assert.equal(f.b.boxState.UP.paused,true);
+  assert.equal(f.b.snapshot().boxes.UP.profitTargetReached,true);
+ assert.equal(STRATEGY.profitTarget,300);
+});
+test('completed window P&L applies the profit target before the next window',()=>{
+ const f=fixture(),start=START-300000;
+ f.b.boxState.UP.cumulativePnl=299;
+ f.b.boxWindows[String(start)]={windowStart:start,windowEnd:START-100,completed:false,
+   skippedLate:false,orders:{UP:{status:'FILLED'},DOWN:{status:'FILLED'}}};
+ f.a.history.push({strategyId:STRATEGY.id,boxSide:'UP',side:'UP',windowStart:start,pnl:1});
+ f.b.finalizeWindows(START);
+ assert.equal(f.b.boxState.UP.cumulativePnl,300);
+ assert.equal(f.b.boxState.UP.paused,true);
+ assert.equal(f.b.boxState.DOWN.paused,false);
+});
+test('10-window size review retains winner profit divided by 10 without pausing below target',()=>{
  const f=fixture();for(let i=0;i<10;i++)f.b.boxWindows[START+i*300000]={
    windowStart:START+i*300000,completed:true,pnl:{UP:30,DOWN:-20},orders:{}};
- f.b.reviewCompletedWindows();assert.equal(f.b.boxState.UP.paused,true);
+ f.b.reviewCompletedWindows();assert.equal(f.b.boxState.UP.paused,false);
+ assert.equal(f.b.boxState.DOWN.paused,false);
  assert.equal(f.b.boxState.DOWN.extraOrderValue,30);
+ assert.equal(f.b.lastReview.upPnl,300);
+ assert.equal(f.b.lastReview.action.includes('No box has reached the $300 target'),true);
+});
+test('10-window size review cannot resume a box that reached its profit target',()=>{
+ const f=fixture();f.b.boxState.UP.cumulativePnl=300;f.b.updateProfitTargetPauses();
+ for(let i=0;i<10;i++)f.b.boxWindows[START+i*300000]={
+   windowStart:START+i*300000,completed:true,pnl:{UP:0,DOWN:-20},orders:{}};
+ f.b.reviewCompletedWindows();
+ assert.equal(f.b.boxState.UP.paused,true);
+ assert.equal(f.b.boxState.UP.profitTargetReached,true);
+ assert.equal(f.b.boxState.DOWN.paused,false);
+ assert.equal(f.b.lastReview.action.includes('Keep UP paused at the $300 target'),true);
 });
 test('late startup skips current window and reset archives maker history once',async()=>{
  const f=fixture();f.at(11000);f.books();f.b.consider('5m',START+11000);

@@ -10,9 +10,13 @@ test('live HTTP exposes dual-box state, health and black mobile dashboard',async
  assert.equal((await fetch(url+'/api/healthz')).status,200);
  const state=await(await fetch(url+'/api/state')).json();
  assert.equal(state.strategy.id,STRATEGY.id);
+ assert.equal(state.strategy.profitTarget,300);
  assert.equal(state.boxes.UP.baseShares,100);assert.equal(state.boxes.DOWN.paused,false);
+ assert.equal(state.boxes.UP.profitTarget,300);assert.equal(state.boxes.UP.profitTargetReached,false);
  const html=await(await fetch(url)).text();
- assert.match(html,/dual-box-taker-v9/);assert.match(html,/background:#000/);
+ assert.match(html,/dual-box-taker-v10/);assert.match(html,/background:#000/);
+ assert.ok(html.includes('cumulative net realized P&amp;L reaches $300'));
+ assert.ok(html.includes('winner-block net profit ÷ 10'));
  assert.match(html,/viewport/);assert.match(html,/PAPER ONLY/);
  assert.ok(html.indexOf('id="boxes"')<html.indexOf('id="paper-account"'));
  const nodes=new Map();

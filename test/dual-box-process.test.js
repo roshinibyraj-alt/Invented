@@ -20,7 +20,7 @@ test('real process archives old ledger, starts new engine, and persists one-time
   await new Promise(r=>setTimeout(r,50));
  }
  assert.ok(state,'HTTP startup timed out: '+output);
- assert.equal(state.strategy.id,'invented-btc5m-dual-box-taker-adaptive-v9');
+ assert.equal(state.strategy.id,'invented-btc5m-dual-box-taker-adaptive-v10');
  assert.equal(state.accounts['5m'].cash,1500);assert.equal(state.accounts['5m'].totalClosed,0);
  assert.equal(state.accounts['5m'].positions.length,0);
  assert.equal(state.boxes.UP.paused,false);assert.equal(state.boxes.DOWN.paused,false);

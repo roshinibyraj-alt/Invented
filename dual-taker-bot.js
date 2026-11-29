@@ -1,21 +1,21 @@
 'use strict';
 const { DualBoxBot } = require('./dual-box-bot');
 const { ProbabilityBot } = require('./probability-bot');
-const SIDES = ['UP', 'DOWN'], EPS = 1e-6, LATENCY = 500, BASE_SHARES = 100;
+const SIDES = ['UP', 'DOWN'], EPS = 1e-6, LATENCY = 500, BASE_SHARES = 100, PROFIT_TARGET = 300;
 const STRATEGY = Object.freeze({
-  id: 'invented-btc5m-dual-box-taker-adaptive-v9',
-  name: 'BTC 5m · Window-open taker boxes', version: 9, mode: 'PAPER', timeframes: ['5m'],
+  id: 'invented-btc5m-dual-box-taker-adaptive-v10',
+  name: 'BTC 5m · Window-open taker boxes', version: 10, mode: 'PAPER', timeframes: ['5m'],
   orderType: 'TAKER_IOC', baseShares: BASE_SHARES, submissionLatencyMs: LATENCY,
-  entryWindowSeconds: 10, reviewWindows: 10,
+  entryWindowSeconds: 10, reviewWindows: 10, profitTarget: PROFIT_TARGET,
   takeProfitBid: .99, takeProfitAccountingPrice: 1, stopLossBid: .01,
   fees: 'Entry taker fees use the official market fee schedule; exit fee debits remain zero by user instruction.',
   rebate: 'No maker rebate is accrued on taker buys. No taker rebate is assumed.',
   execution: 'Each active box requests a market buy at window open, waits 500 ms execution latency, then consumes a fresh ask book once. Available depth/cash can produce partial fills; unfilled remainder is cancelled, never rested or retried.',
-  adaptation: 'Review 10 completed windows. Pause the profitable box when the other loses, and add winner-block net profit divided by 10 in order value to the other box’s base 100 shares. Extra order value excludes fees.',
+  adaptation: 'Each box pauses once its cumulative net realized P&L reaches $300. The separate 10-window size review remains: when one block is positive and the other negative, add winner-block net profit divided by 10 in order value to the other box’s base 100 shares. Target-paused boxes stay paused; extra order value excludes fees.',
   warning: 'Paper-only simulation, not live order submission. Depth, latency, spread and entry fees are modeled; actual execution can differ. TP at $0.99 bid is credited synthetically as $1/share. Exit fees are artificially zero.',
 });
 const round = (x, n=8) => Number(x.toFixed(n));
-const box = () => ({paused:false, baseShares:BASE_SHARES, extraOrderValue:0, cumulativePnl:0});
+const box = () => ({paused:false, profitTargetReached:false, baseShares:BASE_SHARES, extraOrderValue:0, cumulativePnl:0});
 function feesFor(m) {
   if (m.feesEnabled === false) return {rate:0, exponent:1};
   const rate=m.feeSchedule?.rate, exponent=m.feeSchedule?.exponent;
@@ -73,7 +73,7 @@ class DualTakerBot extends DualBoxBot {
         status:late?'SKIPPED_LATE_START':b.paused?'PAUSED':'SCHEDULED',
         requestedAt:null,placedAt:null,filledShares:0,entryPrice:null,cost:0,fees:0,
         reason:late?'Startup/discovery missed the first 10 seconds; start next window.'
-          :b.paused?'Box paused by the 10-window review.':'Window-open taker request; waiting 500 ms execution latency.'};
+          :b.paused?'Box paused after reaching its $300 cumulative realized-profit target.':'Window-open taker request; waiting 500 ms execution latency.'};
     }
     this.boxWindows[key]=w;if(!late)this.schedulePlacement(w,this.now());this.dirty=true;return w;
   }
@@ -145,7 +145,24 @@ class DualTakerBot extends DualBoxBot {
       for(const side of SIDES)this.boxState[side].cumulativePnl=round(this.boxState[side].cumulativePnl+w.pnl[side]);
       this.dirty=true;
     }
+    this.updateProfitTargetPauses();
     this.reviewCompletedWindows();
+  }
+  updateProfitTargetPauses() {
+    let changed=false;
+    for(const side of SIDES) {
+      const b=this.boxState[side];
+      if(!b.profitTargetReached&&b.cumulativePnl>=PROFIT_TARGET) {
+        b.profitTargetReached=true;
+        b.paused=true;
+        this.log(`${side} box paused: cumulative net realized P&L $${b.cumulativePnl.toFixed(2)} reached the $${PROFIT_TARGET} target.`);
+        changed=true;
+      } else if(b.profitTargetReached) {
+        b.paused=true;
+      }
+    }
+    if(changed)this.dirty=true;
+    return changed;
   }
   reviewCompletedWindows() {
     const sorted=Object.values(this.boxWindows).filter(w=>!w.skippedLate).sort((a,b)=>a.windowStart-b.windowStart);
@@ -153,34 +170,45 @@ class DualTakerBot extends DualBoxBot {
       const i=sorted.findIndex(w=>!w.reviewed);if(i<0)return;
       const block=sorted.slice(i,i+10);if(block.length<10||block.some(w=>!w.completed))return;
       const upPnl=round(block.reduce((s,w)=>s+w.pnl.UP,0)),downPnl=round(block.reduce((s,w)=>s+w.pnl.DOWN,0));
-      let pausedSide=null,scaledSide=null,extraOrderValue=0,action='Both boxes resume at base 100 shares.';
-      if(upPnl>0&&downPnl<0){pausedSide='UP';scaledSide='DOWN';extraOrderValue=upPnl/10;}
-      else if(downPnl>0&&upPnl<0){pausedSide='DOWN';scaledSide='UP';extraOrderValue=downPnl/10;}
+      let scaledSide=null,extraOrderValue=0;
+      const targetPausedSides=SIDES.filter(side=>this.boxState[side].profitTargetReached);
+      if(upPnl>0&&downPnl<0){scaledSide='DOWN';extraOrderValue=upPnl/10;}
+      else if(downPnl>0&&upPnl<0){scaledSide='UP';extraOrderValue=downPnl/10;}
       else if(this.lastReview?.pausedSide&&
+        this.boxState[this.lastReview.pausedSide]?.profitTargetReached&&
         (this.lastReview.pausedSide==='UP'?Math.abs(upPnl)<EPS&&downPnl<0:Math.abs(downPnl)<EPS&&upPnl<0)){
-        pausedSide=this.lastReview.pausedSide;scaledSide=pausedSide==='UP'?'DOWN':'UP';
+        scaledSide=this.lastReview.pausedSide==='UP'?'DOWN':'UP';
         extraOrderValue=this.boxState[scaledSide].extraOrderValue;
       }
-      for(const side of SIDES){this.boxState[side].paused=side===pausedSide;
+      for(const side of SIDES){this.boxState[side].paused=this.boxState[side].profitTargetReached;
         this.boxState[side].extraOrderValue=side===scaledSide?round(extraOrderValue,6):0;}
-      if(pausedSide)action=`Pause ${pausedSide}; ${scaledSide} buys base 100 shares plus $${extraOrderValue.toFixed(2)} of extra shares, plus entry fees.`;
+      const pausedText=targetPausedSides.length
+        ?`Keep ${targetPausedSides.join(' and ')} paused at the $${PROFIT_TARGET} target.`
+        :`No box has reached the $${PROFIT_TARGET} target.`;
+      const action=scaledSide
+        ?`${pausedText} Set ${scaledSide} to base 100 shares plus $${extraOrderValue.toFixed(2)} extra order value.`
+        :`${pausedText} No size adjustment this block.`;
       for(const w of block)w.reviewed=true;
-      this.lastReview={at:this.now(),upPnl,downPnl,pausedSide,scaledSide,extraOrderValue,action,
+      this.lastReview={at:this.now(),upPnl,downPnl,
+        pausedSide:targetPausedSides.length===1?targetPausedSides[0]:null,pausedSides:targetPausedSides,
+        scaledSide,extraOrderValue,action,
         windowStarts:block.map(w=>w.windowStart)};
       this.reviewHistory.unshift(this.lastReview);this.reviewHistory=this.reviewHistory.slice(0,100);
-      this.log(`Taker 10-window review: ${action}`);this.dirty=true;
+      this.log(`Taker 10-window size review: ${action}`);this.dirty=true;
     }
   }
   restoreLedger(saved) {
     if(saved.strategyId!==STRATEGY.id)throw Error('Wrong taker ledger.');
     super.restoreLedger(saved);
     for(const side of SIDES)this.boxState[side]={...box(),...this.boxState[side]};
+    this.updateProfitTargetPauses();
   }
   snapshot() {
     const s=super.snapshot();
     for(const side of SIDES) {
       const b=s.boxes[side];delete b.baseOrderValue;delete b.orderValue;delete b.totalMakerRebateEstimate;
       b.baseShares=BASE_SHARES;b.extraOrderValue=this.boxState[side].extraOrderValue;
+      b.profitTarget=PROFIT_TARGET;b.profitTargetReached=this.boxState[side].profitTargetReached;
       const ps=s.accounts['5m'].positions.filter(p=>p.boxSide===side);
       b.openPnl=ps.every(p=>p.mark?.value!=null)?ps.reduce((sum,p)=>sum+p.mark.value+(p.proceeds||0)-p.cost-p.entryFees,0):null;
     }
