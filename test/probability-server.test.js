@@ -14,9 +14,9 @@ function snapshot() {
     edges: { UP: { probability: .65, lowerProbability: .58, bid: .39, ask: .4, conservativeEdge: .168, feePerShare: .012, fresh: true },
       DOWN: { probability: .35, lowerProbability: .28, bid: .60, ask: .61, conservativeEdge: -.342, feePerShare: .012, fresh: true } },
     decision: { action: 'BUY_PENDING', reason: 'UP offers positive conservative edge', side: 'UP', at: now } };
-  s.schedule = { windowStart: now - 100000, cheapSide: 'UP', filledSlots: 1, skippedSlots: 1,
+  s.schedule = { windowStart: now - 100000, filledSlots: 1, skippedSlots: 1,
     attempts: {
-      'cheap-0': { status: 'SKIPPED', phase: 'cheap', atSecond: 0, side: 'UP', at: now - 100000, reason: 'UP ask must be below $0.40 and lower than the opposite ask.' },
+      'cheap-0': { status: 'SKIPPED', phase: 'cheap', atSecond: 0, side: 'UP', at: now - 100000, reason: 'UP ask must be below $0.50 and lower than the opposite ask.' },
       'cheap-1': { status: 'FILLED', phase: 'cheap', atSecond: 15, side: 'UP', at: now - 85000, entryPrice: .37, shares: 50, reason: 'filled' },
     } };
   s.accounts['5m'].equityCurve = [{ at: now - 15000, equity: 1500, settledBalance: 1500 }, { at: now, equity: 1500, settledBalance: 1500 }];
@@ -49,7 +49,7 @@ test('production HTTP exposes the new paper strategy, scores and mobile dashboar
   const state = await (await fetch(url + '/api/state')).json();
   assert.equal(state.strategy.id, ProbabilityBot.STRATEGY.id); assert.equal(state.model.up, .65);
   assert.equal(state.strategy.entriesPaused, false);
-  assert.equal(state.strategy.cheapThreshold, .40);
+  assert.equal(state.strategy.cheapThreshold, .50);
   assert.equal(state.strategy.expensiveThreshold, .50);
   assert.equal(state.strategy.maxEntriesPerWindow, 14);
   assert.equal(state.validation.enabled, true);
@@ -66,6 +66,9 @@ test('production HTTP exposes the new paper strategy, scores and mobile dashboar
   assert.match(ui.nodes.get('decision').innerHTML, /Bought 50 UP shares/);
   assert.match(ui.nodes.get('schedule').innerHTML, /15s/);
   assert.match(ui.nodes.get('schedule').innerHTML, /BOUGHT/);
+  assert.match(ui.nodes.get('schedule').innerHTML, /either side that is currently more expensive/);
+  assert.doesNotMatch(ui.nodes.get('sides').innerHTML, /fixed for the whole|locked|LOCKED/);
+  assert.match(ui.nodes.get('sides').innerHTML, /each slot independently chooses/);
   assert.match(ui.nodes.get('winCard').innerHTML, /NO-TRADE PAUSE/);
   assert.match(ui.nodes.get('explain').innerHTML, /passive research comparison/);
   assert.match(ui.nodes.get('explain').innerHTML, /synthetic paper take-profit/);

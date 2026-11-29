@@ -57,18 +57,18 @@ function fixture({ cash = 1500 } = {}) {
 }
 
 test('strategy metadata exposes the exact 14-slot paper schedule', () => {
-  assert.equal(STRATEGY.id, 'invented-btc5m-timed-threshold-tpsl-v5');
+  assert.equal(STRATEGY.id, 'invented-btc5m-independent-phases-tpsl-v6');
   assert.equal(STRATEGY.takeProfitBid, .99);
   assert.equal(STRATEGY.takeProfitAccountingPrice, 1);
   assert.equal(STRATEGY.stopLossBid, .01);
   assert.equal(STRATEGY.targetShares, 50);
-  assert.equal(STRATEGY.cheapThreshold, .40);
+  assert.equal(STRATEGY.cheapThreshold, .50);
   assert.equal(STRATEGY.expensiveThreshold, .50);
   assert.equal(STRATEGY.maxEntriesPerWindow, 14);
   assert.equal(STRATEGY.entriesPaused, false);
 });
 
-test('cheap phase buys exactly 50 below 40 cents even while the research model is unavailable', () => {
+test('cheap phase buys exactly 50 below 50 cents even while the research model is unavailable', () => {
   const f = fixture();
   f.at(0, { upAsk: .39, downAsk: .61 });
   assert.equal(f.a.positions.length, 1);
@@ -81,7 +81,7 @@ test('cheap phase buys exactly 50 below 40 cents even while the research model i
 
 test('cheap threshold is strict, applies to every fill, and each slot is attempted only once', () => {
   const exact = fixture();
-  exact.at(0, { upAsk: .40, downAsk: .61 });
+  exact.at(0, { upAsk: .50, downAsk: .61 });
   assert.equal(exact.a.positions.length, 0);
   assert.equal(exact.bot.windowSchedules[String(START)].attempts['cheap-0'].status, 'SKIPPED');
   exact.at(5, { upAsk: .39, downAsk: .61 });
@@ -89,11 +89,11 @@ test('cheap threshold is strict, applies to every fill, and each slot is attempt
 
   const levels = fixture();
   levels.at(0, { upAsk: .39, downAsk: .61,
-    upAsks: [{ price: '.39', size: '49' }, { price: '.40', size: '1000' }] });
-  assert.equal(levels.a.positions.length, 0, 'the .40 level cannot complete a cheap-side order');
+    upAsks: [{ price: '.39', size: '49' }, { price: '.50', size: '1000' }] });
+  assert.equal(levels.a.positions.length, 0, 'the .50 level cannot complete a cheap-side order');
 });
 
-test('expensive phase buys the same locked side only above 50 cents and when it is now higher', () => {
+test('expensive phase buys the currently higher side strictly above 50 cents', () => {
   const f = fixture();
   f.at(0, { upAsk: .39, downAsk: .61 });
   f.at(105, { upAsk: .51, downAsk: .49 });
@@ -107,6 +107,46 @@ test('expensive phase buys the same locked side only above 50 cents and when it 
   equality.at(105, { upAsk: .50, downAsk: .49 });
   assert.equal(equality.a.positions.length, 1);
   assert.equal(equality.bot.windowSchedules[String(START)].attempts['expensive-0'].status, 'SKIPPED');
+});
+
+test('each cheap slot chooses independently, accepts 49c, and can switch UP to DOWN', () => {
+  const f = fixture();
+  f.at(0, { upAsk: .49, downAsk: .51 });
+  f.at(15, { upAsk: .53, downAsk: .47 });
+  assert.equal(f.a.positions.length, 2);
+  assert.equal(f.a.positions[0].side, 'DOWN');
+  assert.equal(f.a.positions[1].side, 'UP');
+  assert.equal(f.a.positions[1].entryPrice, .49);
+  assert.equal(f.bot.snapshot().sideHoldings.UP.shares, 50);
+  assert.equal(f.bot.snapshot().sideHoldings.DOWN.shares, 50);
+});
+
+test('expensive entries can buy the opposite side from cheap entries and change again', () => {
+  const f = fixture();
+  f.at(0, { upAsk: .39, downAsk: .61 });
+  f.at(105, { upAsk: .39, downAsk: .61 });
+  assert.equal(f.a.positions[0].side, 'DOWN', 'need not be the side bought cheaply');
+  f.at(120, { upAsk: .65, downAsk: .35 });
+  assert.equal(f.a.positions[0].side, 'UP', 'next expensive slot reselects independently');
+  assert.equal(f.a.positions.length, 3);
+});
+
+test('expensive phase works without any cheap entry or cheap-side schedule', () => {
+  const f = fixture();
+  f.at(105, { upAsk: .39, downAsk: .61 });
+  assert.equal(f.a.positions.length, 1);
+  assert.equal(f.a.positions[0].side, 'DOWN');
+  assert.equal(f.a.positions[0].scheduledPhase, 'expensive');
+  assert.equal(Object.keys(f.bot.windowSchedules[String(START)].attempts).length, 1);
+});
+
+test('equal asks never pick an arbitrary side in either phase', () => {
+  const f = fixture();
+  f.at(0, { upAsk: .49, downAsk: .49 });
+  f.at(105, { upAsk: .51, downAsk: .51 });
+  assert.equal(f.a.positions.length, 0);
+  assert.equal(f.bot.windowSchedules[String(START)].attempts['cheap-0'].status, 'SKIPPED');
+  assert.equal(f.bot.windowSchedules[String(START)].attempts['expensive-0'].status, 'SKIPPED');
 });
 
 test('schedule leaves the 90–105 gap, permits the 195-second slot, and stops after 195', () => {
@@ -188,7 +228,7 @@ test('restart restores processed slots and does not duplicate a scheduled fill',
   assert.equal(g.bot.windowSchedules[String(START)].attempts['cheap-0'].status, 'FILLED');
 });
 
-test('TP/SL upgrade resets old history once, archives it, and then restores without resetting', async () => {
+test('independent-phase upgrade resets v5 history once, archives it, then restores without resetting', async () => {
   const f = fixture();
   const prior = {
     id: 'prior-close', side: 'UP', initialShares: 50, shares: 50,
@@ -196,7 +236,7 @@ test('TP/SL upgrade resets old history once, archives it, and then restores with
     pnl: 1, feeRate: 0, feeExponent: 1, windowStart: START - 300_000,
     status: 'RESOLVED', winner: 'UP',
   };
-  const oldLedger = { strategyId: 'invented-btc5m-timed-threshold-v4',
+  const oldLedger = { strategyId: 'invented-btc5m-timed-threshold-tpsl-v5',
     accounts: { '5m': { ...f.a, cash: 1501, history: [prior] } }, events: [], tradeSequence: 7 };
   let saved, archived = 0;
   f.bot.ledgerStore = { save: async value => { saved = value; }, archive: async () => { archived++; } };

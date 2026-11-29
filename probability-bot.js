@@ -4,17 +4,17 @@ const ProbabilityFeed = require('./probability-feed');
 const SIDES = ['UP', 'DOWN'], EPS = 1e-6;
 const VALIDATION_SAMPLE_LIMIT = 5000;
 const STRATEGY = Object.freeze({
-  id: 'invented-btc5m-timed-threshold-tpsl-v5',
+  id: 'invented-btc5m-independent-phases-tpsl-v6',
   name: 'BTC 5m · Timed entries + TP/SL',
   mode: 'PAPER', timeframes: ['5m'], targetShares: 50,
-  cheapThreshold: .40, expensiveThreshold: .50, intervalSeconds: 15,
+  cheapThreshold: .50, expensiveThreshold: .50, intervalSeconds: 15,
   cheapPhaseStartSeconds: 0, cheapPhaseEndSeconds: 90,
   expensivePhaseStartSeconds: 105, expensivePhaseEndSeconds: 195,
   maxEntriesPerWindow: 14,
   takeProfitBid: .99, takeProfitAccountingPrice: 1, stopLossBid: .01,
   entriesPaused: false,
   model: 'Passive research comparator only; it does not select, block, or exit trades.',
-  entrySelection: 'At scheduled slots, buy the initially cheaper side only below $0.40, then buy that same side only after it becomes the higher-priced side above $0.50.',
+  entrySelection: 'Choose independently at every slot: in the cheap phase buy the currently lower-ask side strictly below $0.50; in the expensive phase buy the currently higher-ask side strictly above $0.50. No side is locked and expensive entries do not require earlier cheap entries.',
   exit: 'Before window close, a fresh best bid at or above $0.99 triggers synthetic paper take-profit credited at $1 per share; a fresh best bid at or below $0.01 triggers liquidation at available bids, net of fees. Any remaining shares wait for official resolution after window close. No model exits.',
   warning: 'Paper simulation only. The $0.99 take-profit is credited at a synthetic $1 per share without exit fees or depth simulation; it is not an executable return. Stop losses use visible bid depth and fees, so fills may be partial or below $0.01. Entries require fresh asks, visible depth, known fees, and available cash.',
 });
@@ -92,7 +92,7 @@ class ProbabilityBot extends CalibratedBot {
   }
   scheduleFor(m) {
     const key = String(m.start);
-    if (!this.windowSchedules[key]) this.windowSchedules[key] = { windowStart: m.start, cheapSide: null, attempts: {} };
+    if (!this.windowSchedules[key]) this.windowSchedules[key] = { windowStart: m.start, attempts: {} };
     return this.windowSchedules[key];
   }
   scheduledSlot(elapsedSeconds) {
@@ -211,7 +211,7 @@ class ProbabilityBot extends CalibratedBot {
       r.pending = null;
       const prior = schedule.attempts[slotKey];
       this.decide(r, 'WAIT', `Slot ${slot.atSecond}s already ${prior.status.toLowerCase()}: ${prior.reason}`, {
-        side: prior.side || schedule.cheapSide, phase: slot.phase, scheduledSecond: slot.atSecond,
+        side: prior.side || null, phase: slot.phase, scheduledSecond: slot.atSecond,
       });
       return;
     }
@@ -224,18 +224,16 @@ class ProbabilityBot extends CalibratedBot {
       });
       return;
     }
-    if (slot.phase === 'cheap' && !schedule.cheapSide) {
-      if (up.bestAsk < down.bestAsk) schedule.cheapSide = 'UP';
-      else if (down.bestAsk < up.bestAsk) schedule.cheapSide = 'DOWN';
-      if (schedule.cheapSide) this.dirty = true;
-    }
-    if (!schedule.cheapSide) {
-      const reason = 'No unique cheaper side is available to lock for this window.';
+    const side = up.bestAsk === down.bestAsk ? null : slot.phase === 'cheap'
+      ? (up.bestAsk < down.bestAsk ? 'UP' : 'DOWN')
+      : (up.bestAsk > down.bestAsk ? 'UP' : 'DOWN');
+    if (!side) {
+      const reason = 'UP and DOWN asks are equal; no unique side qualifies for this phase.';
       this.recordAttempt(schedule, slotKey, { status: 'SKIPPED', reason, at: now, phase: slot.phase, atSecond: slot.atSecond });
       this.decide(r, 'WAIT', reason, { phase: slot.phase, scheduledSecond: slot.atSecond });
       return;
     }
-    const side = schedule.cheapSide, q = r.quotes[side], other = r.quotes[side === 'UP' ? 'DOWN' : 'UP'];
+    const q = r.quotes[side], other = r.quotes[side === 'UP' ? 'DOWN' : 'UP'];
     const threshold = slot.phase === 'cheap' ? STRATEGY.cheapThreshold : STRATEGY.expensiveThreshold;
     const qualifies = slot.phase === 'cheap'
       ? q.bestAsk < threshold && q.bestAsk < other.bestAsk
@@ -271,8 +269,8 @@ class ProbabilityBot extends CalibratedBot {
       }); return;
     }
     const entryReason = `${slot.phase} phase, ${slot.atSecond}s slot: ${slot.phase === 'cheap'
-      ? 'initially cheaper side ask below $0.40'
-      : 'same side ask above $0.50 and now more expensive'}.`;
+      ? 'currently cheaper side ask below $0.50'
+      : 'currently more expensive side ask above $0.50; independent of earlier entries'}.`;
     const position = {
       id: `timed-${m.start}-${slot.phase}-${slot.index}-${++this.tradeSequence}`, timeframe: tf,
       marketId: m.id, marketSlug: m.slug, title: m.title, tokenId: m.tokens[side],
@@ -444,12 +442,11 @@ class ProbabilityBot extends CalibratedBot {
       .slice(0, VALIDATION_SAMPLE_LIMIT);
     this.windowSchedules = {};
     for (const [key, value] of Object.entries(saved.windowSchedules || {})) {
-      if (!value || !Number.isFinite(value.windowStart)
-        || ![null, 'UP', 'DOWN'].includes(value.cheapSide)) continue;
+      if (!value || !Number.isFinite(value.windowStart)) continue;
       const attempts = Object.fromEntries(Object.entries(value.attempts || {}).filter(([slot, attempt]) =>
         /^(cheap|expensive)-[0-6]$/.test(slot) && attempt
         && ['FILLED', 'SKIPPED'].includes(attempt.status)));
-      this.windowSchedules[key] = { windowStart: value.windowStart, cheapSide: value.cheapSide, attempts };
+      this.windowSchedules[key] = { windowStart: value.windowStart, attempts };
     }
     const r = this.records['5m'];
     r.lastExitAt = Math.max(0, ...a.history.map(p => p.closedAt || 0));
@@ -473,7 +470,7 @@ class ProbabilityBot extends CalibratedBot {
     const state = super.snapshot();
     const market = this.records['5m'].market;
     const schedule = market ? this.windowSchedules[String(market.start)] || {
-      windowStart: market.start, cheapSide: null, attempts: {},
+      windowStart: market.start, attempts: {},
     } : null;
     const attempts = schedule ? Object.values(schedule.attempts || {}) : [];
     const sideHoldings = Object.fromEntries(SIDES.map(side => {
