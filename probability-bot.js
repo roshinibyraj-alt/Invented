@@ -4,18 +4,19 @@ const ProbabilityFeed = require('./probability-feed');
 const SIDES = ['UP', 'DOWN'], EPS = 1e-6;
 const VALIDATION_SAMPLE_LIMIT = 5000;
 const STRATEGY = Object.freeze({
-  id: 'invented-btc5m-timed-threshold-v4',
-  name: 'BTC 5m · Timed threshold entries',
+  id: 'invented-btc5m-timed-threshold-tpsl-v5',
+  name: 'BTC 5m · Timed entries + TP/SL',
   mode: 'PAPER', timeframes: ['5m'], targetShares: 50,
   cheapThreshold: .40, expensiveThreshold: .50, intervalSeconds: 15,
   cheapPhaseStartSeconds: 0, cheapPhaseEndSeconds: 90,
   expensivePhaseStartSeconds: 105, expensivePhaseEndSeconds: 195,
   maxEntriesPerWindow: 14,
+  takeProfitBid: .99, takeProfitAccountingPrice: 1, stopLossBid: .01,
   entriesPaused: false,
   model: 'Passive research comparator only; it does not select, block, or exit trades.',
   entrySelection: 'At scheduled slots, buy the initially cheaper side only below $0.40, then buy that same side only after it becomes the higher-priced side above $0.50.',
-  exit: 'Hold every position to official market settlement. No model exits, stop losses, or take-profit orders.',
-  warning: 'Paper simulation only. Fixed-time price-threshold accumulation is experimental and is not evidence of profitability. Buys require fresh asks, sufficient visible depth, known fees, and available paper cash.',
+  exit: 'Before window close, a fresh best bid at or above $0.99 triggers synthetic paper take-profit credited at $1 per share; a fresh best bid at or below $0.01 triggers liquidation at available bids, net of fees. Any remaining shares wait for official resolution after window close. No model exits.',
+  warning: 'Paper simulation only. The $0.99 take-profit is credited at a synthetic $1 per share without exit fees or depth simulation; it is not an executable return. Stop losses use visible bid depth and fees, so fills may be partial or below $0.01. Entries require fresh asks, visible depth, known fees, and available cash.',
 });
 const feesFor = m => ({
   rate: m.feesEnabled === false ? 0 : Number(m.feeSchedule?.rate),
@@ -50,6 +51,7 @@ class ProbabilityBot extends CalibratedBot {
     this.validationSamples = [];
     this.validationError = null;
     this.windowSchedules = {};
+    this.ledgerReset = null;
     this.referenceKey = null; this.tradeSequence = 0;
     for (const r of Object.values(this.records)) { r.decision = null; r.model = null; r.lastExitAt = 0; }
   }
@@ -171,6 +173,8 @@ class ProbabilityBot extends CalibratedBot {
     if (!m || now < m.start || now >= m.end || m.raw?.closed || m.raw?.acceptingOrders === false) {
       r.pending = null; this.decide(r, 'WAIT', 'Waiting for an open current BTC five-minute market.'); return;
     }
+    // Risk exits run even when new entries are paused or the 195s entry cutoff has passed.
+    if (this.manageExits(r, a, now)) { r.pending = null; return; }
     const model = r.model = this.feed.evaluate(m);
     const f = feesFor(m);
     r.edges = Object.fromEntries(SIDES.map(side => {
@@ -185,7 +189,7 @@ class ProbabilityBot extends CalibratedBot {
     this.recordValidationForecast(tf, m, r, model, now);
     if (this.entriesPaused) {
       r.pending = null;
-      this.decide(r, 'WAIT', 'New paper entries are paused; existing positions remain held to official settlement.');
+      this.decide(r, 'WAIT', 'New paper entries are paused; TP/SL remains active on existing positions.');
       return;
     }
     const elapsedSeconds = (now - m.start) / 1000;
@@ -294,12 +298,77 @@ class ProbabilityBot extends CalibratedBot {
     });
     this.log(`${side} BUY 50 shares for ${slot.phase} slot ${slot.atSecond}s at $${plan.entryPrice.toFixed(4)} VWAP; fees $${plan.fees.toFixed(4)}.`);
   }
-  managePosition(p, r, a, now, model) {
-    if (p.exitIntent) { p.exitIntent = null; this.dirty = true; }
-    this.decide(r, 'HOLD', 'This strategy has no sell signals; the position stays open until official settlement.', { side: p.side });
+  exitBook(r, m, side) {
+    const q = r.quotes[side];
+    r.exitDepths = r.exitDepths || {};
+    let d = r.exitDepths[side];
+    if (!d || d.start !== m.start) d = r.exitDepths[side] = { start: m.start, at: 0, levels: {} };
+    if (q.exchangeAt > d.at) {
+      const next = {};
+      for (const l of q.bids) {
+        const old = d.levels[l.price];
+        next[l.price] = { seen: l.size, available: old
+          ? Math.min(l.size, old.available + Math.max(0, l.size - old.seen)) : l.size };
+      }
+      d.at = q.exchangeAt; d.levels = next; this.dirty = true;
+    }
+    return d;
   }
-  stopPosition(p, r) {
-    this.decide(r, 'HOLD', 'This strategy has no stop or model exit; the position stays open until official settlement.', { side: p?.side });
+  closePaperPosition(p, r, a, now, status) {
+    p.closedAt = now; p.status = status; p.payout = p.proceeds;
+    p.exitPrice = (p.proceeds + p.exitFees) / p.initialShares;
+    p.pnl = p.proceeds - p.cost - p.entryFees;
+    p.shares = p.initialShares; p.mark = null;
+    a.positions = a.positions.filter(x => x.id !== p.id); a.history.unshift(p);
+    this.dirty = true;
+    this.decide(r, 'SOLD', `${p.side} ${status === 'TAKE_PROFIT' ? 'take-profit credited at synthetic $1/share' : 'stop-loss filled at available bids'}; net P&L $${p.pnl.toFixed(2)}.`, { side: p.side });
+    this.log(`${p.side} ${status}: ${p.initialShares} shares closed; net P&L $${p.pnl.toFixed(2)}.`);
+  }
+  manageExits(r, a, now) {
+    let handled = false;
+    for (const p of [...a.positions]) {
+      if (p.marketId !== r.market.id || p.windowStart !== r.market.start
+        || now >= p.windowEnd || now < p.windowStart || !(p.shares > EPS)) continue;
+      const q = r.quotes[p.side];
+      if (!this.fresh(q, r.market, p.side, now) || !Number.isFinite(q.bestBid)) continue;
+      if (p.exitIntent?.type !== 'STOP_LOSS' && q.bestBid >= STRATEGY.takeProfitBid) {
+        const shares = p.shares, proceeds = shares * STRATEGY.takeProfitAccountingPrice;
+        p.proceeds += proceeds; a.cash += proceeds;
+        p.sales.push({ at: now, shares, price: 1, fee: 0, triggerBid: q.bestBid, synthetic: true });
+        p.exitReason = 'TAKE_PROFIT_099_SYNTHETIC_1';
+        p.takeProfitSynthetic = true; p.triggerBid = q.bestBid;
+        this.closePaperPosition(p, r, a, now, 'TAKE_PROFIT'); handled = true;
+        continue;
+      }
+      if (!p.exitIntent && q.bestBid <= STRATEGY.stopLossBid) {
+        p.exitIntent = { type: 'STOP_LOSS', triggeredAt: now, triggerBid: q.bestBid };
+        p.status = 'STOP_PENDING'; p.exitReason = 'STOP_LOSS_001'; this.dirty = true;
+      }
+      if (p.exitIntent?.type !== 'STOP_LOSS') continue;
+      handled = true;
+      const depth = this.exitBook(r, r.market, p.side);
+      for (const l of q.bids) {
+        const available = depth.levels[l.price]?.available || 0;
+        const shares = Math.min(p.shares, available);
+        if (shares <= EPS) continue;
+        const fee = Number((shares * unitFee(l.price, { rate: p.feeRate, exponent: p.feeExponent })).toFixed(5));
+        const proceeds = shares * l.price - fee;
+        p.shares -= shares; depth.levels[l.price].available -= shares;
+        p.exitFees += fee; p.fees += fee; p.proceeds += proceeds; a.cash += proceeds;
+        p.sales.push({ at: now, price: l.price, shares, fee });
+        this.dirty = true;
+      }
+      p.mark = this.mark(p, q, now);
+      if (p.shares <= EPS) this.closePaperPosition(p, r, a, now, 'STOPPED');
+      else this.decide(r, 'HOLD', `Stop-loss triggered on ${p.side}; ${p.shares.toFixed(2)} shares remain while waiting for fresh bid liquidity.`, { side: p.side });
+    }
+    return handled;
+  }
+  managePosition(p, r, a, now) {
+    return this.manageExits(r, a, now);
+  }
+  stopPosition(p, r, a, now) {
+    return this.manageExits(r, a, now);
   }
   async settle(now) {
     await super.settle(now);
@@ -366,6 +435,7 @@ class ProbabilityBot extends CalibratedBot {
     }
     if (Math.abs(cash - a.cash) > .0001) throw new Error('Probability ledger cash reconciliation failed.');
     this.accounts = saved.accounts; this.events = saved.events || [];
+    this.ledgerReset = saved.ledgerReset || null;
     this.tradeSequence = saved.tradeSequence || 0;
     this.validationSamples = (Array.isArray(saved.validationSamples) ? saved.validationSamples : [])
       .filter(sample => sample && Number.isFinite(sample.windowStart) && Number.isFinite(sample.windowEnd)
@@ -384,12 +454,14 @@ class ProbabilityBot extends CalibratedBot {
     const r = this.records['5m'];
     r.lastExitAt = Math.max(0, ...a.history.map(p => p.closedAt || 0));
     r.entryDepths = saved.entryDepths || {};
+    r.exitDepths = saved.exitDepths || {};
   }
   async flushLedger() {
     if (!this.ledgerStore) return;
     const payload = JSON.parse(JSON.stringify({ strategyId: STRATEGY.id, accounts: this.accounts,
       events: this.events, tradeSequence: this.tradeSequence,
       entryDepths: this.records['5m'].entryDepths || {}, validationSamples: this.validationSamples,
+      exitDepths: this.records['5m'].exitDepths || {}, ledgerReset: this.ledgerReset,
       windowSchedules: this.windowSchedules,
       savedAt: this.now() }));
     const write = this.saveChain.catch(() => {}).then(() => this.ledgerStore.save(payload));
@@ -404,7 +476,19 @@ class ProbabilityBot extends CalibratedBot {
       windowStart: market.start, cheapSide: null, attempts: {},
     } : null;
     const attempts = schedule ? Object.values(schedule.attempts || {}) : [];
+    const sideHoldings = Object.fromEntries(SIDES.map(side => {
+      const ps = state.accounts['5m'].positions.filter(p => p.side === side);
+      const shares = ps.reduce((sum, p) => sum + p.shares, 0);
+      const currentWindowShares = ps.filter(p => p.windowStart === market?.start).reduce((sum, p) => sum + p.shares, 0);
+      const q = this.records['5m'].quotes[side], fresh = market && this.fresh(q, market, side, state.now);
+      return [side, { shares, averageEntryPrice: shares > EPS
+        ? ps.reduce((sum, p) => sum + p.entryPrice * p.shares, 0) / shares : null,
+        currentWindowShares, priorWindowShares: shares - currentWindowShares,
+        liveAsk: fresh ? q.bestAsk : null, liveBid: fresh ? q.bestBid : null,
+        priceAt: fresh ? q.updatedAt : null }];
+    }));
     return { ...state, strategy: { ...STRATEGY, entriesPaused: this.entriesPaused }, feed: this.feed.snapshot(),
+      sideHoldings, ledgerReset: this.ledgerReset,
       model: this.records['5m'].model, validation: this.validationSummary(),
       schedule: schedule ? { ...schedule, filledSlots: attempts.filter(x => x.status === 'FILLED').length,
         skippedSlots: attempts.filter(x => x.status === 'SKIPPED').length } : null,

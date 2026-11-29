@@ -57,7 +57,10 @@ function fixture({ cash = 1500 } = {}) {
 }
 
 test('strategy metadata exposes the exact 14-slot paper schedule', () => {
-  assert.equal(STRATEGY.id, 'invented-btc5m-timed-threshold-v4');
+  assert.equal(STRATEGY.id, 'invented-btc5m-timed-threshold-tpsl-v5');
+  assert.equal(STRATEGY.takeProfitBid, .99);
+  assert.equal(STRATEGY.takeProfitAccountingPrice, 1);
+  assert.equal(STRATEGY.stopLossBid, .01);
   assert.equal(STRATEGY.targetShares, 50);
   assert.equal(STRATEGY.cheapThreshold, .40);
   assert.equal(STRATEGY.expensiveThreshold, .50);
@@ -152,7 +155,7 @@ test('fresh visible depth and available cash must cover all 50 shares', () => {
   assert.match(stale.r.decision.reason, /fresh two-sided asks/);
 });
 
-test('positions never sell on model or price signals and settle only on official result', async () => {
+test('between TP/SL boundaries positions ignore model signals and settle on official result', async () => {
   const f = fixture();
   f.at(0, { upAsk: .39, downAsk: .61 });
   const p = f.a.positions[0];
@@ -162,7 +165,6 @@ test('positions never sell on model or price signals and settle only on official
   assert.equal(p.shares, 50);
   assert.equal(p.status, 'OPEN');
   assert.equal(p.exitIntent, undefined);
-  assert.equal(f.r.decision.action, 'HOLD');
 
   f.market.resolvedWinner = 'UP';
   await f.bot.settle(START + 300_001);
@@ -186,7 +188,7 @@ test('restart restores processed slots and does not duplicate a scheduled fill',
   assert.equal(g.bot.windowSchedules[String(START)].attempts['cheap-0'].status, 'FILLED');
 });
 
-test('migration to the timed strategy preserves old paper history without archiving or resetting', async () => {
+test('TP/SL upgrade resets old history once, archives it, and then restores without resetting', async () => {
   const f = fixture();
   const prior = {
     id: 'prior-close', side: 'UP', initialShares: 50, shares: 50,
@@ -194,15 +196,145 @@ test('migration to the timed strategy preserves old paper history without archiv
     pnl: 1, feeRate: 0, feeExponent: 1, windowStart: START - 300_000,
     status: 'RESOLVED', winner: 'UP',
   };
-  f.a.cash = 1501;
-  f.a.history.push(prior);
-  const oldLedger = { strategyId: 'invented-btc5m-profit-only-v3',
-    accounts: f.bot.accounts, events: [], tradeSequence: 7 };
-  let saved;
-  f.bot.ledgerStore = { save: async value => { saved = value; } };
-  assert.equal(await restoreOrResetLedger(f.bot, oldLedger, STRATEGY.id), 'migrated');
-  assert.equal(f.a.cash, 1501);
-  assert.equal(f.a.history.length, 1);
+  const oldLedger = { strategyId: 'invented-btc5m-timed-threshold-v4',
+    accounts: { '5m': { ...f.a, cash: 1501, history: [prior] } }, events: [], tradeSequence: 7 };
+  let saved, archived = 0;
+  f.bot.ledgerStore = { save: async value => { saved = value; }, archive: async () => { archived++; } };
+  assert.equal(await restoreOrResetLedger(f.bot, oldLedger, STRATEGY.id), 'reset');
+  assert.equal(f.a.cash, 1500);
+  assert.equal(f.a.history.length, 0);
+  assert.equal(f.a.positions.length, 0);
+  assert.equal(archived, 1);
   assert.equal(saved.strategyId, STRATEGY.id);
-  assert.equal(saved.accounts['5m'].history[0].id, 'prior-close');
+  assert.equal(saved.ledgerReset.fromStrategyId, oldLedger.strategyId);
+  f.at(0);
+  await f.bot.flushLedger();
+  const g = fixture();
+  g.bot.ledgerStore = { save: async () => {}, archive: async () => { throw Error('must not reset twice'); } };
+  assert.equal(await restoreOrResetLedger(g.bot, saved, STRATEGY.id), 'restored');
+  assert.equal(g.bot.accounts['5m'].positions.length, 1);
+  assert.equal(g.bot.ledgerReset.at, START);
+});
+
+test('TP triggers at 99c bid after buy cutoff, even when paused, and credits synthetic $1', async () => {
+  const f = fixture();
+  f.at(0);
+  f.bot.entriesPaused = true;
+  f.at(220, { upAsk: .999, upBid: .989, downAsk: .02, downBid: .01 });
+  assert.equal(f.a.history.length, 0, 'bid below threshold does not TP even with a high ask');
+  f.at(221, { upAsk: .999, upBid: .99, downAsk: .02, downBid: .01 });
+  assert.equal(f.a.positions.length, 0);
+  assert.equal(f.a.history[0].status, 'TAKE_PROFIT');
+  assert.equal(f.a.history[0].payout, 50);
+  assert.equal(f.a.history[0].exitPrice, 1);
+  assert.equal(f.a.history[0].takeProfitSynthetic, true);
+  assert.equal(f.a.history[0].sales[0].triggerBid, .99);
+  assert.equal(f.a.history[0].sales[0].fee, 0);
+  assert.ok(Math.abs(f.a.cash - 1530.5) < 1e-6);
+  let saved;
+  f.bot.ledgerStore = { save: async x => { saved = x; } };
+  await f.bot.flushLedger();
+  const g = fixture(); g.bot.restoreLedger(saved);
+  assert.equal(g.bot.accounts['5m'].history[0].payout, 50);
+});
+
+test('SL threshold is inclusive, executes visible bids net of fees, and does not sell stale books', () => {
+  const f = fixture();
+  f.market.feesEnabled = true; f.market.feeSchedule = { rate: .02, exponent: 1 };
+  f.at(0);
+  f.at(220, { upAsk: .03, upBid: .011 });
+  assert.equal(f.a.history.length, 0);
+  f.at(221, { upAsk: .02, upBid: .01, exchangeAgeMs: 4000 });
+  assert.equal(f.a.history.length, 0);
+  f.at(222, { upAsk: .02, upBid: .01 });
+  const p = f.a.history[0];
+  assert.equal(p.status, 'STOPPED');
+  assert.ok(p.payout < .5 && p.payout > 0);
+  assert.ok(p.exitFees > 0);
+  assert.ok(Math.abs(p.pnl - (p.payout - p.cost - p.entryFees)) < 1e-8);
+  assert.ok(Math.abs(f.a.cash - (1500 + p.pnl)) < 1e-8);
+});
+
+test('SL bid depth is shared across positions and survives restart without double-filling', async () => {
+  const f = fixture(); f.at(0); f.at(15);
+  f.at(220, { upAsk: .02, upBid: .011 });
+  f.r.quotes.UP.bestBid = .01;
+  f.r.quotes.UP.bids = [{ price: .01, size: 60 }];
+  f.bot.consider('5m', f.now());
+  assert.equal(f.a.history.length, 1);
+  assert.equal(f.a.positions.length, 1);
+  assert.equal(f.a.positions[0].shares, 40);
+  assert.equal(f.a.positions[0].status, 'STOP_PENDING');
+  const cash = f.a.cash;
+  f.bot.consider('5m', f.now());
+  assert.equal(f.a.cash, cash, 'same book cannot fill twice');
+  let saved;
+  f.bot.ledgerStore = { save: async x => { saved = x; } };
+  await f.bot.flushLedger();
+  const g = fixture(); g.bot.restoreLedger(saved);
+  g.at(220, { upAsk: .02, upBid: .011 });
+  g.r.quotes.UP.bestBid = .01; g.r.quotes.UP.bids = [{ price: .01, size: 60 }];
+  g.bot.consider('5m', g.now());
+  assert.equal(g.bot.accounts['5m'].cash, cash);
+  g.at(221, { upAsk: .1, upBid: .09 });
+  assert.equal(g.bot.accounts['5m'].positions.length, 0, 'latched stop finishes even after rebound');
+  assert.equal(g.bot.accounts['5m'].history.length, 2);
+});
+
+test('SL partial remainder is resolved officially, without new TP/SL fills at window end', async () => {
+  const f = fixture(); f.at(0);
+  f.at(220, { upAsk: .02, upBid: .011 });
+  f.r.quotes.UP.bestBid = .01; f.r.quotes.UP.bids = [{ price: .01, size: 20 }];
+  f.bot.consider('5m', f.now());
+  assert.equal(f.a.positions[0].shares, 30);
+  f.at(300, { upAsk: .999, upBid: .99 });
+  assert.equal(f.a.history.length, 0);
+  await f.bot.settle(f.now());
+  assert.equal(f.a.positions[0].status, 'AWAITING_RESOLUTION');
+  f.market.resolvedWinner = 'UP';
+  await f.bot.settle(START + 311000);
+  assert.equal(f.a.positions.length, 0);
+  assert.equal(f.a.history[0].status, 'RESOLVED');
+  assert.equal(f.a.history[0].payout, 30.2);
+});
+
+test('UP/DOWN holdings summarize remaining shares and share-weighted entries, not a simple mean', () => {
+  const f = fixture(); f.at(0); f.at(15, { upAsk: .2, downAsk: .8 });
+  f.a.positions[0].shares = 25;
+  const h = f.bot.snapshot().sideHoldings;
+  assert.equal(h.UP.shares, 75);
+  assert.ok(Math.abs(h.UP.averageEntryPrice - (25 * .2 + 50 * .39) / 75) < 1e-8);
+  assert.equal(h.UP.liveAsk, .2);
+  assert.equal(h.UP.liveBid, .19);
+  assert.equal(h.DOWN.shares, 0);
+  assert.equal(h.DOWN.averageEntryPrice, null);
+});
+
+test('DOWN holdings use their own matching bid for TP; stale or wrong-token prices cannot close them', () => {
+  const f = fixture();
+  f.at(0, { upAsk: .7, downAsk: .3 });
+  assert.equal(f.a.positions[0].side, 'DOWN');
+  f.at(220, { upAsk: .02, upBid: .01, downAsk: .999, downBid: .99, exchangeAgeMs: 4000 });
+  assert.equal(f.a.history.length, 0);
+  f.r.quotes.DOWN.exchangeAt = f.now();
+  f.r.quotes.DOWN.tokenId = 'wrong-token';
+  f.bot.consider('5m', f.now());
+  assert.equal(f.a.history.length, 0);
+  f.at(221, { upAsk: .02, upBid: .01, downAsk: .999, downBid: .99 });
+  assert.equal(f.a.history[0].side, 'DOWN');
+  assert.equal(f.a.history[0].payout, 50);
+});
+
+test('holdings distinguish previous-window shares and never display stale live prices', () => {
+  const f = fixture(); f.at(0);
+  f.a.positions[0].windowStart -= 300000;
+  f.a.positions[0].windowEnd -= 300000;
+  f.at(220, { upAsk: .999, upBid: .99, exchangeAgeMs: 4000 });
+  assert.equal(f.a.history.length, 0, 'current market prices cannot TP a previous-window holding');
+  const h = f.bot.snapshot().sideHoldings.UP;
+  assert.equal(h.shares, 50);
+  assert.equal(h.currentWindowShares, 0);
+  assert.equal(h.priorWindowShares, 50);
+  assert.equal(h.liveBid, null);
+  assert.equal(h.liveAsk, null);
 });

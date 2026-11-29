@@ -156,7 +156,7 @@ footer{font-size:13px;color:var(--mute);margin-top:16px;line-height:1.5}
 <div class="wrap">
 <header>
   <div class="mark">BTC</div>
-  <h1 id="title">BTC 5-minute bot<small>Scheduled paper entries · holds to settlement</small></h1>
+  <h1 id="title">BTC 5-minute bot<small>Scheduled paper entries · TP 99¢ / SL 1¢</small></h1>
   <span class="tag" id="mode">PAPER ONLY</span>
   <div class="conn"><span id="connText">Connecting</span><span class="dot" id="dot"></span></div>
 </header>
@@ -165,16 +165,18 @@ footer{font-size:13px;color:var(--mute);margin-top:16px;line-height:1.5}
 <div id="feedBanner" class="banner warn hidden"></div>
 <div id="persistBanner" class="banner warn hidden"></div>
 
+<div class="grid2" id="holdingsTop">
+  <section class="card"><div class="pad"><div class="lbl">Accumulated UP shares</div><div id="holdingUP"><div class="skel"></div></div></div></section>
+  <section class="card"><div class="pad"><div class="lbl">Accumulated DOWN shares</div><div id="holdingDOWN"><div class="skel"></div></div></div></section>
+</div>
+<section class="card" id="paperAccountCard"><div class="pad"><div class="lbl">Paper account · <span id="accHead"></span></div><div id="account"><div class="skel" style="height:100px"></div></div></div></section>
 <section class="card" id="winCard"><div class="win"><div class="skel"></div><div class="skel" style="height:50px"></div></div></section>
 <section class="card"><div class="pad"><div class="lbl">This window’s 14 entry slots <span id="slotCount"></span></div><div id="schedule"><div class="skel" style="height:100px"></div></div></div></section>
 <div class="grid2">
   <section class="card"><div class="pad"><div class="lbl">What just happened</div><div id="decision"><div class="skel"></div></div></div></section>
   <section class="card"><div class="pad"><div class="lbl">Current prices · buy asks</div><div id="sides"><div class="skel" style="height:150px"></div></div></div></section>
 </div>
-<div class="grid2">
-  <section class="card"><div class="pad"><div class="lbl">Positions still open</div><div id="positions"><div class="skel"></div></div></div></section>
-  <section class="card"><div class="pad"><div class="lbl">Paper account · <span id="accHead"></span></div><div id="account"><div class="skel" style="height:100px"></div></div></div></section>
-</div>
+<section class="card"><div class="pad"><div class="lbl">Positions still open</div><div id="positions"><div class="skel"></div></div></div></section>
 <section class="card"><div class="pad"><div class="lbl">Equity history</div><div id="chart"><div class="skel" style="height:150px"></div></div></div></section>
 <section class="card"><details id="dHistory"><summary>Closed trades <span id="histCount"></span></summary><div class="in"><div id="history"></div><button class="more hidden" id="moreBtn" type="button">Show 10 more</button></div></details></section>
 <section class="card"><details id="dExplain"><summary>How the strategy works</summary><div class="in explain" id="explain"></div></details></section>
@@ -242,6 +244,7 @@ function render(){
   const p=s.persistence||{};
   banner('persistBanner',p.error?'Ledger save failing: '+p.error:p.enabled===false?'Ledger persistence disabled: paper history resets on restart.':'');
   renderWindow(rec,s.schedule,s.strategy);renderSchedule(s.schedule,rec.market,s.strategy);
+  renderHoldings(s);
   renderSides(rec,s.schedule,s.strategy);renderDecision(rec,s.schedule);
   renderPositions(acc);renderAccount(acc);put('chart',acc?chart(acc.equityCurve||[]):'<div class="empty">Account data unavailable.</div>');
   renderHistory(acc);renderModel(s.model);renderFeed(f);renderRisk(rec,s);renderEvents();renderExplain();tick();
@@ -262,7 +265,7 @@ function plainReason(reason){
   if(/Insufficient available paper cash/i.test(r))return 'Skipped: available paper cash cannot cover all 50 shares.';
   if(/Insufficient fresh visible ask depth/i.test(r))return 'Skipped: there is not enough eligible ask depth for all 50 shares.';
   if(/fee schedule is unavailable/i.test(r))return 'Skipped: the market fee information is unavailable.';
-  if(/Scheduled pause/i.test(r))return 'No buys between 90 and 105 seconds.';
+  if(/Scheduled pause/i.test(r))return 'No buys between 90 and 105 seconds. TP/SL monitoring stays active.';
   if(/ended after 195 seconds/i.test(r))return 'No more buys are allowed in this window.';
   if(/paused/i.test(r))return 'New paper entries are paused.';
   return r||'Waiting for the next scheduled slot.';
@@ -274,13 +277,13 @@ function renderWindow(rec,schedule,strategy){
   const elapsed=Math.max(0,(nowS()-mk.start)/1000),slot=slotFor(elapsed);
   const attempts=schedule?.attempts||{},attempt=slot?attempts[`${slot.phase}-${slot.index}`]:null;
   const filled=Object.values(attempts).filter(x=>x.status==='FILLED').length;
-  let phase='ENTRIES CLOSED',title='No more entries this window',note='Open positions remain until the official market result.';
+  let phase='ENTRIES CLOSED',title='No more entries this window',note='TP/SL stays active until window close; remaining shares then await the official result.';
   if(elapsed<=90){
     phase='CHEAP-SIDE PHASE · 0–90s';
     title=attempt?.status==='FILLED'?`Bought 50 ${attempt.side} shares`:attempt?.status==='SKIPPED'?'This slot was skipped':`Next check: ${slot?.at??0}s`;
     note=attempt?.status==='FILLED'?`Average buy price ${cents(attempt.entryPrice)}. The bot will check again at the next 15-second slot.`:attempt?.status==='SKIPPED'?plainReason(attempt.reason):`Buy the locked cheaper side only below ${cents(strategy?.cheapThreshold??.4)}.`;
   }else if(elapsed<105){
-    phase='NO-TRADE PAUSE · 90–105s';title='Waiting for the second phase';note='The strategy intentionally places no orders during this 15-second gap.';
+    phase='NO-TRADE PAUSE · 90–105s';title='Waiting for the second phase';note='No new buys during this 15-second gap. TP/SL exits remain active.';
   }else if(elapsed<=195){
     phase='EXPENSIVE-SIDE PHASE · 105–195s';
     title=attempt?.status==='FILLED'?`Bought 50 ${attempt.side} shares`:attempt?.status==='SKIPPED'?'This slot was skipped':`Next check: ${slot?.at??105}s`;
@@ -292,7 +295,23 @@ function renderWindow(rec,schedule,strategy){
     <div class="hero-note">${esc(note)}</div><div class="hero-note" style="margin-top:8px">${esc(locked)} · ${filled} of 14 slots filled</div></div>
     <div class="clock-box"><div class="clock" data-end="${mk.end}">-:--</div><div class="t">until market closes</div></div></div>
     <div class="bar"><i data-s="${mk.start}" data-e="${mk.end}"></i><b style="left:65%" title="No entries after 195 seconds"></b></div>
-    <div class="hero-note" style="margin-top:7px">Orders stop at 3:15. Any open shares wait for the official result at window close.</div></div>`);
+    <div class="hero-note" style="margin-top:7px">Buys stop at 3:15. TP: bid ≥99¢ → synthetic $1/share. SL: bid ≤1¢ → available bids. At 5:00, remaining shares await resolution.</div></div>`);
+}
+
+function renderHoldings(s){
+  for(const side of ['UP','DOWN']){
+    const h=s.sideHoldings?.[side],cls=side.toLowerCase();
+    if(!h){put('holding'+side,'<div class="empty">Waiting for holdings and fresh market prices.</div>');continue;}
+    put('holding'+side,`<div class="side ${cls}" style="border:0;padding:0">
+      <div class="ask">${n(h.shares,0)}<span style="font-size:18px"> shares</span></div>
+      <div class="cap">Total unsettled ${side} holdings · excludes closed trades</div>
+      <div class="kv k3" style="margin-top:14px">
+        <div><b>${h.shares>0?cents(h.averageEntryPrice):'—'}</b><span>weighted average entry · before fees</span></div>
+        <div><b>${cents(h.liveAsk)}</b><span>live buy price · ask</span></div>
+        <div><b>${cents(h.liveBid)}</b><span>live sell price · bid</span></div>
+      </div><div class="note">${n(h.currentWindowShares,0)} current-window shares · ${n(h.priorWindowShares,0)} earlier-window shares awaiting result.<br>
+      ${h.priceAt?`Prices updated <span data-age="${h.priceAt}">${age(h.priceAt)}</span>`:'Live prices unavailable or STALE.'} · Live prices apply only to the current window.</div></div>`);
+  }
 }
 
 function renderSchedule(schedule,mk,strategy){
@@ -308,7 +327,7 @@ function renderSchedule(schedule,mk,strategy){
   const filled=Object.values(attempts).filter(x=>x.status==='FILLED').length,skipped=Object.values(attempts).filter(x=>x.status==='SKIPPED').length;
   $('slotCount').textContent=`${filled} bought · ${skipped} skipped`;
   put('schedule',`<div class="schedule-group"><div class="schedule-head"><span>1 · Buy the cheap side</span><small>50 shares · ask below ${cents(strategy?.cheapThreshold??.4)}</small></div>${slots('cheap',cheap)}</div>
-    <div class="schedule-gap">No trades from 90s to 105s</div>
+    <div class="schedule-gap">No new buys from 90s to 105s · TP/SL stays active</div>
     <div class="schedule-group"><div class="schedule-head"><span>2 · Buy that same side if it turns expensive</span><small>50 shares · ask above ${cents(strategy?.expensiveThreshold??.5)}</small></div>${slots('expensive',expensive)}</div>
     <p class="note">Each slot runs once. “No record” means no fill or skip was recorded for that slot. Full depth and enough paper cash are required.</p>`);
 }
@@ -332,6 +351,9 @@ function renderSides(rec,schedule,strategy){
 
 function renderDecision(rec,schedule){
   const attempts=Object.values(schedule?.attempts||{}).sort((a,b)=>(b.at||0)-(a.at||0)),last=attempts[0],d=rec.decision;
+  if(d?.action==='SOLD'){
+    put('decision',`<div class="decision"><div class="act sell">CLOSED</div><div><div class="decision-title">TP/SL exit recorded</div><div class="decision-detail">${esc(d.reason)}</div></div></div>`);return;
+  }
   const action=last?.status==='FILLED'?'BOUGHT':last?.status==='SKIPPED'?'SKIPPED':d?.action||'WAIT';
   const cls=action==='BOUGHT'?'buy':'';
   const headline=last?`${last.atSecond}s slot · ${last.status==='FILLED'?'buy filled':'skipped'}`:d?.action==='WAIT'?'Waiting for a scheduled slot':'No slot recorded yet';
@@ -347,11 +369,11 @@ function renderPositions(a){
   const ps=a.positions||[];
   put('positions',ps.length?ps.map(p=>{const m=p.mark,cls=p.side==='UP'?'up':'down';
     const waiting=p.status==='AWAITING_RESOLUTION',phase=p.scheduledPhase?`${p.scheduledPhase} · ${p.scheduledSecond}s`:'Earlier strategy position';
-    return `<div class="pos ${cls}"><h4><span style="color:var(--${cls})">${esc(p.side)} · ${n(p.shares,0)} shares</span><span class="chip">${waiting?'Waiting for official result':'Open · held to result'}</span></h4>
+    return `<div class="pos ${cls}"><h4><span style="color:var(--${cls})">${esc(p.side)} · ${n(p.shares,0)} shares</span><span class="chip">${waiting?'Waiting for official result':p.status==='STOP_PENDING'?'Stop triggered · filling':'Open · TP/SL active'}</span></h4>
     <div class="kv k3"><div><b>${usd(p.cost)}</b><span>amount spent</span></div><div><b>${cents(p.entryPrice)}</b><span>average buy price</span></div><div><b>${usd(p.fees,4)}</b><span>fees paid</span></div>
     <div><b>${m&&fin(m.value)?usd(m.value):U}</b><span>market value at current bids</span></div><div><b class="${pc(p.unrealizedPnl)}">${sUsd(p.unrealizedPnl)}</b><span>open P&amp;L</span></div><div><b>${esc(phase)}</b><span>when entered</span></div>
     <div><b>${tm(p.openedAt)}</b><span>opened</span></div><div><b data-end="${p.windowEnd??''}">-:--</b><span>until result check</span></div></div>
-    <div class="position-note">${waiting?'Market window has closed; the official winner has not been confirmed yet.':'This position stays open until official settlement; the strategy will not sell early.'}${!m||!fin(m.value)?' Current market value is unknown until fresh bids are available.':''}</div></div>`}).join(''):'<div class="empty">No open positions. The bot will only enter at a scheduled slot when every price, depth, fee, and cash check passes.</div>');
+    <div class="position-note">${waiting?'Market window has closed; the official winner has not been confirmed yet.':'TP at 99¢ bid (credited at synthetic $1/share); SL at 1¢ bid (available fills). Remaining shares go to official resolution at window close.'}${!m||!fin(m.value)?' Current market value is unknown until fresh bids are available.':''}</div></div>`}).join(''):'<div class="empty">No open positions. The bot will only enter at a scheduled slot when every price, depth, fee, and cash check passes.</div>');
 }
 
 function renderAccount(a){
@@ -364,7 +386,8 @@ function renderAccount(a){
    </div><div class="kv k3">
     <div><b>${usd(a.cash)}</b><span>cash available to trade</span></div><div><b>${usd(a.settledBalance)}</b><span>balance after closed trades</span></div><div><b>${usd(a.fees,3)}</b><span>fees paid so far</span></div>
     <div><b>${fin(a.wins)?a.wins:'?'} wins · ${fin(a.losses)?a.losses:'?'} losses</b><span>closed trade record</span></div><div><b>${fin(a.totalClosed)?a.totalClosed:U}</b><span>closed trades</span></div><div><b>${usd(a.knownPositionValue)}</b><span>known value of open positions</span></div>
-   </div><p class="note">Realized P&amp;L is final for closed trades. Open P&amp;L is an estimate; it is not final until official settlement.</p>`);
+   </div><p class="note">Paper P&amp;L includes synthetic $1/share TP credit at a 99¢ bid, not an executable return. SL fills use actual visible bids and fees. Open P&amp;L is an estimate.</p>
+   ${state.ledgerReset?`<p class="note">Paper ledger reset ${dt(state.ledgerReset.at)} · fresh starting balance $1,500. Existing simulated positions and history were cleared.</p>`:''}`);
 }
 
 function chart(c){
@@ -399,7 +422,7 @@ function renderHistory(a){
       <div class="d">${n(p.initialShares,0)} shares · bought at ${cents(p.entryPrice)} → settled/sold at ${fin(p.exitPrice)?'$'+p.exitPrice.toFixed(4):'unknown'}<br>
       spent ${usd(p.cost)} · paid out ${usd(fin(p.payout)?p.payout:p.proceeds)}<br>
      fees ${usd(p.fees,4)} (entry ${usd(p.entryFees,4)} + exit ${usd(p.exitFees,4)})<br>
-      ${p.exitReason?'previous exit rule: '+esc(p.exitReason):'official winner: '+esc(win||'pending')}<br>
+      ${p.takeProfitSynthetic?'Synthetic TP: bid '+cents(p.triggerBid)+' credited at $1/share (not an executable fill)':p.exitReason?'exit rule: '+esc(p.exitReason):'official winner: '+esc(win||'pending')}<br>
      ${dt(p.openedAt)} → ${tm(p.closedAt)}</div></div>`}).join(''));
   $('moreBtn').classList.toggle('hidden',h.length<=histShown);
 }
@@ -451,8 +474,8 @@ function renderExplain(){
   <ul>
   <li><b>Cheap phase:</b> at 0, 15, 30, 45, 60, 75, and 90 seconds, lock the initially lower-ask side and attempt 50 shares only when that side remains cheaper and every fill is strictly below $0.40.</li>
   <li><b>Expensive phase:</b> at 105, 120, 135, 150, 165, 180, and 195 seconds, attempt 50 shares on that same side only when it is now more expensive and every fill is strictly above $0.50.</li>
-  <li><b>No other entries:</b> no trades in the 90–105 second gap or after 195 seconds. Each slot can fill at most once; stale books, insufficient depth, unknown fees, or insufficient available cash cause the slot to be skipped.</li>
-  <li><b>Hold to settlement:</b> ${esc(s.exit||'')}</li>
+  <li><b>No other entries:</b> no new buys in the 90–105 second gap or after 195 seconds. TP/SL stays active until window close. Each slot can fill at most once; stale books, insufficient depth, unknown fees, or insufficient available cash cause the slot to be skipped.</li>
+  <li><b>TP, SL, then resolution:</b> ${esc(s.exit||'')}</li>
   <li><b>Position sizing:</b> exactly ${s.targetShares??50} shares per qualifying slot. No per-entry or open-cost percentage cap; available paper cash and full visible order-book depth remain required.</li></ul>
   <p class="note">Strategy ${esc(s.id||'unknown')} · mode ${esc(state.mode||'PAPER')} · ledger saved ${age(state.persistence?.lastSavedAt)}</p>`);
 }

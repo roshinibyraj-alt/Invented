@@ -7,19 +7,11 @@ async function restoreOrResetLedger(bot, savedLedger, strategyId) {
     await bot.flushLedger();
     return 'restored';
   }
-  if (savedLedger && savedStrategyId === 'invented-btc5m-profit-only-v3'
-    && strategyId === 'invented-btc5m-timed-threshold-v4') {
-    bot.restoreLedger({ ...savedLedger, strategyId });
-    bot.log('Existing paper history retained while switching to timed threshold entries.', {
-      type: 'LEDGER_STRATEGY_MIGRATION',
-      now: Date.now(),
-    });
-    await bot.flushLedger();
-    return 'migrated';
-  }
   if (savedLedger) {
     if (!bot.ledgerStore?.archive) throw new Error('Cannot replace the strategy without archiving the prior paper ledger.');
     await bot.ledgerStore.archive(savedLedger);
+    bot.ledgerReset = { at: bot.now(), fromStrategyId: savedStrategyId, toStrategyId: strategyId,
+      initialCapital: 1500, reason: 'User requested a fresh paper ledger with TP/SL.' };
     bot.log('Previous paper ledger archived; started a fresh ledger for the new strategy.', {
       type: 'LEDGER_RESET',
       now: Date.now(),
@@ -54,7 +46,7 @@ async function main() {
   bot.start();
   const server = startServer(bot, process.env.PORT || 3000);
 
-  console.log(`MODE: PAPER ONLY -- BTC 5m timed threshold schedule. Buy 50 shares every 15 seconds from 0-90s when the initially cheaper side is below $0.40; from 105-195s buy that same side only when above $0.50 and now more expensive. Hold to official settlement. ${bot.entriesPaused ? 'New paper entries paused.' : 'New paper entries enabled.'} Cash, fresh-book, visible-depth, and fee safeguards remain; no live execution.`);
+  console.log(`MODE: PAPER ONLY -- BTC 5m timed threshold schedule. Buy 50 shares every 15 seconds from 0-90s when the initially cheaper side is below $0.40; from 105-195s buy that same side only when above $0.50 and now more expensive. TP: $0.99 bid credited at synthetic $1/share. SL: $0.01 bid, filled at available bids. Remaining shares await official settlement. ${bot.entriesPaused ? 'New paper entries paused.' : 'New paper entries enabled.'} Cash, fresh-book, visible-depth, and fee safeguards remain; no live execution.`);
 
   let stopping = false;
   const shutdown = async () => {

@@ -68,9 +68,13 @@ test('production HTTP exposes the new paper strategy, scores and mobile dashboar
   assert.match(ui.nodes.get('schedule').innerHTML, /BOUGHT/);
   assert.match(ui.nodes.get('winCard').innerHTML, /NO-TRADE PAUSE/);
   assert.match(ui.nodes.get('explain').innerHTML, /passive research comparison/);
-  assert.match(ui.nodes.get('explain').innerHTML, /Hold every position to official market settlement/);
+  assert.match(ui.nodes.get('explain').innerHTML, /synthetic paper take-profit/);
   assert.match(ui.nodes.get('feed').innerHTML, /passive research forecast only/);
   assert.match(ui.nodes.get('account').innerHTML, /1,500\.00/);
+  assert.ok(html.indexOf('id="holdingsTop"') < html.indexOf('id="paperAccountCard"'));
+  assert.ok(html.indexOf('id="paperAccountCard"') < html.indexOf('id="winCard"'));
+  assert.match(ui.nodes.get('holdingUP').innerHTML, /weighted average entry/);
+  assert.match(ui.nodes.get('holdingDOWN').innerHTML, /live sell price/);
   assert.match(ui.nodes.get('chart').innerHTML, /<svg/);
   s = { ...s, status: 'ERROR', lastError: 'example data failure' };
   assert.equal((await fetch(url + '/api/healthz')).status, 503);
@@ -143,6 +147,10 @@ test('actual process archives an old strategy ledger, binds HTTP and exposes the
   assert.equal(state.strategy.id, ProbabilityBot.STRATEGY.id);
   assert.equal(state.accounts['5m'].initialCapital, 1500);
   assert.equal(state.accounts['5m'].history.length, 0);
+  assert.equal(state.accounts['5m'].positions.length, 0);
+  assert.equal(state.accounts['5m'].realizedPnl, 0);
+  assert.equal(state.ledgerReset.toStrategyId, ProbabilityBot.STRATEGY.id);
   assert.equal(state.persistence.enabled, true);
   assert.equal(store.load().strategyId, ProbabilityBot.STRATEGY.id);
+  assert.ok(fs.readdirSync(dir).some(name => name.includes('.archive-')));
 });
