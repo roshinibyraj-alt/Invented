@@ -14,6 +14,11 @@ function snapshot() {
     edges: { UP: { probability: .65, lowerProbability: .58, bid: .39, ask: .4, conservativeEdge: .168, feePerShare: .012, fresh: true },
       DOWN: { probability: .35, lowerProbability: .28, bid: .60, ask: .61, conservativeEdge: -.342, feePerShare: .012, fresh: true } },
     decision: { action: 'BUY_PENDING', reason: 'UP offers positive conservative edge', side: 'UP', at: now } };
+  s.schedule = { windowStart: now - 100000, cheapSide: 'UP', filledSlots: 1, skippedSlots: 1,
+    attempts: {
+      'cheap-0': { status: 'SKIPPED', phase: 'cheap', atSecond: 0, side: 'UP', at: now - 100000, reason: 'UP ask must be below $0.40 and lower than the opposite ask.' },
+      'cheap-1': { status: 'FILLED', phase: 'cheap', atSecond: 15, side: 'UP', at: now - 85000, entryPrice: .37, shares: 50, reason: 'filled' },
+    } };
   s.accounts['5m'].equityCurve = [{ at: now - 15000, equity: 1500, settledBalance: 1500 }, { at: now, equity: 1500, settledBalance: 1500 }];
   return s;
 }
@@ -51,14 +56,17 @@ test('production HTTP exposes the new paper strategy, scores and mobile dashboar
   assert.equal(state.validation.entriesPaused, false);
   assert.equal(state.validation.resolvedSamples, 0);
   const html = await (await fetch(url)).text();
-  assert.match(html, /viewport/); assert.match(html, /Timed threshold entries/);
+  assert.match(html, /viewport/); assert.match(html, /PAPER ONLY/);
+  assert.match(html, /This window’s 14 entry slots/);
   assert.doesNotMatch(html, /probability vs\. executable price|model exits are paused/);
   const ui = await render(html, () => s);
   assert.match(ui.nodes.get('sides').innerHTML, /40\.0/);
-  assert.match(ui.nodes.get('sides').innerHTML, /cheap phase gate/);
+  assert.match(ui.nodes.get('sides').innerHTML, /cheap rule/);
   assert.doesNotMatch(ui.nodes.get('sides').innerHTML, /model odds|edge/);
-  assert.match(ui.nodes.get('decision').innerHTML, /positive conservative edge/);
-  assert.match(ui.nodes.get('value').innerHTML, /Cheap-side phase|Scheduled pause/);
+  assert.match(ui.nodes.get('decision').innerHTML, /Bought 50 UP shares/);
+  assert.match(ui.nodes.get('schedule').innerHTML, /15s/);
+  assert.match(ui.nodes.get('schedule').innerHTML, /BOUGHT/);
+  assert.match(ui.nodes.get('winCard').innerHTML, /NO-TRADE PAUSE/);
   assert.match(ui.nodes.get('explain').innerHTML, /passive research comparison/);
   assert.match(ui.nodes.get('explain').innerHTML, /Hold every position to official market settlement/);
   assert.match(ui.nodes.get('feed').innerHTML, /passive research forecast only/);
@@ -73,7 +81,7 @@ test('dashboard handles warmup, stale books, unknown equity and feed errors with
   s.markets['5m'].quotes.UP.updatedAt = s.now - 5000; s.feed.referenceError = 'Official reference unavailable';
   const ui = await render(html, () => s);
   assert.match(ui.nodes.get('account').innerHTML, /unknown/);
-  assert.match(ui.nodes.get('sides').innerHTML, /STALE/);
+  assert.match(ui.nodes.get('sides').innerHTML, /STALE PRICE/);
   assert.match(ui.nodes.get('feedBanner').textContent, /Official reference unavailable/);
   assert.match(ui.nodes.get('model').innerHTML, /Waiting for aligned data/);
 });
@@ -98,11 +106,11 @@ test('chart retains real time spacing and gaps for unknown equity', async () => 
   assert.match(ui.nodes.get('chart').innerHTML, /unvalued \(gaps\)/);
   assert.match(ui.nodes.get('chart').innerHTML, /unknown marks are gaps/);
 });
-test('unknown taker fees do not silently become a fee-free opportunity', async () => {
+test('plain-English strategy summary explains the cash and full-depth safeguards', async () => {
   const s = snapshot(), html = require('node:fs').readFileSync(require('node:path').join(__dirname, '../public/freqai-dashboard.html'), 'utf8');
-  s.markets['5m'].edges.UP.feePerShare = null; s.markets['5m'].edges.UP.conservativeEdge = null;
   const ui = await render(html, () => s);
   assert.match(ui.nodes.get('explain').innerHTML, /unknown fees/);
+  assert.match(ui.nodes.get('schedule').innerHTML, /Full depth and enough paper cash are required/);
 });
 test('actual process archives an old strategy ledger, binds HTTP and exposes the reset account', async t => {
   const fs = require('node:fs'), os = require('node:os'), path = require('node:path');

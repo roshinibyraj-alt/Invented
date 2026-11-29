@@ -8,42 +8,48 @@
 <meta name="theme-color" content="#14233a">
 <style>
 :root{
-  --paper:#eef0ea; --card:#f8f8f3; --ink:#14233a; --ink2:#2a3a52; --mute:#5d6878; --line:#d3d8d0;
-  --time:#d89a1e; --timedeep:#8b5f05; --timebg:#f7ebcc;
-  --up:#0d7f6e; --upbg:#dcefe9; --down:#c2452d; --downbg:#f6e1da;
-  --value:#3c5aa8; --valuebg:#e2e7f4;
+  --paper:#f3f5f8; --card:#fff; --ink:#172b4d; --ink2:#33435e; --mute:#667085; --line:#e1e6ee;
+  --time:#3d68e8; --timedeep:#2449b8; --timebg:#eaf0ff;
+  --up:#14835f; --upbg:#e7f5ef; --down:#c3443d; --downbg:#fff0ee;
+  --value:#3d68e8; --valuebg:#eaf0ff;
   --mono:ui-monospace,"SF Mono","Cascadia Mono",Menlo,Consolas,monospace;
   --sans:"Avenir Next","Segoe UI Variable","Segoe UI",system-ui,sans-serif;
 }
 *{box-sizing:border-box}
 html,body{margin:0;background:var(--paper);color:var(--ink);font-family:var(--sans);font-size:16px;-webkit-text-size-adjust:100%}
-body::before{content:"";position:fixed;inset:0;pointer-events:none;opacity:.5;
-  background-image:linear-gradient(rgba(20,35,58,.035) 1px,transparent 1px),linear-gradient(90deg,rgba(20,35,58,.035) 1px,transparent 1px);background-size:22px 22px}
-.wrap{max-width:720px;margin:0 auto;padding:12px 12px calc(60px + env(safe-area-inset-bottom));position:relative}
+.wrap{max-width:1060px;margin:0 auto;padding:16px 16px calc(60px + env(safe-area-inset-bottom));position:relative}
 .num{font-family:var(--mono);font-variant-numeric:tabular-nums}
 .hidden{display:none!important}
-header{position:sticky;top:0;z-index:5;margin:0 -12px;padding:10px 12px;background:rgba(238,240,234,.94);backdrop-filter:blur(6px);border-bottom:2px solid var(--ink);display:flex;align-items:center;gap:10px}
-.mark{width:30px;height:30px;border-radius:7px;background:var(--ink);color:var(--time);display:grid;place-items:center;font-family:var(--mono);font-weight:800;font-size:15px}
+header{position:sticky;top:0;z-index:5;margin:0 -16px 14px;padding:12px 16px;background:rgba(255,255,255,.96);backdrop-filter:blur(8px);border-bottom:1px solid var(--line);display:flex;align-items:center;gap:10px}
+.mark{width:34px;height:34px;border-radius:9px;background:var(--ink);color:#fff;display:grid;place-items:center;font-family:var(--mono);font-weight:800;font-size:13px}
 h1{font-size:17px;margin:0;line-height:1.1}
 h1 small{display:block;font-size:12px;font-weight:500;color:var(--mute);letter-spacing:.02em}
-.tag{font-family:var(--mono);font-size:12px;font-weight:700;padding:3px 7px;border-radius:4px;letter-spacing:.06em;background:var(--time);color:var(--ink)}
+.tag{font-family:var(--mono);font-size:11px;font-weight:800;padding:5px 8px;border-radius:999px;letter-spacing:.04em;background:var(--upbg);color:var(--up)}
 .conn{margin-left:auto;display:flex;align-items:center;gap:6px;font-size:13px;color:var(--mute);text-align:right}
 .dot{width:10px;height:10px;border-radius:50%;background:var(--mute);flex:none;transition:background .4s}
 .dot.ok{background:var(--up)}.dot.bad{background:var(--down)}
 .banner{margin:10px 0 0;padding:10px 12px;border-radius:8px;font-size:15px;line-height:1.4;border-left:5px solid}
 .banner.err{background:var(--downbg);border-color:var(--down);color:#6b1d0f}
 .banner.warn{background:var(--timebg);border-color:var(--time);color:#4d3500}
-.card{background:var(--card);border:1.5px solid var(--line);border-radius:14px;margin-top:12px;overflow:hidden}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;margin-top:14px;overflow:hidden;box-shadow:0 2px 8px rgba(23,43,77,.035)}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+.grid2>.card{min-width:0}
 .pad{padding:14px}
 .lbl{font-size:12px;font-weight:700;letter-spacing:.1em;text-transform:uppercase;color:var(--mute);margin-bottom:8px;display:flex;justify-content:space-between;gap:8px;align-items:baseline}
 /* Window clock */
-.win{background:var(--ink);color:var(--paper);padding:14px}
+.win{background:linear-gradient(125deg,#172b4d,#203d69);color:#fff;padding:20px;border-radius:14px}
+.win .eyebrow{font-size:12px;text-transform:uppercase;letter-spacing:.12em;color:#c4d0e3;font-weight:700}
+.win .hero-main{display:flex;align-items:center;justify-content:space-between;gap:20px;margin-top:10px}
+.win .phase-pill{display:inline-block;border:1px solid rgba(255,255,255,.22);background:rgba(255,255,255,.1);padding:6px 10px;border-radius:999px;font-size:12px;font-weight:800;letter-spacing:.04em}
+.win .hero-title{font-size:24px;font-weight:750;margin:8px 0 4px}
+.win .hero-note{max-width:670px;color:#d8e0ed;font-size:14px;line-height:1.5}
+.win .clock-box{text-align:right;min-width:112px}
 .win .row{display:flex;justify-content:space-between;align-items:flex-end;gap:10px}
-.win .clock{font-family:var(--mono);font-size:46px;font-weight:700;line-height:1;color:var(--time)}
+.win .clock{font-family:var(--mono);font-size:44px;font-weight:750;line-height:1;color:#fff}
 .win .t{font-size:13px;color:#b7c0cc;line-height:1.4}
-.bar{height:6px;background:#2f4058;border-radius:3px;margin-top:12px;overflow:hidden;position:relative}
-.bar i{display:block;height:100%;background:var(--time);transform-origin:left;transform:scaleX(0);transition:transform 1s linear}
-.bar b{position:absolute;top:0;bottom:0;width:2px;background:#f8f8f3;opacity:.7}
+.bar{height:7px;background:rgba(255,255,255,.16);border-radius:5px;margin-top:16px;overflow:hidden;position:relative}
+.bar i{display:block;height:100%;background:#7fa0ff;transform-origin:left;transform:scaleX(0);transition:transform 1s linear}
+.bar b{position:absolute;top:-2px;bottom:-2px;width:3px;background:#fff;opacity:.95}
 .spot{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:12px}
 .spot div{background:#1f3049;border-radius:8px;padding:8px 10px}
 .spot b{display:block;font-family:var(--mono);font-size:19px}
@@ -51,13 +57,13 @@ h1 small{display:block;font-size:12px;font-weight:500;color:var(--mute);letter-s
 .spot .dist{grid-column:1/-1}
 /* Prices */
 .sides{display:grid;grid-template-columns:1fr 1fr;gap:10px}
-.side{border-radius:12px;padding:12px;border:2px solid transparent;transition:border-color .4s,background-color .4s}
+.side{border-radius:12px;padding:14px;border:1.5px solid var(--line);transition:border-color .4s,background-color .4s}
 .side.up{background:var(--upbg)}.side.down{background:var(--downbg)}
 .side.pick.up{border-color:var(--up)}.side.pick.down{border-color:var(--down)}
 .side.stale{background:#e6e6e0}
 .side h3{margin:0;font-size:15px;letter-spacing:.12em;display:flex;justify-content:space-between;align-items:center}
 .side.up h3{color:var(--up)}.side.down h3{color:var(--down)}
-.side .ask{font-family:var(--mono);font-size:50px;font-weight:700;line-height:1;margin:8px 0 2px;letter-spacing:-.03em}
+.side .ask{font-family:var(--mono);font-size:42px;font-weight:750;line-height:1;margin:10px 0 3px;letter-spacing:-.03em}
 .side .cap{font-size:12px;color:var(--mute)}
 .side .rows{margin-top:10px;font-size:14px;display:grid;gap:3px}
 .side .rows div{display:flex;justify-content:space-between;gap:6px}
@@ -118,18 +124,40 @@ table.t td{padding:6px 4px;border-bottom:1px solid var(--line);font-family:var(-
 .explain ul{padding-left:20px}
 .explain h2{font-size:19px;margin:0 0 6px}
 .warnbox{background:var(--timebg);border-left:5px solid var(--time);padding:10px 12px;border-radius:8px;font-weight:600}
+.schedule-group{margin-top:12px}
+.schedule-group:first-child{margin-top:0}
+.schedule-head{display:flex;justify-content:space-between;gap:8px;align-items:center;font-size:14px;font-weight:750;margin-bottom:7px}
+.schedule-head small{font-size:12px;color:var(--mute);font-weight:500}
+.slot-row{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:6px}
+.slot{min-width:0;border:1px solid var(--line);border-radius:8px;padding:7px 4px;text-align:center;background:#f8fafc}
+.slot b{display:block;font:700 12px var(--mono)}
+.slot span{display:block;margin-top:3px;font-size:10px;color:var(--mute);white-space:nowrap}
+.slot.filled{background:var(--upbg);border-color:#b9dfce;color:var(--up)}
+.slot.skipped{background:var(--downbg);border-color:#f0c6c2;color:#9f322c}
+.slot.current{outline:2px solid var(--time);outline-offset:1px}
+.slot.future{background:#f0f3f8}
+.schedule-gap{padding:7px 10px;margin:9px 0;border-radius:8px;background:#f4f5f7;color:var(--mute);font-size:12px;text-align:center}
+.account-primary{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-bottom:14px}
+.account-primary>div{background:#f7f9fc;border:1px solid var(--line);border-radius:10px;padding:12px}
+.account-primary b{display:block;font:750 22px var(--mono);overflow-wrap:anywhere}
+.account-primary span{font-size:12px;color:var(--mute)}
+.decision-title{font-size:17px;font-weight:750;margin:0 0 4px}
+.decision-detail{font-size:14px;color:var(--ink2);line-height:1.5}
+.no-trade{color:var(--mute);font-size:13px}
+.position-note{border-radius:8px;background:#f5f7fa;padding:8px 10px;font-size:12px;color:var(--mute);margin-top:8px}
 footer{font-size:13px;color:var(--mute);margin-top:16px;line-height:1.5}
 .skel{background:linear-gradient(90deg,#e1e4dd,#eff1eb,#e1e4dd);background-size:200% 100%;animation:sk 1.4s infinite;border-radius:8px;height:22px;margin:6px 0}
 @keyframes sk{to{background-position:-200% 0}}
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+@media(max-width:700px){.wrap{padding:8px 10px calc(48px + env(safe-area-inset-bottom))}header{margin:0 -10px 10px;padding:10px}.grid2{grid-template-columns:1fr;gap:0}.win{padding:15px}.win .hero-main{align-items:flex-start;gap:8px}.win .hero-title{font-size:19px}.win .clock{font-size:34px}.win .clock-box{min-width:85px}.slot-row{gap:4px}.slot{padding:6px 2px}.slot span{font-size:9px}.account-primary{grid-template-columns:1fr 1fr}.side .ask{font-size:36px}}
 </style>
 </head>
 <body>
 <div class="wrap">
 <header>
-  <div class="mark">T/V</div>
-  <h1 id="title">BTC 5m · Timed threshold entries<small>scheduled price gates · hold to settlement</small></h1>
-  <span class="tag" id="mode">PAPER</span>
+  <div class="mark">BTC</div>
+  <h1 id="title">BTC 5-minute bot<small>Scheduled paper entries · holds to settlement</small></h1>
+  <span class="tag" id="mode">PAPER ONLY</span>
   <div class="conn"><span id="connText">Connecting</span><span class="dot" id="dot"></span></div>
 </header>
 <div id="connBanner" class="banner err hidden"></div>
@@ -138,18 +166,22 @@ footer{font-size:13px;color:var(--mute);margin-top:16px;line-height:1.5}
 <div id="persistBanner" class="banner warn hidden"></div>
 
 <section class="card" id="winCard"><div class="win"><div class="skel"></div><div class="skel" style="height:50px"></div></div></section>
-<section class="card"><div class="pad"><div class="lbl">UP / DOWN · best ask to buy</div><div id="sides"><div class="skel" style="height:150px"></div></div></div></section>
-<section class="card"><div class="pad"><div class="lbl">Live decision</div><div id="decision"><div class="skel"></div></div></div></section>
-<section class="card"><div class="pad"><div class="lbl">Scheduled entry rules</div><div id="value"><div class="skel" style="height:90px"></div></div></div></section>
-<section class="card"><div class="pad"><div class="lbl">Open positions</div><div id="positions"><div class="skel"></div></div></div></section>
-<section class="card"><div class="pad"><div class="lbl">Paper account · <span id="accHead"></span></div><div id="account"><div class="skel" style="height:80px"></div></div></div></section>
-<section class="card"><div class="pad"><div class="lbl">Equity · real time, gaps when unvalued</div><div id="chart"><div class="skel" style="height:150px"></div></div></div></section>
-<section class="card"><div class="pad"><div class="lbl">Closed trades <span id="histCount"></span></div><div id="history"></div><button class="more hidden" id="moreBtn" type="button">Show 10 more</button></div></section>
-<section class="card"><details id="dModel"><summary>Passive research model · not used to trade</summary><div class="in" id="model"></div></details></section>
-<section class="card"><details id="dFeed"><summary>Price feeds and settlement reference</summary><div class="in" id="feed"></div></details></section>
-<section class="card"><details id="dRisk"><summary>Order safeguards and market identifiers</summary><div class="in" id="risk"></div></details></section>
-<section class="card"><details id="dEvents"><summary>Bot events</summary><div class="in"><ul class="events" id="events"></ul></div></details></section>
-<section class="card explain"><div class="pad" id="explain"></div></section>
+<section class="card"><div class="pad"><div class="lbl">This window’s 14 entry slots <span id="slotCount"></span></div><div id="schedule"><div class="skel" style="height:100px"></div></div></div></section>
+<div class="grid2">
+  <section class="card"><div class="pad"><div class="lbl">What just happened</div><div id="decision"><div class="skel"></div></div></div></section>
+  <section class="card"><div class="pad"><div class="lbl">Current prices · buy asks</div><div id="sides"><div class="skel" style="height:150px"></div></div></div></section>
+</div>
+<div class="grid2">
+  <section class="card"><div class="pad"><div class="lbl">Positions still open</div><div id="positions"><div class="skel"></div></div></div></section>
+  <section class="card"><div class="pad"><div class="lbl">Paper account · <span id="accHead"></span></div><div id="account"><div class="skel" style="height:100px"></div></div></div></section>
+</div>
+<section class="card"><div class="pad"><div class="lbl">Equity history</div><div id="chart"><div class="skel" style="height:150px"></div></div></div></section>
+<section class="card"><details id="dHistory"><summary>Closed trades <span id="histCount"></span></summary><div class="in"><div id="history"></div><button class="more hidden" id="moreBtn" type="button">Show 10 more</button></div></details></section>
+<section class="card"><details id="dExplain"><summary>How the strategy works</summary><div class="in explain" id="explain"></div></details></section>
+<section class="card"><details id="dModel"><summary>Research model · not used for trades</summary><div class="in" id="model"></div></details></section>
+<section class="card"><details id="dFeed"><summary>Reference data and settlement</summary><div class="in" id="feed"></div></details></section>
+<section class="card"><details id="dRisk"><summary>Order safeguards and market details</summary><div class="in" id="risk"></div></details></section>
+<section class="card"><details id="dEvents"><summary>Bot event log</summary><div class="in"><ul class="events" id="events"></ul></div></details></section>
 <footer>Paper simulation only. No order reaches a real account, and nothing shown is a promise of profit.</footer>
 </div>
 
@@ -203,94 +235,136 @@ function conn(){
 function render(){
   const s=state,acc=s.accounts?.[TF],rec=s.markets?.[TF]||{};
   $('title').firstChild.textContent=s.strategy?.name||'BTC 5m · Timed threshold entries';
-  $('mode').textContent=s.mode||'PAPER';
+  $('mode').textContent=s.mode==='PAPER'?'PAPER ONLY':(s.mode||'PAPER');
   banner('errBanner',s.lastError||s.status==='ERROR'?`Bot ${s.status==='ERROR'?'status ERROR':'last error'}: ${s.lastError||'unknown'}`:'');
   const f=s.feed||{},fe=[f.chainlink?.error&&'Chainlink: '+f.chainlink.error,f.binance?.error&&'Binance: '+f.binance.error,f.referenceError&&'Reference: '+f.referenceError].filter(Boolean);
   banner('feedBanner',fe.length?'Feed problem. '+fe.join(' · '):'');
   const p=s.persistence||{};
   banner('persistBanner',p.error?'Ledger save failing: '+p.error:p.enabled===false?'Ledger persistence disabled: paper history resets on restart.':'');
-  renderWindow(rec,s.model,f);renderSides(rec,s.schedule);renderDecision(rec,s.model,s.schedule);renderValue(s);
+  renderWindow(rec,s.schedule,s.strategy);renderSchedule(s.schedule,rec.market,s.strategy);
+  renderSides(rec,s.schedule,s.strategy);renderDecision(rec,s.schedule);
   renderPositions(acc);renderAccount(acc);put('chart',acc?chart(acc.equityCurve||[]):'<div class="empty">Account data unavailable.</div>');
   renderHistory(acc);renderModel(s.model);renderFeed(f);renderRisk(rec,s);renderEvents();renderExplain();tick();
 }
 
-function renderWindow(rec,m,f){
-  const mk=rec.market,ref=f.reference?.start===mk?.start?f.reference:null,cl=f.chainlink?.latest;
-  const beat=fin(m?.beatPrice)?m.beatPrice:ref?.price,spot=fin(m?.spot)?m.spot:cl?.price;
-  const dist=fin(spot)&&fin(beat)?spot-beat:null;
-  const clStale=!cl||nowS()-cl.at>4000;
-  put('winCard',`<div class="win"><div class="row"><div><div class="t">${mk?esc(mk.title):'Discovering the current market'}</div><div class="t">${mk?tm(mk.start)+' to '+tm(mk.end):'no open window'} · ${esc(rec.status&&rec.status.length<40?rec.status:'')}</div></div>
-   <div style="text-align:right"><div class="clock" data-end="${mk?.end??''}">-:--</div><div class="t">left in window</div></div></div>
-   <div class="bar"><i data-s="${mk?.start??''}" data-e="${mk?.end??''}"></i>${mk?'<b style="left:65%" title="No scheduled entries after 195 seconds"></b>':''}</div>
-   <div class="spot"><div><b>${fin(beat)?usd(beat):U}</b><span>price to beat${ref?.source?' · '+esc(ref.source):''}</span></div>
-   <div><b>${fin(spot)?usd(spot):U}</b><span>Chainlink spot ${clStale?'<span class="chip stale">STALE</span>':'· '+(cl?age(cl.at):'')}</span></div>
-    <div class="dist"><b class="${dist>0?'pnlp':dist<0?'pnln':''}" style="${dist>0?'color:#7fd3c2':dist<0?'color:#f0a08c':''}">${fin(dist)?(dist>=0?'+':'')+usd(dist):U}</b><span>BTC vs. reference beat. This is context only; entries use token asks, and official TWAP determines settlement.</span></div></div></div>`);
+function slotFor(elapsed){
+  if(elapsed>=0&&elapsed<=90){const index=Math.min(6,Math.floor(elapsed/15));return{phase:'cheap',index,at:index*15};}
+  if(elapsed>=105&&elapsed<=195){const index=Math.floor((elapsed-105)/15);return{phase:'expensive',index,at:105+index*15};}
+  return null;
 }
 
-function renderSides(rec,schedule){
-  const q=rec.quotes||{},pick=schedule?.cheapSide||rec.decision?.side;
+function plainReason(reason){
+  const r=String(reason||'');
+  if(/already (filled|skipped)/i.test(r))return 'This 15-second slot is complete. The bot is waiting for the next slot.';
+  if(/must be below/i.test(r))return 'Skipped: the selected side was not below 40¢ and cheaper than the other side.';
+  if(/must be above/i.test(r))return 'Skipped: the selected side was not above 50¢ and more expensive than the other side.';
+  if(/fresh two-sided asks/i.test(r))return 'Waiting for fresh prices on both UP and DOWN.';
+  if(/Insufficient available paper cash/i.test(r))return 'Skipped: available paper cash cannot cover all 50 shares.';
+  if(/Insufficient fresh visible ask depth/i.test(r))return 'Skipped: there is not enough eligible ask depth for all 50 shares.';
+  if(/fee schedule is unavailable/i.test(r))return 'Skipped: the market fee information is unavailable.';
+  if(/Scheduled pause/i.test(r))return 'No buys between 90 and 105 seconds.';
+  if(/ended after 195 seconds/i.test(r))return 'No more buys are allowed in this window.';
+  if(/paused/i.test(r))return 'New paper entries are paused.';
+  return r||'Waiting for the next scheduled slot.';
+}
+
+function renderWindow(rec,schedule,strategy){
+  const mk=rec.market;
+  if(!mk){put('winCard','<div class="win"><div class="eyebrow">BTC five-minute market</div><div class="hero-title">Finding the current window…</div><div class="hero-note">No market is available yet.</div></div>');return;}
+  const elapsed=Math.max(0,(nowS()-mk.start)/1000),slot=slotFor(elapsed);
+  const attempts=schedule?.attempts||{},attempt=slot?attempts[`${slot.phase}-${slot.index}`]:null;
+  const filled=Object.values(attempts).filter(x=>x.status==='FILLED').length;
+  let phase='ENTRIES CLOSED',title='No more entries this window',note='Open positions remain until the official market result.';
+  if(elapsed<=90){
+    phase='CHEAP-SIDE PHASE · 0–90s';
+    title=attempt?.status==='FILLED'?`Bought 50 ${attempt.side} shares`:attempt?.status==='SKIPPED'?'This slot was skipped':`Next check: ${slot?.at??0}s`;
+    note=attempt?.status==='FILLED'?`Average buy price ${cents(attempt.entryPrice)}. The bot will check again at the next 15-second slot.`:attempt?.status==='SKIPPED'?plainReason(attempt.reason):`Buy the locked cheaper side only below ${cents(strategy?.cheapThreshold??.4)}.`;
+  }else if(elapsed<105){
+    phase='NO-TRADE PAUSE · 90–105s';title='Waiting for the second phase';note='The strategy intentionally places no orders during this 15-second gap.';
+  }else if(elapsed<=195){
+    phase='EXPENSIVE-SIDE PHASE · 105–195s';
+    title=attempt?.status==='FILLED'?`Bought 50 ${attempt.side} shares`:attempt?.status==='SKIPPED'?'This slot was skipped':`Next check: ${slot?.at??105}s`;
+    note=attempt?.status==='FILLED'?`Average buy price ${cents(attempt.entryPrice)}. The bot will check again at the next 15-second slot.`:attempt?.status==='SKIPPED'?plainReason(attempt.reason):`Buy the same locked side only above ${cents(strategy?.expensiveThreshold??.5)} and when it is more expensive.`;
+  }
+  const locked=schedule?.cheapSide?`${schedule.cheapSide} is locked for this window`:'Side locks when both fresh prices are available';
+  put('winCard',`<div class="win"><div class="eyebrow">${esc(mk.title||'BTC five-minute market')} · ${tm(mk.start)}–${tm(mk.end)}</div>
+    <div class="hero-main"><div><span class="phase-pill">${esc(phase)}</span><div class="hero-title">${esc(title)}</div>
+    <div class="hero-note">${esc(note)}</div><div class="hero-note" style="margin-top:8px">${esc(locked)} · ${filled} of 14 slots filled</div></div>
+    <div class="clock-box"><div class="clock" data-end="${mk.end}">-:--</div><div class="t">until market closes</div></div></div>
+    <div class="bar"><i data-s="${mk.start}" data-e="${mk.end}"></i><b style="left:65%" title="No entries after 195 seconds"></b></div>
+    <div class="hero-note" style="margin-top:7px">Orders stop at 3:15. Any open shares wait for the official result at window close.</div></div>`);
+}
+
+function renderSchedule(schedule,mk,strategy){
+  const attempts=schedule?.attempts||{},elapsed=mk?(nowS()-mk.start)/1000:null,active=fin(elapsed)?slotFor(elapsed):null;
+  const slots=(phase,seconds)=>`<div class="slot-row">${seconds.map((at,index)=>{
+    const key=`${phase}-${index}`,x=attempts[key],isCurrent=active?.phase===phase&&active.index===index;
+    const label=x?.status==='FILLED'?'BOUGHT':x?.status==='SKIPPED'?'SKIPPED':isCurrent?'NOW':fin(elapsed)&&at<elapsed?'NO RECORD':'UPCOMING';
+    const cls=x?.status==='FILLED'?'filled':x?.status==='SKIPPED'?'skipped':isCurrent?'current':fin(elapsed)&&at<elapsed?'past':'future';
+    const title=x?.reason||`${at}s scheduled slot`;
+    return `<div class="slot ${cls}" title="${esc(title)}"><b>${at}s</b><span>${label}</span></div>`;
+  }).join('')}</div>`;
+  const cheap=[0,15,30,45,60,75,90],expensive=[105,120,135,150,165,180,195];
+  const filled=Object.values(attempts).filter(x=>x.status==='FILLED').length,skipped=Object.values(attempts).filter(x=>x.status==='SKIPPED').length;
+  $('slotCount').textContent=`${filled} bought · ${skipped} skipped`;
+  put('schedule',`<div class="schedule-group"><div class="schedule-head"><span>1 · Buy the cheap side</span><small>50 shares · ask below ${cents(strategy?.cheapThreshold??.4)}</small></div>${slots('cheap',cheap)}</div>
+    <div class="schedule-gap">No trades from 90s to 105s</div>
+    <div class="schedule-group"><div class="schedule-head"><span>2 · Buy that same side if it turns expensive</span><small>50 shares · ask above ${cents(strategy?.expensiveThreshold??.5)}</small></div>${slots('expensive',expensive)}</div>
+    <p class="note">Each slot runs once. “No record” means no fill or skip was recorded for that slot. Full depth and enough paper cash are required.</p>`);
+}
+
+function renderSides(rec,schedule,strategy){
+  const q=rec.quotes||{},locked=schedule?.cheapSide,mk=rec.market;
+  const elapsed=mk?(nowS()-mk.start)/1000:null,active=fin(elapsed)?slotFor(elapsed):null;
   const box=side=>{const x=q[side]||{},cls=side.toLowerCase();
     const stale=!fin(x.updatedAt)||nowS()-x.updatedAt>3000;
     const other=q[side==='UP'?'DOWN':'UP'];
-    const cheap=x.bestAsk<.40&&fin(other?.bestAsk)&&x.bestAsk<other.bestAsk;
-    const expensive=x.bestAsk>.50&&fin(other?.bestAsk)&&x.bestAsk>other.bestAsk;
-    const gate=pick===side?'LOCKED SIDE':cheap?'CHEAP <40¢':expensive?'EXPENSIVE >50¢':'NOT QUALIFIED';
-    return `<div class="side ${cls}${pick===side?' pick':''}${stale?' stale':''}"><h3><span>${side}</span>${stale?'<span class="chip stale">STALE</span>':`<span class="chip">${gate}</span>`}</h3>
+    const cheap=fin(x.bestAsk)&&x.bestAsk<(strategy?.cheapThreshold??.4)&&fin(other?.bestAsk)&&x.bestAsk<other.bestAsk;
+    const expensive=fin(x.bestAsk)&&x.bestAsk>(strategy?.expensiveThreshold??.5)&&fin(other?.bestAsk)&&x.bestAsk>other.bestAsk;
+    const gate=stale?'STALE PRICE':locked&&locked!==side?'NOT SELECTED':!locked&&cheap?'CHEAPEST CANDIDATE':active?.phase==='cheap'&&cheap?'PRICE GATE PASSES':active?.phase==='expensive'&&locked===side&&expensive?'PRICE GATE PASSES':locked===side?'SELECTED FOR WINDOW':'NOT SELECTED';
+    return `<div class="side ${cls}${locked===side?' pick':''}${stale?' stale':''}"><h3><span>${side}</span><span class="chip ${stale?'stale':''}">${gate}</span></h3>
      <div class="ask">${fin(x.bestAsk)?(x.bestAsk*100).toFixed(1):'--'}<span style="font-size:22px">¢</span></div>
-     <div class="cap">ask · <span data-age="${x.updatedAt??''}">${fin(x.updatedAt)?age(x.updatedAt):'no book'}</span></div>
-     <div class="rows"><div><span>bid</span><b>${cents(x.bestBid)}</b></div><div><span>cheap phase gate</span><b>&lt;40¢</b></div>
-      <div><span>expensive phase gate</span><b>&gt;50¢</b></div></div></div>`};
-  put('sides',`<div class="sides">${box('UP')}${box('DOWN')}</div><div class="note">A share pays $1 if its side wins. The first cheaper side is locked for the window; the probability model does not choose trades.</div>`);
+     <div class="cap">cost per share before fees · <span data-age="${x.updatedAt??''}">${fin(x.updatedAt)?age(x.updatedAt):'no price'}</span></div>
+     <div class="rows"><div><span>best bid now</span><b>${cents(x.bestBid)}</b></div><div><span>cheap rule</span><b>&lt;${cents(strategy?.cheapThreshold??.4)}</b></div>
+      <div><span>expensive rule</span><b>&gt;${cents(strategy?.expensiveThreshold??.5)}</b></div></div></div>`};
+  put('sides',`<div class="sides">${box('UP')}${box('DOWN')}</div><div class="note">The selected side is fixed for the whole five-minute window. The model forecast does not pick trades.</div>`);
 }
 
-function renderDecision(rec,m,schedule){
-  const d=rec.decision;
-  if(!d){put('decision','<div class="empty">No decision recorded yet.</div>');return;}
-  const a=d.action||'WAIT',cls=/BUY|BOUGHT/.test(a)?'buy':/SELL|SOLD/.test(a)?'sell':'';
-  put('decision',`<div class="decision"><div class="act ${cls}">${esc(a.replace('_',' '))}</div><div><p>${esc(d.reason||'')}</p>
-   <small>${d.side?esc(d.side)+' · ':''}${d.phase?esc(d.phase)+' phase · ':''}${fin(d.scheduledSecond)?d.scheduledSecond+'s slot · ':''}decided <span data-age="${d.at??''}">${age(d.at)}</span>${schedule?.cheapSide?' · locked side '+esc(schedule.cheapSide):''}</small></div></div>`);
-}
-
-function renderValue(s){
-  const mk=s.markets?.[TF]?.market,sc=s.schedule||{},now=nowS();
-  if(!mk){put('value','<div class="empty">Waiting for the current five-minute market.</div>');return;}
-  const elapsed=(now-mk.start)/1000;
-  let phase='No entry phase',slot='No scheduled slot';
-  if(elapsed>=0&&elapsed<=90){phase='Cheap-side phase';slot=`${Math.floor(elapsed/15)*15}s slot`;}
-  else if(elapsed>90&&elapsed<105){phase='Scheduled pause';slot='105s next phase';}
-  else if(elapsed>=105&&elapsed<=195){phase='Expensive-side phase';slot=`${105+Math.floor((elapsed-105)/15)*15}s slot`;}
-  else if(elapsed>195){phase='Window entries ended';slot='No more trades this window';}
-  const attempts=Object.values(sc.attempts||{}),filled=attempts.filter(x=>x.status==='FILLED').length,skipped=attempts.filter(x=>x.status==='SKIPPED').length;
-  put('value',`<div class="kv k3">
-    <div><b>0–90s · every 15s</b><span>locked cheaper side, ask &lt;40¢</span></div>
-    <div><b>105–195s · every 15s</b><span>same side, ask &gt;50¢ and higher</span></div>
-    <div><b>${esc(phase)}</b><span>${esc(slot)}</span></div>
-    <div><b>${esc(sc.cheapSide||'Not locked')}</b><span>initial cheaper side</span></div>
-    <div><b>${filled} / 14</b><span>filled slots</span></div>
-    <div><b>${skipped}</b><span>skipped slots</span></div>
-   </div><p class="note">Each eligible slot attempts exactly 50 shares. A slot is skipped if the strict price gate, fresh books, visible depth, fee schedule, or available-cash check fails. Positions are held to official settlement; no model signal can buy or sell.</p>`);
+function renderDecision(rec,schedule){
+  const attempts=Object.values(schedule?.attempts||{}).sort((a,b)=>(b.at||0)-(a.at||0)),last=attempts[0],d=rec.decision;
+  const action=last?.status==='FILLED'?'BOUGHT':last?.status==='SKIPPED'?'SKIPPED':d?.action||'WAIT';
+  const cls=action==='BOUGHT'?'buy':'';
+  const headline=last?`${last.atSecond}s slot · ${last.status==='FILLED'?'buy filled':'skipped'}`:d?.action==='WAIT'?'Waiting for a scheduled slot':'No slot recorded yet';
+  const detail=last?.status==='FILLED'?`Bought 50 ${last.side} shares at ${cents(last.entryPrice)} average, before fees.`
+    :last?.status==='SKIPPED'?plainReason(last.reason):plainReason(d?.reason);
+  const current=d?.reason?plainReason(d.reason):'Waiting for the next scheduled slot.';
+  put('decision',`<div class="decision"><div class="act ${cls}">${esc(action)}</div><div><div class="decision-title">${esc(headline)}</div>
+   <div class="decision-detail">${esc(detail)}</div><div class="no-trade" style="margin-top:6px">Bot now: ${esc(current)}${schedule?.cheapSide?` · Locked side: ${esc(schedule.cheapSide)}`:''}</div></div></div>`);
 }
 
 function renderPositions(a){
   if(!a){put('positions','<div class="empty">Account data unavailable.</div>');return;}
   const ps=a.positions||[];
   put('positions',ps.length?ps.map(p=>{const m=p.mark,cls=p.side==='UP'?'up':'down';
-    return `<div class="pos ${cls}"><h4><span style="color:var(--${cls})">${esc(p.side)} · ${n(p.shares)} of ${n(p.initialShares)} sh</span><span class="chip">${esc(p.status)}</span></h4>
-    <div class="kv k3"><div><b>${cents(p.entryPrice)}</b><span>avg entry</span></div><div><b>${usd(p.cost)}</b><span>cost</span></div><div><b>${usd(p.fees,4)}</b><span>fees so far</span></div>
-    <div><b>${cents(m?.bid)}</b><span>best bid</span></div><div><b>${m&&fin(m.value)?usd(m.value):U}</b><span>mark value</span></div><div><b class="${pc(p.unrealizedPnl)}">${sUsd(p.unrealizedPnl)}</b><span>unrealized P&amp;L</span></div>
-    <div><b>${esc(p.scheduledPhase||'legacy')}</b><span>entry phase</span></div><div><b>${fin(p.scheduledSecond)?p.scheduledSecond+'s':'legacy'}</b><span>scheduled slot</span></div><div><b>${usd(p.proceeds)}</b><span>sale proceeds</span></div>
-    <div><b>${tm(p.openedAt)}</b><span>opened</span></div><div><b data-end="${p.windowEnd??''}">-:--</b><span>to settlement</span></div></div>
-    <div class="note">${esc(p.entryReason||'')}${!m||!fin(m.value)?' No fresh mark: equity is shown as unknown rather than guessed.':''}</div></div>`}).join(''):'<div class="empty">No open positions. The next eligible scheduled slot may still enter if its price, depth, fee, and cash checks pass.</div>');
+    const waiting=p.status==='AWAITING_RESOLUTION',phase=p.scheduledPhase?`${p.scheduledPhase} · ${p.scheduledSecond}s`:'Earlier strategy position';
+    return `<div class="pos ${cls}"><h4><span style="color:var(--${cls})">${esc(p.side)} · ${n(p.shares,0)} shares</span><span class="chip">${waiting?'Waiting for official result':'Open · held to result'}</span></h4>
+    <div class="kv k3"><div><b>${usd(p.cost)}</b><span>amount spent</span></div><div><b>${cents(p.entryPrice)}</b><span>average buy price</span></div><div><b>${usd(p.fees,4)}</b><span>fees paid</span></div>
+    <div><b>${m&&fin(m.value)?usd(m.value):U}</b><span>market value at current bids</span></div><div><b class="${pc(p.unrealizedPnl)}">${sUsd(p.unrealizedPnl)}</b><span>open P&amp;L</span></div><div><b>${esc(phase)}</b><span>when entered</span></div>
+    <div><b>${tm(p.openedAt)}</b><span>opened</span></div><div><b data-end="${p.windowEnd??''}">-:--</b><span>until result check</span></div></div>
+    <div class="position-note">${waiting?'Market window has closed; the official winner has not been confirmed yet.':'This position stays open until official settlement; the strategy will not sell early.'}${!m||!fin(m.value)?' Current market value is unknown until fresh bids are available.':''}</div></div>`}).join(''):'<div class="empty">No open positions. The bot will only enter at a scheduled slot when every price, depth, fee, and cash check passes.</div>');
 }
 
 function renderAccount(a){
   $('accHead').textContent=a&&fin(a.initialCapital)?'started at $'+a.initialCapital.toLocaleString('en-US'):'';
   if(!a){put('account','<div class="empty">Account data unavailable.</div>');return;}
-  put('account',`<div class="kv k3"><div><b style="font-size:24px">${a.equity==null?U:usd(a.equity)}</b><span>equity${a.valuationComplete===false?' (mark missing)':''}</span></div>
-   <div><b>${usd(a.cash)}</b><span>cash</span></div><div><b>${usd(a.settledBalance)}</b><span>settled balance</span></div>
-   <div><b class="${pc(a.realizedPnl)}">${sUsd(a.realizedPnl)}</b><span>realized P&amp;L</span></div><div><b class="${pc(a.unrealizedPnl)}">${sUsd(a.unrealizedPnl)}</b><span>unrealized P&amp;L</span></div>
-   <div><b>${usd(a.fees,3)}</b><span>total fees</span></div><div><b>${fin(a.wins)?a.wins:'?'} / ${fin(a.losses)?a.losses:'?'}</b><span>wins / losses</span></div>
-   <div><b>${fin(a.totalClosed)?a.totalClosed:U}</b><span>closed trades</span></div><div><b>${usd(a.knownPositionValue)}</b><span>known position value</span></div></div>`);
+  put('account',`<div class="account-primary">
+    <div><b class="${pc(a.realizedPnl)}">${sUsd(a.realizedPnl)}</b><span>realized P&amp;L · closed trades only</span></div>
+    <div><b class="${pc(a.unrealizedPnl)}">${sUsd(a.unrealizedPnl)}</b><span>open P&amp;L · changes with prices</span></div>
+    <div><b>${a.equity==null?U:usd(a.equity)}</b><span>estimated total value${a.valuationComplete===false?' · some marks missing':''}</span></div>
+   </div><div class="kv k3">
+    <div><b>${usd(a.cash)}</b><span>cash available to trade</span></div><div><b>${usd(a.settledBalance)}</b><span>balance after closed trades</span></div><div><b>${usd(a.fees,3)}</b><span>fees paid so far</span></div>
+    <div><b>${fin(a.wins)?a.wins:'?'} wins · ${fin(a.losses)?a.losses:'?'} losses</b><span>closed trade record</span></div><div><b>${fin(a.totalClosed)?a.totalClosed:U}</b><span>closed trades</span></div><div><b>${usd(a.knownPositionValue)}</b><span>known value of open positions</span></div>
+   </div><p class="note">Realized P&amp;L is final for closed trades. Open P&amp;L is an estimate; it is not final until official settlement.</p>`);
 }
 
 function chart(c){
@@ -322,10 +396,10 @@ function renderHistory(a){
   put('history',h.slice(0,histShown).map(p=>{const cls=p.side==='UP'?'up':'down',win=p.winner||p.officialWinner;
     return `<div class="trade ${p.pnl>0?'w':p.pnl<0?'l':''}"><div><span class="s" style="color:var(--${cls})">${esc(p.side)}</span> <span class="chip">${esc(p.status)}${win?' · winner '+esc(win):''}</span></div>
      <div class="p ${pc(p.pnl)}">${sUsd(p.pnl)}</div>
-     <div class="d">${n(p.initialShares)} sh · entry ${cents(p.entryPrice)} → exit ${fin(p.exitPrice)?'$'+p.exitPrice.toFixed(4):'unknown'}<br>
-     cost ${usd(p.cost)} · paid out ${usd(fin(p.payout)?p.payout:p.proceeds)}<br>
+      <div class="d">${n(p.initialShares,0)} shares · bought at ${cents(p.entryPrice)} → settled/sold at ${fin(p.exitPrice)?'$'+p.exitPrice.toFixed(4):'unknown'}<br>
+      spent ${usd(p.cost)} · paid out ${usd(fin(p.payout)?p.payout:p.proceeds)}<br>
      fees ${usd(p.fees,4)} (entry ${usd(p.entryFees,4)} + exit ${usd(p.exitFees,4)})<br>
-     odds ${pct(p.entryProbability)} → ${pct(p.lastProbability)}${p.exitReason?' · '+esc(p.exitReason):''}<br>
+      ${p.exitReason?'previous exit rule: '+esc(p.exitReason):'official winner: '+esc(win||'pending')}<br>
      ${dt(p.openedAt)} → ${tm(p.closedAt)}</div></div>`}).join(''));
   $('moreBtn').classList.toggle('hidden',h.length<=histShown);
 }
