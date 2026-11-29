@@ -6,7 +6,7 @@
   "main": "index.js",
   "scripts": {
     "start": "node index.js",
-    "test": "node --test test/probability.test.js test/probability-server.test.js test/wick-market-data.test.js test/paper-ledger-store.test.js"
+    "test": "node --test test/dual-box.test.js test/dual-box-process.test.js test/probability.test.js test/probability-server.test.js test/wick-market-data.test.js test/market-stream.test.js test/paper-ledger-store.test.js"
   },
   "engines": {
     "node": ">=22"

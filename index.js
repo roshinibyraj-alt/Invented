@@ -7,6 +7,16 @@ async function restoreOrResetLedger(bot, savedLedger, strategyId) {
     await bot.flushLedger();
     return 'restored';
   }
+  if (savedLedger && ['invented-btc5m-independent-phases-tpsl-v6', 'invented-btc5m-cheap-only-tpsl-v7']
+    .includes(savedStrategyId) && strategyId === 'invented-btc5m-dual-box-maker-adaptive-v8') {
+    if (!bot.ledgerStore?.archive) throw new Error('Cannot reset without archiving the prior paper ledger.');
+    await bot.ledgerStore.archive(savedLedger);
+    bot.ledgerReset = { at: bot.now(), fromStrategyId: savedStrategyId, toStrategyId: strategyId,
+      initialCapital: 1500, reason: 'User requested fresh history, balance, and positions for the dual-box strategy.' };
+    bot.log('Archived the prior paper ledger; reset to $1,500 with empty history and no positions for the dual-box strategy.');
+    await bot.flushLedger();
+    return 'reset';
+  }
   if (savedLedger && savedStrategyId === 'invented-btc5m-independent-phases-tpsl-v6'
     && strategyId === 'invented-btc5m-cheap-only-tpsl-v7') {
     // Keep processed late slots processed even though their new selection rule is cheap-only.
@@ -40,7 +50,7 @@ async function main() {
     return;
   }
 
-  const { ProbabilityBot: Bot } = require('./probability-bot');
+  const { DualBoxBot: Bot } = require('./dual-box-bot');
   const startServer = require('./server');
   const fs = require('node:fs');
   const path = require('node:path');
@@ -57,7 +67,7 @@ async function main() {
   bot.start();
   const server = startServer(bot, process.env.PORT || 3000);
 
-  console.log(`MODE: PAPER ONLY -- BTC 5m cheap-only timed entries. Buy 50 shares every 15 seconds from 0-90s and 105-195s on the currently cheaper side strictly below $0.50. Side selection is independent at each slot with no lock. TP: $0.99 bid credited at synthetic $1/share. SL: $0.01 bid, filled at available bids. Remaining shares await official settlement. ${bot.entriesPaused ? 'New paper entries paused.' : 'New paper entries enabled.'} Cash, fresh-book, visible-depth, and fee safeguards remain; no live execution.`);
+  console.log(`MODE: PAPER ONLY -- BTC 5m dual independent boxes. Post-only $0.45 limit buys, 100 shares base per side, with 500 ms submission latency and Polymarket market WebSocket trade/book updates. TP: $0.99 bid credited at synthetic $1/share; SL: $0.01 bid, visible-bid fills. User-requested zero fees on all exits; maker rebates are estimated from simulated rolling 30-day volume. No live execution.`);
 
   let stopping = false;
   const shutdown = async () => {
