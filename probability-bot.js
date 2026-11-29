@@ -4,17 +4,18 @@ const ProbabilityFeed = require('./probability-feed');
 const SIDES = ['UP', 'DOWN'], EPS = 1e-6;
 const VALIDATION_SAMPLE_LIMIT = 5000;
 const STRATEGY = Object.freeze({
-  id: 'invented-btc5m-profit-only-v3',
-  name: 'BTC 5m · Time & value',
+  id: 'invented-btc5m-timed-threshold-v4',
+  name: 'BTC 5m · Timed threshold entries',
   mode: 'PAPER', timeframes: ['5m'], targetShares: 50,
-  entryCapitalPercent: 2, openCostPercent: 5, minEdge: .03,
-  maxEntriesPerWindow: 20, cooldownSeconds: 5, entryCutoffSeconds: 20, latencyMs: 500,
+  cheapThreshold: .40, expensiveThreshold: .50, intervalSeconds: 15,
+  cheapPhaseStartSeconds: 0, cheapPhaseEndSeconds: 90,
+  expensivePhaseStartSeconds: 105, expensivePhaseEndSeconds: 195,
+  maxEntriesPerWindow: 14,
   entriesPaused: false,
-  modelExitHoldBidAbove: .80,
-  model: 'Ten-minute BTC movement ensemble: diffusion, decaying momentum and evidence-weighted mean reversion.',
-  entrySelection: 'Compare both sides by executable fee- and uncertainty-adjusted edge, not by highest win probability. A below-50% side can qualify. Equal-edge choices prefer the lower all-in price.',
-  exit: 'Model exits are paused while the held token’s fresh best bid is above $0.80. At or below $0.80, strategy exits still require a net profit after entry and exit fees; otherwise hold to official settlement.',
-  warning: 'Uncalibrated statistical estimates, not guaranteed edge. Uses a final-60s Chainlink spot-average proxy for the official TWAP. Actual later books and taker fees determine paper fills. No recovery sizing or forced trades.',
+  model: 'Passive research comparator only; it does not select, block, or exit trades.',
+  entrySelection: 'At scheduled slots, buy the initially cheaper side only below $0.40, then buy that same side only after it becomes the higher-priced side above $0.50.',
+  exit: 'Hold every position to official market settlement. No model exits, stop losses, or take-profit orders.',
+  warning: 'Paper simulation only. Fixed-time price-threshold accumulation is experimental and is not evidence of profitability. Buys require fresh asks, sufficient visible depth, known fees, and available paper cash.',
 });
 const feesFor = m => ({
   rate: m.feesEnabled === false ? 0 : Number(m.feeSchedule?.rate),
@@ -24,37 +25,21 @@ const validFees = f => Number.isFinite(f.rate) && f.rate >= 0 && f.rate <= 1
   && Number.isFinite(f.exponent) && f.exponent >= 0;
 const unitFee = (price, f) => f.rate * (price * (1 - price)) ** f.exponent;
 
-function entryPlan(q, budget, fairLower, f, targetShares = STRATEGY.targetShares) {
-  if (!q || !validFees(f) || !Number.isFinite(fairLower) || !(budget > 0)) return null;
+function fixedSharePlan(q, budget, f, allowPrice, targetShares = STRATEGY.targetShares) {
+  if (!q || !validFees(f) || !(budget > 0) || typeof allowPrice !== 'function') return null;
   let shares = 0, cost = 0, fees = 0;
   const fills = [];
   for (const l of q.asks) {
+    if (!allowPrice(l.price)) continue;
     const uf = unitFee(l.price, f);
-    if (fairLower - l.price - uf < STRATEGY.minEdge - EPS) break;
     const n = Math.min(targetShares - shares, l.size, Math.max(0, budget - cost - fees - .00001) / (l.price + uf));
     if (n <= EPS) continue;
     const fee = Number((n * uf).toFixed(5));
     shares += n; cost += n * l.price; fees += fee; fills.push({ price: l.price, shares: n, fee });
     if (shares >= targetShares - EPS) break;
   }
-  if (shares < 5 - EPS || cost + fees > budget + EPS) return null;
-  return { shares, cost, fees, fills, entryPrice: cost / shares,
-    conservativeEdge: fairLower - (cost + fees) / shares };
-}
-
-function rankEntryCandidates(books, model, budget, fees) {
-  if (model.status !== 'READY') return [];
-  return SIDES.map(side => {
-    const probability = side === 'UP' ? model.up : model.down;
-    const lower = side === 'UP' ? model.lowerUp : model.lowerDown;
-    if (!Number.isFinite(probability) || probability < 0 || probability > 1
-      || !Number.isFinite(lower) || lower < 0 || lower > probability) return null;
-    const plan = entryPlan(books[side], budget, lower, fees);
-    return plan ? { side, probability, allInPrice: (plan.cost + plan.fees) / plan.shares, plan } : null;
-  }).filter(Boolean).sort((x, y) => {
-    const edgeDifference = y.plan.conservativeEdge - x.plan.conservativeEdge;
-    return Math.abs(edgeDifference) > EPS ? edgeDifference : x.allInPrice - y.allInPrice;
-  });
+  if (shares < targetShares - EPS || cost + fees > budget + EPS) return null;
+  return { shares: targetShares, cost, fees, fills, entryPrice: cost / shares };
 }
 
 class ProbabilityBot extends CalibratedBot {
@@ -64,6 +49,7 @@ class ProbabilityBot extends CalibratedBot {
     this.entriesPaused = options.entriesPaused ?? STRATEGY.entriesPaused;
     this.validationSamples = [];
     this.validationError = null;
+    this.windowSchedules = {};
     this.referenceKey = null; this.tradeSequence = 0;
     for (const r of Object.values(this.records)) { r.decision = null; r.model = null; r.lastExitAt = 0; }
   }
@@ -102,10 +88,32 @@ class ProbabilityBot extends CalibratedBot {
     }
     return { ...q, asks: q.asks.map(l => ({ ...l, size: d.levels[l.price]?.available || 0 })) };
   }
-  riskBudget(a) {
-    const settled = Math.max(0, a.initialCapital + a.history.reduce((s, p) => s + p.pnl, 0));
-    const openCost = a.positions.reduce((s, p) => s + (p.cost + p.entryFees) * p.shares / p.initialShares, 0);
-    return Math.max(0, Math.min(a.cash, settled * .02, settled * .05 - openCost));
+  scheduleFor(m) {
+    const key = String(m.start);
+    if (!this.windowSchedules[key]) this.windowSchedules[key] = { windowStart: m.start, cheapSide: null, attempts: {} };
+    return this.windowSchedules[key];
+  }
+  scheduledSlot(elapsedSeconds) {
+    if (elapsedSeconds >= STRATEGY.cheapPhaseStartSeconds
+      && elapsedSeconds <= STRATEGY.cheapPhaseEndSeconds) {
+      const index = Math.min(6, Math.floor(elapsedSeconds / STRATEGY.intervalSeconds));
+      return { phase: 'cheap', index, atSecond: index * STRATEGY.intervalSeconds };
+    }
+    if (elapsedSeconds >= STRATEGY.expensivePhaseStartSeconds
+      && elapsedSeconds <= STRATEGY.expensivePhaseEndSeconds) {
+      const index = Math.floor((elapsedSeconds - STRATEGY.expensivePhaseStartSeconds) / STRATEGY.intervalSeconds);
+      return { phase: 'expensive', index, atSecond: STRATEGY.expensivePhaseStartSeconds + index * STRATEGY.intervalSeconds };
+    }
+    return null;
+  }
+  recordAttempt(schedule, key, attempt) {
+    schedule.attempts[key] = attempt;
+    const keys = Object.keys(this.windowSchedules);
+    if (keys.length > 20) {
+      keys.sort((a, b) => Number(a) - Number(b));
+      for (const stale of keys.slice(0, keys.length - 20)) delete this.windowSchedules[stale];
+    }
+    this.dirty = true;
   }
   decide(r, action, reason, extra = {}) {
     r.status = reason; r.decision = { at: this.now(), action, reason, ...extra };
@@ -164,7 +172,6 @@ class ProbabilityBot extends CalibratedBot {
       r.pending = null; this.decide(r, 'WAIT', 'Waiting for an open current BTC five-minute market.'); return;
     }
     const model = r.model = this.feed.evaluate(m);
-    const held = a.positions.find(p => p.windowStart === m.start);
     const f = feesFor(m);
     r.edges = Object.fromEntries(SIDES.map(side => {
       const q = r.quotes[side], fair = model.status === 'READY' ? (side === 'UP' ? model.up : model.down) : null;
@@ -176,130 +183,124 @@ class ProbabilityBot extends CalibratedBot {
           ? lower - q.bestAsk - unitFee(q.bestAsk, f) : null, fresh: !!fresh }];
     }));
     this.recordValidationForecast(tf, m, r, model, now);
-    if (held) {
-      r.pending = null;
-      this.managePosition(held, r, a, now, model);
-      return;
-    }
     if (this.entriesPaused) {
       r.pending = null;
-      this.decide(r, 'WAIT', 'New paper entries are paused for validation; existing positions remain managed and settle normally.');
+      this.decide(r, 'WAIT', 'New paper entries are paused; existing positions remain held to official settlement.');
       return;
     }
-    if (model.status !== 'READY') {
-      r.pending = null; this.decide(r, 'WAIT', model.reason); return;
+    const elapsedSeconds = (now - m.start) / 1000;
+    if (elapsedSeconds > STRATEGY.expensivePhaseEndSeconds) {
+      r.pending = null; this.decide(r, 'WAIT', 'Entry schedule ended after 195 seconds; no more trades this window.'); return;
     }
-    if ((m.end - now) / 1000 <= STRATEGY.entryCutoffSeconds) {
-      r.pending = null; this.decide(r, 'WAIT', 'Final 20 seconds: manage existing positions only.'); return;
+    const slot = this.scheduledSlot(elapsedSeconds);
+    if (!slot) {
+      r.pending = null;
+      this.decide(r, 'WAIT', elapsedSeconds > STRATEGY.cheapPhaseEndSeconds
+        && elapsedSeconds < STRATEGY.expensivePhaseStartSeconds
+        ? 'Scheduled pause from 90 to 105 seconds; waiting for the expensive-side phase.'
+        : 'Outside a scheduled entry slot.');
+      return;
     }
-    const count = [...a.positions, ...a.history].filter(p => p.windowStart === m.start).length;
-    if (count >= STRATEGY.maxEntriesPerWindow || now - r.lastExitAt < STRATEGY.cooldownSeconds * 1000) {
-      r.pending = null; this.decide(r, 'WAIT', count >= STRATEGY.maxEntriesPerWindow
-        ? `${STRATEGY.maxEntriesPerWindow}-entry window limit reached.`
-        : `${STRATEGY.cooldownSeconds}-second cooldown after an exit.`); return;
+    const schedule = this.scheduleFor(m);
+    const slotKey = `${slot.phase}-${slot.index}`;
+    if (schedule.attempts[slotKey]) {
+      r.pending = null;
+      const prior = schedule.attempts[slotKey];
+      this.decide(r, 'WAIT', `Slot ${slot.atSecond}s already ${prior.status.toLowerCase()}: ${prior.reason}`, {
+        side: prior.side || schedule.cheapSide, phase: slot.phase, scheduledSecond: slot.atSecond,
+      });
+      return;
+    }
+    const up = r.quotes.UP, down = r.quotes.DOWN;
+    if (!this.fresh(up, m, 'UP', now) || !this.fresh(down, m, 'DOWN', now)
+      || up.bestAsk == null || down.bestAsk == null) {
+      r.pending = null;
+      this.decide(r, 'WAIT', `Slot ${slot.atSecond}s is waiting for fresh two-sided asks.`, {
+        phase: slot.phase, scheduledSecond: slot.atSecond,
+      });
+      return;
+    }
+    if (slot.phase === 'cheap' && !schedule.cheapSide) {
+      if (up.bestAsk < down.bestAsk) schedule.cheapSide = 'UP';
+      else if (down.bestAsk < up.bestAsk) schedule.cheapSide = 'DOWN';
+      if (schedule.cheapSide) this.dirty = true;
+    }
+    if (!schedule.cheapSide) {
+      const reason = 'No unique cheaper side is available to lock for this window.';
+      this.recordAttempt(schedule, slotKey, { status: 'SKIPPED', reason, at: now, phase: slot.phase, atSecond: slot.atSecond });
+      this.decide(r, 'WAIT', reason, { phase: slot.phase, scheduledSecond: slot.atSecond });
+      return;
+    }
+    const side = schedule.cheapSide, q = r.quotes[side], other = r.quotes[side === 'UP' ? 'DOWN' : 'UP'];
+    const threshold = slot.phase === 'cheap' ? STRATEGY.cheapThreshold : STRATEGY.expensiveThreshold;
+    const qualifies = slot.phase === 'cheap'
+      ? q.bestAsk < threshold && q.bestAsk < other.bestAsk
+      : q.bestAsk > threshold && q.bestAsk > other.bestAsk;
+    if (!qualifies) {
+      const reason = slot.phase === 'cheap'
+        ? `${side} ask must be below $${threshold.toFixed(2)} and lower than the opposite ask.`
+        : `${side} ask must be above $${threshold.toFixed(2)} and higher than the opposite ask.`;
+      this.recordAttempt(schedule, slotKey, { status: 'SKIPPED', reason, at: now, phase: slot.phase, atSecond: slot.atSecond, side, ask: q.bestAsk });
+      this.decide(r, 'WAIT', `Slot ${slot.atSecond}s skipped: ${reason}`, {
+        side, phase: slot.phase, scheduledSecond: slot.atSecond, ask: q.bestAsk,
+      });
+      return;
     }
     if (!validFees(f)) {
-      r.pending = null; this.decide(r, 'WAIT', 'Waiting for the market taker fee schedule.'); return;
+      const reason = 'Market taker fee schedule is unavailable; fixed-size order skipped.';
+      this.recordAttempt(schedule, slotKey, { status: 'SKIPPED', reason, at: now, phase: slot.phase, atSecond: slot.atSecond, side, ask: q.bestAsk });
+      r.pending = null; this.decide(r, 'WAIT', reason, { side, phase: slot.phase, scheduledSecond: slot.atSecond }); return;
     }
-    const budget = this.riskBudget(a);
-    const books = Object.fromEntries(SIDES.filter(side => this.fresh(r.quotes[side], m, side, now))
-      .map(side => [side, this.entryBook(r, m, side)]));
-    const candidates = rankEntryCandidates(books, model, budget, f);
-    if (!candidates.length) {
-      r.pending = null; this.decide(r, 'WAIT', budget < 1 ? 'Open-cost or cash limit reached.'
-        : 'No executable purchase offers 3¢ edge after fees and model uncertainty.', { budget }); return;
+    const depthBook = this.entryBook(r, m, side);
+    const allowPrice = slot.phase === 'cheap'
+      ? price => price < STRATEGY.cheapThreshold
+      : price => price > STRATEGY.expensiveThreshold;
+    const plan = fixedSharePlan(depthBook, a.cash, f, allowPrice);
+    if (!plan) {
+      const fullDepthPlan = fixedSharePlan(depthBook, Number.MAX_VALUE, f, allowPrice);
+      const reason = fullDepthPlan && a.cash + EPS < fullDepthPlan.cost + fullDepthPlan.fees
+        ? 'Insufficient available paper cash for a full 50-share order.'
+        : 'Insufficient fresh visible ask depth under the phase price gate for a full 50-share order.';
+      this.recordAttempt(schedule, slotKey, { status: 'SKIPPED', reason, at: now, phase: slot.phase, atSecond: slot.atSecond, side, ask: q.bestAsk });
+      r.pending = null; this.decide(r, 'WAIT', `Slot ${slot.atSecond}s skipped: ${reason}`, {
+        side, phase: slot.phase, scheduledSecond: slot.atSecond, cash: a.cash,
+      }); return;
     }
-    const { side, plan, probability, allInPrice } = candidates[0], q = r.quotes[side];
-    const valueReason = `${side} wins an estimated ${(probability * 100).toFixed(1)}% versus ${(allInPrice * 100).toFixed(1)}¢ all-in cost; ${(plan.conservativeEdge * 100).toFixed(1)}¢ edge after uncertainty. Selected by value, not highest win probability.`;
-    if (!r.pending || r.pending.side !== side) {
-      r.pending = { side, at: now, bookAt: q.exchangeAt, windowStart: m.start };
-      this.decide(r, 'BUY_PENDING', `${valueReason} Checking a later book after 500ms.`, { side, budget }); return;
-    }
-    if (now - r.pending.at < 500 || q.exchangeAt <= r.pending.bookAt) return;
+    const entryReason = `${slot.phase} phase, ${slot.atSecond}s slot: ${slot.phase === 'cheap'
+      ? 'initially cheaper side ask below $0.40'
+      : 'same side ask above $0.50 and now more expensive'}.`;
     const position = {
-      id: `value-${m.start}-${now}-${++this.tradeSequence}`, timeframe: tf,
+      id: `timed-${m.start}-${slot.phase}-${slot.index}-${++this.tradeSequence}`, timeframe: tf,
       marketId: m.id, marketSlug: m.slug, title: m.title, tokenId: m.tokens[side],
       side, windowStart: m.start, windowEnd: m.end,
       ...plan, initialShares: plan.shares, initialCost: plan.cost, entryFees: plan.fees,
       exitFees: 0, proceeds: 0, sales: [], feeRate: f.rate, feeExponent: f.exponent,
-      openedAt: now, mark: null, status: 'OPEN', entryProbability: probability,
-      entryReason: valueReason, entryAllInPrice: allInPrice,
-      entryUncertainty: model.uncertaintyMargin, lastProbability: probability,
+      openedAt: now, mark: null, status: 'OPEN', entryProbability: null,
+      entryReason, entryAllInPrice: (plan.cost + plan.fees) / plan.shares,
+      entryUncertainty: null, lastProbability: null,
+      scheduledPhase: slot.phase, scheduledSecond: slot.atSecond,
     };
     a.cash -= plan.cost + plan.fees; a.positions.unshift(position);
     for (const fill of plan.fills) r.entryDepths[side].levels[fill.price].available -= fill.shares;
     position.mark = this.mark(position, q, now);
+    this.recordAttempt(schedule, slotKey, {
+      status: 'FILLED', reason: entryReason, at: now, phase: slot.phase,
+      atSecond: slot.atSecond, side, ask: q.bestAsk, positionId: position.id,
+      shares: plan.shares, entryPrice: plan.entryPrice,
+    });
     r.pending = null; this.dirty = true;
-    this.decide(r, 'BOUGHT', `Bought ${plan.shares.toFixed(2)} ${side} shares at actual VWAP $${plan.entryPrice.toFixed(4)}.`, { side });
-    this.log(`${side} BUY ${plan.shares.toFixed(2)} shares at $${plan.entryPrice.toFixed(4)}; probability ${(probability * 100).toFixed(1)}%; fees $${plan.fees.toFixed(4)}.`);
+    this.decide(r, 'BOUGHT', `Bought exactly 50 ${side} shares for the ${slot.atSecond}s ${slot.phase} slot at VWAP $${plan.entryPrice.toFixed(4)}.`, {
+      side, phase: slot.phase, scheduledSecond: slot.atSecond, shares: plan.shares, entryPrice: plan.entryPrice,
+    });
+    this.log(`${side} BUY 50 shares for ${slot.phase} slot ${slot.atSecond}s at $${plan.entryPrice.toFixed(4)} VWAP; fees $${plan.fees.toFixed(4)}.`);
   }
   managePosition(p, r, a, now, model) {
-    const m = r.market, q = r.quotes[p.side];
-    if (!this.fresh(q, m, p.side, now)) {
-      this.decide(r, 'HOLD', 'Held position: waiting for a fresh executable bid.'); return;
-    }
-    const fair = model.status === 'READY' ? (p.side === 'UP' ? model.up : model.down) : null;
-    p.lastProbability = fair;
-    if (q.bestBid > STRATEGY.modelExitHoldBidAbove) {
-      if (p.exitIntent) { p.exitIntent = null; this.dirty = true; }
-      this.decide(r, 'HOLD',
-        `Held token best bid $${q.bestBid.toFixed(4)} is above $${STRATEGY.modelExitHoldBidAbove.toFixed(2)}; model exits are paused.`,
-        { side: p.side, bestBid: q.bestBid, modelExitHoldBidAbove: STRATEGY.modelExitHoldBidAbove });
-      return;
-    }
-    const f = { rate: p.feeRate, exponent: p.feeExponent };
-    const netBid = q.bestBid == null ? null : q.bestBid - unitFee(q.bestBid, f);
-    let reason = null;
-    if (fair != null && netBid != null && netBid >= fair + .025) reason = 'BID_ABOVE_FAIR_VALUE';
-    else if (fair != null && netBid != null && fair < p.entryProbability - .08
-      && netBid >= fair - model.uncertaintyMargin) reason = 'PROBABILITY_DETERIORATED';
-    if (!reason) {
-      if (p.exitIntent) { p.exitIntent = null; this.dirty = true; }
-      this.decide(r, 'HOLD', fair == null ? 'Model inputs unavailable: hold pending valid data or official settlement.'
-        : 'No active strategy exit signal; holding the position.', { side: p.side }); return;
-    }
-    if (!p.exitIntent || p.exitIntent.reason !== reason) {
-      p.exitIntent = { reason, at: now, bookAt: q.exchangeAt };
-      this.dirty = true;
-      this.decide(r, 'SELL_PENDING', reason === 'BID_ABOVE_FAIR_VALUE'
-        ? 'Executable bid exceeds fair value: market sale requested.'
-        : 'Probability deteriorated; current bid supports an uncertainty-aware exit.', { side: p.side }); return;
-    }
-    this.decide(r, 'SELL_PENDING', 'Strategy exit remains active; selling only at a net profit after fees.', { side: p.side });
-    if (now - p.exitIntent.at < 500 || q.exchangeAt <= p.exitIntent.bookAt) return;
-    const entryCostPerShare = (p.cost + p.entryFees) / p.initialShares;
-    const bids = new Set();
-    p.exitDepth = p.exitDepth || {};
-    for (const l of q.bids) {
-      const key = String(l.price); bids.add(key);
-      const d = p.exitDepth[key] || { seen: 0, available: 0 };
-      d.available = Math.min(l.size, d.available + Math.max(0, l.size - d.seen));
-      d.seen = l.size; p.exitDepth[key] = d;
-      const n = Math.min(p.shares, d.available);
-      if (n <= EPS) continue;
-      const fee = Number((n * unitFee(l.price, f)).toFixed(5));
-      if (l.price - fee / n <= entryCostPerShare + EPS) continue;
-      const proceeds = n * l.price - fee;
-      p.shares -= n; d.available -= n; p.exitFees += fee; p.fees += fee;
-      p.proceeds += proceeds; a.cash += proceeds;
-      p.sales.push({ at: now, price: l.price, shares: n, fee });
-      this.dirty = true;
-    }
-    for (const [key, d] of Object.entries(p.exitDepth)) if (!bids.has(key)) { d.seen = 0; d.available = 0; }
-    p.exitIntent.bookAt = q.exchangeAt; p.mark = this.mark(p, q, now);
-    if (p.shares <= EPS) {
-      p.closedAt = now; p.exitReason = p.exitIntent.reason;
-      p.exitPrice = (p.proceeds + p.exitFees) / p.initialShares;
-      p.pnl = p.proceeds - p.cost - p.entryFees; p.payout = p.proceeds;
-      p.status = 'MODEL_EXIT'; p.shares = p.initialShares; p.mark = null;
-      a.positions = a.positions.filter(x => x.id !== p.id); a.history.unshift(p);
-      r.lastExitAt = now; this.dirty = true;
-      this.decide(r, 'SOLD', `Model exit: ${p.pnl >= 0 ? '+' : ''}$${p.pnl.toFixed(2)} after all fees.`);
-      this.log(`${p.side} MODEL EXIT at $${p.exitPrice.toFixed(4)}; ${p.pnl >= 0 ? '+' : ''}$${p.pnl.toFixed(2)} net.`);
-    }
+    if (p.exitIntent) { p.exitIntent = null; this.dirty = true; }
+    this.decide(r, 'HOLD', 'This strategy has no sell signals; the position stays open until official settlement.', { side: p.side });
   }
-  // The old fixed 90c stop must never run in the replacement strategy.
-  stopPosition() { throw new Error('Fixed-price stop is not part of the probability strategy.'); }
+  stopPosition(p, r) {
+    this.decide(r, 'HOLD', 'This strategy has no stop or model exit; the position stays open until official settlement.', { side: p?.side });
+  }
   async settle(now) {
     await super.settle(now);
     let changed = false;
@@ -371,6 +372,15 @@ class ProbabilityBot extends CalibratedBot {
         && Number.isFinite(sample.probabilityUp) && sample.probabilityUp >= 0 && sample.probabilityUp <= 1
         && Number.isFinite(sample.probabilityDown) && sample.probabilityDown >= 0 && sample.probabilityDown <= 1)
       .slice(0, VALIDATION_SAMPLE_LIMIT);
+    this.windowSchedules = {};
+    for (const [key, value] of Object.entries(saved.windowSchedules || {})) {
+      if (!value || !Number.isFinite(value.windowStart)
+        || ![null, 'UP', 'DOWN'].includes(value.cheapSide)) continue;
+      const attempts = Object.fromEntries(Object.entries(value.attempts || {}).filter(([slot, attempt]) =>
+        /^(cheap|expensive)-[0-6]$/.test(slot) && attempt
+        && ['FILLED', 'SKIPPED'].includes(attempt.status)));
+      this.windowSchedules[key] = { windowStart: value.windowStart, cheapSide: value.cheapSide, attempts };
+    }
     const r = this.records['5m'];
     r.lastExitAt = Math.max(0, ...a.history.map(p => p.closedAt || 0));
     r.entryDepths = saved.entryDepths || {};
@@ -380,6 +390,7 @@ class ProbabilityBot extends CalibratedBot {
     const payload = JSON.parse(JSON.stringify({ strategyId: STRATEGY.id, accounts: this.accounts,
       events: this.events, tradeSequence: this.tradeSequence,
       entryDepths: this.records['5m'].entryDepths || {}, validationSamples: this.validationSamples,
+      windowSchedules: this.windowSchedules,
       savedAt: this.now() }));
     const write = this.saveChain.catch(() => {}).then(() => this.ledgerStore.save(payload));
     this.saveChain = write;
@@ -388,11 +399,19 @@ class ProbabilityBot extends CalibratedBot {
   }
   snapshot() {
     const state = super.snapshot();
+    const market = this.records['5m'].market;
+    const schedule = market ? this.windowSchedules[String(market.start)] || {
+      windowStart: market.start, cheapSide: null, attempts: {},
+    } : null;
+    const attempts = schedule ? Object.values(schedule.attempts || {}) : [];
     return { ...state, strategy: { ...STRATEGY, entriesPaused: this.entriesPaused }, feed: this.feed.snapshot(),
       model: this.records['5m'].model, validation: this.validationSummary(),
-      risk: { budget: this.riskBudget(this.accounts['5m']),
-        ...Object.fromEntries(['entryCapitalPercent', 'openCostPercent', 'targetShares'].map(k => [k, STRATEGY[k]])) } };
+      schedule: schedule ? { ...schedule, filledSlots: attempts.filter(x => x.status === 'FILLED').length,
+        skippedSlots: attempts.filter(x => x.status === 'SKIPPED').length } : null,
+      risk: { availableCash: this.accounts['5m'].cash, targetShares: STRATEGY.targetShares,
+        maxEntriesPerWindow: STRATEGY.maxEntriesPerWindow,
+        filledSlotsThisWindow: attempts.filter(x => x.status === 'FILLED').length } };
   }
 }
 ProbabilityBot.STRATEGY = STRATEGY;
-module.exports = { ProbabilityBot, STRATEGY, entryPlan, rankEntryCandidates, quote };
+module.exports = { ProbabilityBot, STRATEGY, fixedSharePlan, quote };

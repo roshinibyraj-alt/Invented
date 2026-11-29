@@ -44,20 +44,24 @@ test('production HTTP exposes the new paper strategy, scores and mobile dashboar
   const state = await (await fetch(url + '/api/state')).json();
   assert.equal(state.strategy.id, ProbabilityBot.STRATEGY.id); assert.equal(state.model.up, .65);
   assert.equal(state.strategy.entriesPaused, false);
-  assert.equal(state.strategy.modelExitHoldBidAbove, .80);
+  assert.equal(state.strategy.cheapThreshold, .40);
+  assert.equal(state.strategy.expensiveThreshold, .50);
+  assert.equal(state.strategy.maxEntriesPerWindow, 14);
   assert.equal(state.validation.enabled, true);
   assert.equal(state.validation.entriesPaused, false);
   assert.equal(state.validation.resolvedSamples, 0);
   const html = await (await fetch(url)).text();
-  assert.match(html, /viewport/); assert.doesNotMatch(html, /94.cent entry|90.cent stop|94¢ Entry/);
+  assert.match(html, /viewport/); assert.match(html, /Timed threshold entries/);
+  assert.doesNotMatch(html, /probability vs\. executable price|model exits are paused/);
   const ui = await render(html, () => s);
   assert.match(ui.nodes.get('sides').innerHTML, /40\.0/);
-  assert.match(ui.nodes.get('sides').innerHTML, /65\.0%/);
+  assert.match(ui.nodes.get('sides').innerHTML, /cheap phase gate/);
+  assert.doesNotMatch(ui.nodes.get('sides').innerHTML, /model odds|edge/);
   assert.match(ui.nodes.get('decision').innerHTML, /positive conservative edge/);
-  assert.match(ui.nodes.get('value').innerHTML, /CHEAP/);
-  assert.match(ui.nodes.get('explain').innerHTML, /not a trained or calibrated classifier/);
-  assert.match(ui.nodes.get('explain').innerHTML, /held token’s fresh best bid is above \$0\.80/);
-  assert.match(ui.nodes.get('feed').innerHTML, /not the official TWAP stream/);
+  assert.match(ui.nodes.get('value').innerHTML, /Cheap-side phase|Scheduled pause/);
+  assert.match(ui.nodes.get('explain').innerHTML, /passive research comparison/);
+  assert.match(ui.nodes.get('explain').innerHTML, /Hold every position to official market settlement/);
+  assert.match(ui.nodes.get('feed').innerHTML, /passive research forecast only/);
   assert.match(ui.nodes.get('account').innerHTML, /1,500\.00/);
   assert.match(ui.nodes.get('chart').innerHTML, /<svg/);
   s = { ...s, status: 'ERROR', lastError: 'example data failure' };
@@ -66,7 +70,7 @@ test('production HTTP exposes the new paper strategy, scores and mobile dashboar
 test('dashboard handles warmup, stale books, unknown equity and feed errors without inventing zeros', async () => {
   const s = snapshot(), html = require('node:fs').readFileSync(require('node:path').join(__dirname, '../public/freqai-dashboard.html'), 'utf8');
   s.model = { status: 'WAITING', reason: 'Waiting for aligned data' }; s.accounts['5m'].equity = null;
-  s.markets['5m'].edges.UP.fresh = false; s.feed.referenceError = 'Official reference unavailable';
+  s.markets['5m'].quotes.UP.updatedAt = s.now - 5000; s.feed.referenceError = 'Official reference unavailable';
   const ui = await render(html, () => s);
   assert.match(ui.nodes.get('account').innerHTML, /unknown/);
   assert.match(ui.nodes.get('sides').innerHTML, /STALE/);
@@ -98,7 +102,7 @@ test('unknown taker fees do not silently become a fee-free opportunity', async (
   const s = snapshot(), html = require('node:fs').readFileSync(require('node:path').join(__dirname, '../public/freqai-dashboard.html'), 'utf8');
   s.markets['5m'].edges.UP.feePerShare = null; s.markets['5m'].edges.UP.conservativeEdge = null;
   const ui = await render(html, () => s);
-  assert.match(ui.nodes.get('value').innerHTML, /Taker fee is unknown/);
+  assert.match(ui.nodes.get('explain').innerHTML, /unknown fees/);
 });
 test('actual process archives an old strategy ledger, binds HTTP and exposes the reset account', async t => {
   const fs = require('node:fs'), os = require('node:os'), path = require('node:path');

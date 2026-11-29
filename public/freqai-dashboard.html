@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>BTC 5m · Time &amp; Value Lab · Paper</title>
-<meta name="description" content="BTC five-minute paper trader: statistical settlement probability versus executable price, with every cost shown.">
+<title>BTC 5m · Timed Threshold Entries · Paper</title>
+<meta name="description" content="BTC five-minute paper strategy with scheduled 50-share entries gated by strict token-price thresholds.">
 <meta name="theme-color" content="#14233a">
 <style>
 :root{
@@ -128,7 +128,7 @@ footer{font-size:13px;color:var(--mute);margin-top:16px;line-height:1.5}
 <div class="wrap">
 <header>
   <div class="mark">T/V</div>
-  <h1 id="title">BTC 5m · Time &amp; value<small>probability vs. executable price</small></h1>
+  <h1 id="title">BTC 5m · Timed threshold entries<small>scheduled price gates · hold to settlement</small></h1>
   <span class="tag" id="mode">PAPER</span>
   <div class="conn"><span id="connText">Connecting</span><span class="dot" id="dot"></span></div>
 </header>
@@ -140,14 +140,14 @@ footer{font-size:13px;color:var(--mute);margin-top:16px;line-height:1.5}
 <section class="card" id="winCard"><div class="win"><div class="skel"></div><div class="skel" style="height:50px"></div></div></section>
 <section class="card"><div class="pad"><div class="lbl">UP / DOWN · best ask to buy</div><div id="sides"><div class="skel" style="height:150px"></div></div></div></section>
 <section class="card"><div class="pad"><div class="lbl">Live decision</div><div id="decision"><div class="skel"></div></div></div></section>
-<section class="card"><div class="pad"><div class="lbl">Cheap or expensive? Settlement odds vs. price</div><div id="value"><div class="skel" style="height:90px"></div></div></div></section>
+<section class="card"><div class="pad"><div class="lbl">Scheduled entry rules</div><div id="value"><div class="skel" style="height:90px"></div></div></div></section>
 <section class="card"><div class="pad"><div class="lbl">Open positions</div><div id="positions"><div class="skel"></div></div></div></section>
 <section class="card"><div class="pad"><div class="lbl">Paper account · <span id="accHead"></span></div><div id="account"><div class="skel" style="height:80px"></div></div></div></section>
 <section class="card"><div class="pad"><div class="lbl">Equity · real time, gaps when unvalued</div><div id="chart"><div class="skel" style="height:150px"></div></div></div></section>
 <section class="card"><div class="pad"><div class="lbl">Closed trades <span id="histCount"></span></div><div id="history"></div><button class="more hidden" id="moreBtn" type="button">Show 10 more</button></div></section>
-<section class="card"><details id="dModel"><summary>Model internals and scenarios</summary><div class="in" id="model"></div></details></section>
+<section class="card"><details id="dModel"><summary>Passive research model · not used to trade</summary><div class="in" id="model"></div></details></section>
 <section class="card"><details id="dFeed"><summary>Price feeds and settlement reference</summary><div class="in" id="feed"></div></details></section>
-<section class="card"><details id="dRisk"><summary>Risk limits and market identifiers</summary><div class="in" id="risk"></div></details></section>
+<section class="card"><details id="dRisk"><summary>Order safeguards and market identifiers</summary><div class="in" id="risk"></div></details></section>
 <section class="card"><details id="dEvents"><summary>Bot events</summary><div class="in"><ul class="events" id="events"></ul></div></details></section>
 <section class="card explain"><div class="pad" id="explain"></div></section>
 <footer>Paper simulation only. No order reaches a real account, and nothing shown is a promise of profit.</footer>
@@ -202,14 +202,14 @@ function conn(){
 
 function render(){
   const s=state,acc=s.accounts?.[TF],rec=s.markets?.[TF]||{};
-  $('title').firstChild.textContent=s.strategy?.name||'BTC 5m · Time & value';
+  $('title').firstChild.textContent=s.strategy?.name||'BTC 5m · Timed threshold entries';
   $('mode').textContent=s.mode||'PAPER';
   banner('errBanner',s.lastError||s.status==='ERROR'?`Bot ${s.status==='ERROR'?'status ERROR':'last error'}: ${s.lastError||'unknown'}`:'');
   const f=s.feed||{},fe=[f.chainlink?.error&&'Chainlink: '+f.chainlink.error,f.binance?.error&&'Binance: '+f.binance.error,f.referenceError&&'Reference: '+f.referenceError].filter(Boolean);
   banner('feedBanner',fe.length?'Feed problem. '+fe.join(' · '):'');
   const p=s.persistence||{};
   banner('persistBanner',p.error?'Ledger save failing: '+p.error:p.enabled===false?'Ledger persistence disabled: paper history resets on restart.':'');
-  renderWindow(rec,s.model,f);renderSides(rec,s.model);renderDecision(rec,s.model);renderValue(rec,s.model);
+  renderWindow(rec,s.model,f);renderSides(rec,s.schedule);renderDecision(rec,s.model,s.schedule);renderValue(s);
   renderPositions(acc);renderAccount(acc);put('chart',acc?chart(acc.equityCurve||[]):'<div class="empty">Account data unavailable.</div>');
   renderHistory(acc);renderModel(s.model);renderFeed(f);renderRisk(rec,s);renderEvents();renderExplain();tick();
 }
@@ -221,63 +221,66 @@ function renderWindow(rec,m,f){
   const clStale=!cl||nowS()-cl.at>4000;
   put('winCard',`<div class="win"><div class="row"><div><div class="t">${mk?esc(mk.title):'Discovering the current market'}</div><div class="t">${mk?tm(mk.start)+' to '+tm(mk.end):'no open window'} · ${esc(rec.status&&rec.status.length<40?rec.status:'')}</div></div>
    <div style="text-align:right"><div class="clock" data-end="${mk?.end??''}">-:--</div><div class="t">left in window</div></div></div>
-   <div class="bar"><i data-s="${mk?.start??''}" data-e="${mk?.end??''}"></i>${mk?'<b style="left:80%" title="Final 60s: TWAP proxy window"></b>':''}</div>
+   <div class="bar"><i data-s="${mk?.start??''}" data-e="${mk?.end??''}"></i>${mk?'<b style="left:65%" title="No scheduled entries after 195 seconds"></b>':''}</div>
    <div class="spot"><div><b>${fin(beat)?usd(beat):U}</b><span>price to beat${ref?.source?' · '+esc(ref.source):''}</span></div>
    <div><b>${fin(spot)?usd(spot):U}</b><span>Chainlink spot ${clStale?'<span class="chip stale">STALE</span>':'· '+(cl?age(cl.at):'')}</span></div>
-   <div class="dist"><b class="${dist>0?'pnlp':dist<0?'pnln':''}" style="${dist>0?'color:#7fd3c2':dist<0?'color:#f0a08c':''}">${fin(dist)?(dist>=0?'+':'')+usd(dist):U}</b><span>BTC vs. beat. Model forecasts the final 60s average; official TWAP determines settlement${fin(m?.expectedRemainingMoveUsd)?' · typical remaining move ±'+usd(m.expectedRemainingMoveUsd,0):''}</span></div></div></div>`);
+    <div class="dist"><b class="${dist>0?'pnlp':dist<0?'pnln':''}" style="${dist>0?'color:#7fd3c2':dist<0?'color:#f0a08c':''}">${fin(dist)?(dist>=0?'+':'')+usd(dist):U}</b><span>BTC vs. reference beat. This is context only; entries use token asks, and official TWAP determines settlement.</span></div></div></div>`);
 }
 
-function renderSides(rec,m){
-  const q=rec.quotes||{},e=rec.edges||{},pick=rec.decision?.side;
-  const box=side=>{const x=q[side]||{},g=e[side]||{},cls=side.toLowerCase();
-    const stale=!g.fresh||!fin(x.updatedAt)||nowS()-x.updatedAt>3000;
-    const prob=fin(g.probability)?g.probability:side==='UP'?m?.up:m?.down;
-    return `<div class="side ${cls}${pick===side?' pick':''}${stale?' stale':''}"><h3><span>${side}</span>${stale?'<span class="chip stale">STALE</span>':pick===side?'<span class="chip">CHOSEN</span>':''}</h3>
+function renderSides(rec,schedule){
+  const q=rec.quotes||{},pick=schedule?.cheapSide||rec.decision?.side;
+  const box=side=>{const x=q[side]||{},cls=side.toLowerCase();
+    const stale=!fin(x.updatedAt)||nowS()-x.updatedAt>3000;
+    const other=q[side==='UP'?'DOWN':'UP'];
+    const cheap=x.bestAsk<.40&&fin(other?.bestAsk)&&x.bestAsk<other.bestAsk;
+    const expensive=x.bestAsk>.50&&fin(other?.bestAsk)&&x.bestAsk>other.bestAsk;
+    const gate=pick===side?'LOCKED SIDE':cheap?'CHEAP <40¢':expensive?'EXPENSIVE >50¢':'NOT QUALIFIED';
+    return `<div class="side ${cls}${pick===side?' pick':''}${stale?' stale':''}"><h3><span>${side}</span>${stale?'<span class="chip stale">STALE</span>':`<span class="chip">${gate}</span>`}</h3>
      <div class="ask">${fin(x.bestAsk)?(x.bestAsk*100).toFixed(1):'--'}<span style="font-size:22px">¢</span></div>
      <div class="cap">ask · <span data-age="${x.updatedAt??''}">${fin(x.updatedAt)?age(x.updatedAt):'no book'}</span></div>
-     <div class="rows"><div><span>bid</span><b>${cents(x.bestBid)}</b></div><div><span>model odds</span><b>${pct(prob)}</b></div>
-     <div><span>edge</span><b class="${pc(g.conservativeEdge)}">${sCents(g.conservativeEdge)}</b></div></div></div>`};
-  put('sides',`<div class="sides">${box('UP')}${box('DOWN')}</div><div class="note">A share pays $1 if its side wins. Ask = what buying costs now. Edge = cautious model odds minus ask minus taker fee.</div>`);
+     <div class="rows"><div><span>bid</span><b>${cents(x.bestBid)}</b></div><div><span>cheap phase gate</span><b>&lt;40¢</b></div>
+      <div><span>expensive phase gate</span><b>&gt;50¢</b></div></div></div>`};
+  put('sides',`<div class="sides">${box('UP')}${box('DOWN')}</div><div class="note">A share pays $1 if its side wins. The first cheaper side is locked for the window; the probability model does not choose trades.</div>`);
 }
 
-function renderDecision(rec,m){
+function renderDecision(rec,m,schedule){
   const d=rec.decision;
   if(!d){put('decision','<div class="empty">No decision recorded yet.</div>');return;}
   const a=d.action||'WAIT',cls=/BUY|BOUGHT/.test(a)?'buy':/SELL|SOLD/.test(a)?'sell':'';
   put('decision',`<div class="decision"><div class="act ${cls}">${esc(a.replace('_',' '))}</div><div><p>${esc(d.reason||'')}</p>
-   <small>${d.side?esc(d.side)+' · ':''}${fin(d.budget)?'budget '+usd(d.budget)+' · ':''}decided <span data-age="${d.at??''}">${age(d.at)}</span>${m?.status==='WAITING'?' · model waiting: '+esc(m.reason):''}</small></div></div>`);
+   <small>${d.side?esc(d.side)+' · ':''}${d.phase?esc(d.phase)+' phase · ':''}${fin(d.scheduledSecond)?d.scheduledSecond+'s slot · ':''}decided <span data-age="${d.at??''}">${age(d.at)}</span>${schedule?.cheapSide?' · locked side '+esc(schedule.cheapSide):''}</small></div></div>`);
 }
 
-function renderValue(rec,m){
-  const e=rec.edges||{};
-  if(!m||m.status!=='READY'){put('value',`<div class="empty">Model ${esc(m?.status||'not running')}. ${esc(m?.reason||'No probability yet, so no price can be judged cheap or expensive.')}</div>`);return;}
-  const one=side=>{const g=e[side]||{},cls=side.toLowerCase();
-    const p=g.probability,lo=g.lowerProbability,ask=g.ask,fee=g.feePerShare;
-    const L=v=>(Math.max(0,Math.min(1,v))*100).toFixed(1)+'%';
-    let verdict;
-    if(!g.fresh||!fin(ask))verdict=`No fresh ask. Price data is <b>stale</b>; nothing is judged.`;
-    else if(!fin(fee))verdict='Taker fee is unknown. No all-in price or executable edge is assumed.';
-    else{const all=ask+(fin(fee)?fee:0);
-      verdict=fin(g.conservativeEdge)&&g.conservativeEdge>=(state.strategy?.minEdge??.03)?`<b style="color:var(--up)">CHEAP</b>: cautious odds ${pct(lo)} beat all-in cost ${cents(all)} by ${cents(g.conservativeEdge)}.`
-      :fin(p)&&all<p?`<b>Maybe cheap, not enough</b>: central odds ${pct(p)} exceed cost ${cents(all)}, but after the uncertainty margin edge is ${sCents(g.conservativeEdge)} (needs ${cents(state.strategy?.minEdge)}).`
-      :`<b style="color:var(--down)">EXPENSIVE</b>: all-in cost ${cents(all)} is above modeled odds ${pct(p)}.`;}
-    return `<div style="margin-top:12px"><div class="lbl" style="margin:0"><span style="color:var(--${cls})">${side}</span><span class="num">fee ${cents(fee)}/sh</span></div>
-     <div class="ladder">${fin(lo)&&fin(p)?`<div class="band" style="left:${L(lo)};width:${L(p-lo+(p-lo))}"></div><div class="fair" style="left:${L(p)}"></div>`:''}${fin(ask)?`<div class="px" style="left:${L(ask)}"></div>`:''}</div>
-     <div class="ladscale"><span>0¢</span><span>50¢</span><span>$1</span></div><div class="verdict">${verdict}</div></div>`};
-  put('value',`${one('UP')}${one('DOWN')}<div class="key"><span><i style="background:var(--ink)"></i>ask price</span><span><i style="background:var(--value)"></i>modeled odds</span><span><i style="background:var(--valuebg);border:1.5px solid var(--value)"></i>uncertainty ±${pct(m.uncertaintyMargin)}</span></div>
-   <div class="note">Probability is the chance of settlement, not a price you can trade at. The bot only buys when even the low end of the band beats the ask plus fees by ${cents(state.strategy?.minEdge)}.</div>`);
+function renderValue(s){
+  const mk=s.markets?.[TF]?.market,sc=s.schedule||{},now=nowS();
+  if(!mk){put('value','<div class="empty">Waiting for the current five-minute market.</div>');return;}
+  const elapsed=(now-mk.start)/1000;
+  let phase='No entry phase',slot='No scheduled slot';
+  if(elapsed>=0&&elapsed<=90){phase='Cheap-side phase';slot=`${Math.floor(elapsed/15)*15}s slot`;}
+  else if(elapsed>90&&elapsed<105){phase='Scheduled pause';slot='105s next phase';}
+  else if(elapsed>=105&&elapsed<=195){phase='Expensive-side phase';slot=`${105+Math.floor((elapsed-105)/15)*15}s slot`;}
+  else if(elapsed>195){phase='Window entries ended';slot='No more trades this window';}
+  const attempts=Object.values(sc.attempts||{}),filled=attempts.filter(x=>x.status==='FILLED').length,skipped=attempts.filter(x=>x.status==='SKIPPED').length;
+  put('value',`<div class="kv k3">
+    <div><b>0–90s · every 15s</b><span>locked cheaper side, ask &lt;40¢</span></div>
+    <div><b>105–195s · every 15s</b><span>same side, ask &gt;50¢ and higher</span></div>
+    <div><b>${esc(phase)}</b><span>${esc(slot)}</span></div>
+    <div><b>${esc(sc.cheapSide||'Not locked')}</b><span>initial cheaper side</span></div>
+    <div><b>${filled} / 14</b><span>filled slots</span></div>
+    <div><b>${skipped}</b><span>skipped slots</span></div>
+   </div><p class="note">Each eligible slot attempts exactly 50 shares. A slot is skipped if the strict price gate, fresh books, visible depth, fee schedule, or available-cash check fails. Positions are held to official settlement; no model signal can buy or sell.</p>`);
 }
 
 function renderPositions(a){
   if(!a){put('positions','<div class="empty">Account data unavailable.</div>');return;}
   const ps=a.positions||[];
   put('positions',ps.length?ps.map(p=>{const m=p.mark,cls=p.side==='UP'?'up':'down';
-    return `<div class="pos ${cls}"><h4><span style="color:var(--${cls})">${esc(p.side)} · ${n(p.shares)} of ${n(p.initialShares)} sh</span><span class="chip">${esc(p.exitIntent?'SELLING · '+p.exitIntent.reason:p.status)}</span></h4>
+    return `<div class="pos ${cls}"><h4><span style="color:var(--${cls})">${esc(p.side)} · ${n(p.shares)} of ${n(p.initialShares)} sh</span><span class="chip">${esc(p.status)}</span></h4>
     <div class="kv k3"><div><b>${cents(p.entryPrice)}</b><span>avg entry</span></div><div><b>${usd(p.cost)}</b><span>cost</span></div><div><b>${usd(p.fees,4)}</b><span>fees so far</span></div>
     <div><b>${cents(m?.bid)}</b><span>best bid</span></div><div><b>${m&&fin(m.value)?usd(m.value):U}</b><span>mark value</span></div><div><b class="${pc(p.unrealizedPnl)}">${sUsd(p.unrealizedPnl)}</b><span>unrealized P&amp;L</span></div>
-    <div><b>${pct(p.entryProbability)}</b><span>odds at entry</span></div><div><b>${pct(p.lastProbability)}</b><span>odds now</span></div><div><b>${usd(p.proceeds)}</b><span>sale proceeds</span></div>
+    <div><b>${esc(p.scheduledPhase||'legacy')}</b><span>entry phase</span></div><div><b>${fin(p.scheduledSecond)?p.scheduledSecond+'s':'legacy'}</b><span>scheduled slot</span></div><div><b>${usd(p.proceeds)}</b><span>sale proceeds</span></div>
     <div><b>${tm(p.openedAt)}</b><span>opened</span></div><div><b data-end="${p.windowEnd??''}">-:--</b><span>to settlement</span></div></div>
-    <div class="note">${esc(p.entryReason||'')}${!m||!fin(m.value)?' No fresh mark: equity is shown as unknown rather than guessed.':''}</div></div>`}).join(''):'<div class="empty">Flat. Up to '+(state.strategy?.maxEntriesPerWindow??3)+' entries per window when price is cheap enough.</div>');
+    <div class="note">${esc(p.entryReason||'')}${!m||!fin(m.value)?' No fresh mark: equity is shown as unknown rather than guessed.':''}</div></div>`}).join(''):'<div class="empty">No open positions. The next eligible scheduled slot may still enter if its price, depth, fee, and cash checks pass.</div>');
 }
 
 function renderAccount(a){
@@ -329,9 +332,9 @@ function renderHistory(a){
 $('moreBtn').addEventListener('click',()=>{histShown+=10;if(state)renderHistory(state.accounts?.[TF]);});
 
 function renderModel(m){
-  if(!m){put('model','<div class="empty">No model output yet.</div>');return;}
+  if(!m){put('model','<div class="empty">No passive research-model output yet. It does not affect scheduled orders.</div>');return;}
   const sc=Array.isArray(m.scenarios)?m.scenarios:[];
-  put('model',`<p class="note" style="margin-top:0">${esc(m.status)} · ${esc(m.reason||'')}</p>${m.status==='READY'?`<div class="kv k3">
+  put('model',`<p class="note" style="margin-top:0"><b>Reference only:</b> this forecast does not select, block, or exit trades. ${esc(m.status)} · ${esc(m.reason||'')}</p>${m.status==='READY'?`<div class="kv k3">
    <div><b>${pct(m.up)}</b><span>UP odds</span></div><div><b>${pct(m.down)}</b><span>DOWN odds</span></div><div><b>±${pct(m.uncertaintyMargin)}</b><span>uncertainty margin</span></div>
    <div><b>${pct(m.lowerUp)}</b><span>cautious UP</span></div><div><b>${pct(m.lowerDown)}</b><span>cautious DOWN</span></div><div><b>${n(m.secondsRemaining,0)}s</b><span>seconds remaining</span></div>
    <div><b>${n(m.sigmaPerRootSecond)}</b><span>$ vol per √s</span></div><div><b>${n(m.momentumUsdPerSecond,3)}</b><span>momentum $/s</span></div><div><b>${n(m.reversionSpeed,5)}</b><span>reversion speed</span></div>
@@ -350,15 +353,15 @@ function renderFeed(f){
    <div><b>${ref&&fin(ref.price)?usd(ref.price):U}</b><span>reference beat · ${ref?esc(ref.source||'')+' '+tm(ref.start):'unavailable'}</span></div>
    <div><b>${ref?tm(ref.at):'unknown'}</b><span>reference fetched</span></div></div>
    ${cl.error||bn.error||f.referenceError?`<p class="note" style="color:var(--down)">${esc([cl.error,bn.error,f.referenceError].filter(Boolean).join(' · '))}</p>`:''}
-   <p class="note">The official result compares the window's settlement price against the beat. This bot forecasts a final-60-second Chainlink spot average as a proxy; it is not the official TWAP stream and may differ.</p>`);
+    <p class="note">This feed supports a passive research forecast only. The timed strategy uses token order-book prices; the official market result determines settlement.</p>`);
 }
 
 function renderRisk(rec,s){
   const r=s.risk||{},st=s.strategy||{},mk=rec.market;
-  put('risk',`<div class="kv k3"><div><b>${usd(r.budget)}</b><span>current entry budget</span></div><div><b>${fin(r.entryCapitalPercent)?r.entryCapitalPercent+'%':U}</b><span>max per entry</span></div>
-   <div><b>${fin(r.openCostPercent)?r.openCostPercent+'%':U}</b><span>max open cost</span></div><div><b>${fin(r.targetShares)?r.targetShares:U}</b><span>target shares</span></div>
-   <div><b>${cents(st.minEdge)}</b><span>min cautious edge</span></div><div><b>${st.maxEntriesPerWindow??'?'}</b><span>entries / window</span></div>
-   <div><b>${st.cooldownSeconds??'?'}s</b><span>cooldown after exit</span></div><div><b>${st.entryCutoffSeconds??'?'}s</b><span>no entries in final</span></div><div><b>${st.latencyMs??'?'}ms</b><span>fill latency</span></div></div>
+  put('risk',`<div class="kv k3"><div><b>${usd(r.availableCash)}</b><span>available paper cash</span></div><div><b>${fin(r.targetShares)?r.targetShares:U}</b><span>shares per eligible slot</span></div>
+   <div><b>${r.maxEntriesPerWindow??'?'}</b><span>maximum slots / window</span></div><div><b>&lt;${cents(st.cheapThreshold)}</b><span>cheap-side ask gate</span></div>
+   <div><b>&gt;${cents(st.expensiveThreshold)}</b><span>expensive-side ask gate</span></div><div><b>${r.filledSlotsThisWindow??0}</b><span>filled slots this window</span></div>
+   <div><b>Fresh asks</b><span>both side books required</span></div><div><b>Full depth</b><span>no partial 50-share buys</span></div><div><b>Settlement</b><span>no strategy exits</span></div></div>
    ${mk?`<table class="t" style="margin-top:12px"><tbody><tr><td>id</td><td style="overflow-wrap:anywhere">${esc(mk.id)}</td></tr><tr><td>slug</td><td style="overflow-wrap:anywhere">${esc(mk.slug)}</td></tr><tr><td>UP token</td><td style="overflow-wrap:anywhere;font-size:11px">${esc(mk.tokens?.UP)}</td></tr><tr><td>DOWN token</td><td style="overflow-wrap:anywhere;font-size:11px">${esc(mk.tokens?.DOWN)}</td></tr><tr><td>market status</td><td>${esc(rec.status||'')}</td></tr></tbody></table>`:'<p class="note">No current market.</p>'}`);
 }
 
@@ -368,17 +371,15 @@ function renderEvents(){
 }
 function renderExplain(){
   const s=state.strategy||{};
-  put('explain',`<h2>How this strategy thinks</h2>
-  <p class="warnbox">${esc(s.warning||'Uncalibrated statistical estimates, not guaranteed edge.')}</p>
-  <p>This is a statistical model, not FreqAI and not a trained or calibrated classifier. Its odds are estimates that can be wrong, and paper results are no promise of profit.</p>
+  put('explain',`<h2>How this strategy works</h2>
+  <p class="warnbox">${esc(s.warning||'Paper only; experimental and not a promise of profit.')}</p>
+  <p>Trade selection is based only on the clock, the two token asks, and the fixed share size. The separate probability model is retained for passive research comparison and does not affect orders.</p>
   <ul>
-  <li><b>Model:</b> ${esc(s.model||'')}</li>
-  <li><b>Buy value, not the favourite:</b> ${esc(s.entrySelection||'Both sides compete on fee- and uncertainty-adjusted edge, even below 50% probability. Cheap alone is not sufficient.')}</li>
-  <li><b>Probability is not price.</b> A sudden BTC move changes the settlement odds, and the order book reprices too. The bot asks one question: is the ask, plus taker fee, below the cautious (lower-band) odds by at least ${cents(s.minEdge)}?</li>
-  <li><b>Time matters.</b> With more time left, BTC can travel further, so odds stay nearer 50%. Late in the window a small lead is worth a lot. No entries in the final ${s.entryCutoffSeconds??20}s.</li>
-  <li><b>Settlement source:</b> UP/DOWN resolves against the official beat price. The model forecasts a final-60s Chainlink spot average as a proxy for the official TWAP; the two can differ.</li>
-  <li><b>Fills:</b> ${s.latencyMs??500}ms delay, then a later fresh book; sweeps can fill worse than the quoted ask. Target ${s.targetShares??50} shares, at most ${s.entryCapitalPercent??2}% of capital per entry and ${s.openCostPercent??5}% open, up to ${s.maxEntriesPerWindow??3} entries per window, ${s.cooldownSeconds??15}s cooldown after exits.</li>
-  <li><b>Exit:</b> ${esc(s.exit||'')}</li></ul>
+  <li><b>Cheap phase:</b> at 0, 15, 30, 45, 60, 75, and 90 seconds, lock the initially lower-ask side and attempt 50 shares only when that side remains cheaper and every fill is strictly below $0.40.</li>
+  <li><b>Expensive phase:</b> at 105, 120, 135, 150, 165, 180, and 195 seconds, attempt 50 shares on that same side only when it is now more expensive and every fill is strictly above $0.50.</li>
+  <li><b>No other entries:</b> no trades in the 90–105 second gap or after 195 seconds. Each slot can fill at most once; stale books, insufficient depth, unknown fees, or insufficient available cash cause the slot to be skipped.</li>
+  <li><b>Hold to settlement:</b> ${esc(s.exit||'')}</li>
+  <li><b>Position sizing:</b> exactly ${s.targetShares??50} shares per qualifying slot. No per-entry or open-cost percentage cap; available paper cash and full visible order-book depth remain required.</li></ul>
   <p class="note">Strategy ${esc(s.id||'unknown')} · mode ${esc(state.mode||'PAPER')} · ledger saved ${age(state.persistence?.lastSavedAt)}</p>`);
 }
 

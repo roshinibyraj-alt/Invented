@@ -1,8 +1,8 @@
 {
-  "name": "invented-btc-time-value-paper-bot",
+  "name": "invented-btc-timed-threshold-paper-bot",
   "version": "2.0.0",
   "private": true,
-  "description": "BTC 5m time-aware probability paper bot with mean-reversion scenarios and realistic fills.",
+  "description": "BTC 5m paper bot with scheduled fixed-size entries and strict token-price thresholds.",
   "main": "index.js",
   "scripts": {
     "start": "node index.js",

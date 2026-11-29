@@ -7,6 +7,16 @@ async function restoreOrResetLedger(bot, savedLedger, strategyId) {
     await bot.flushLedger();
     return 'restored';
   }
+  if (savedLedger && savedStrategyId === 'invented-btc5m-profit-only-v3'
+    && strategyId === 'invented-btc5m-timed-threshold-v4') {
+    bot.restoreLedger({ ...savedLedger, strategyId });
+    bot.log('Existing paper history retained while switching to timed threshold entries.', {
+      type: 'LEDGER_STRATEGY_MIGRATION',
+      now: Date.now(),
+    });
+    await bot.flushLedger();
+    return 'migrated';
+  }
   if (savedLedger) {
     if (!bot.ledgerStore?.archive) throw new Error('Cannot replace the strategy without archiving the prior paper ledger.');
     await bot.ledgerStore.archive(savedLedger);
@@ -44,7 +54,7 @@ async function main() {
   bot.start();
   const server = startServer(bot, process.env.PORT || 3000);
 
-  console.log(`MODE: PAPER ONLY -- BTC 5m time-aware TWAP probability ensemble; 10-minute actual BTC movements, cost-aware entries and model exits. Up to 50 shares, 2% entry budget and 5% open-cost cap. ${bot.entriesPaused ? 'New paper entries paused for validation; existing positions remain managed.' : 'New paper entries enabled.'} No recovery or live execution.`);
+  console.log(`MODE: PAPER ONLY -- BTC 5m timed threshold schedule. Buy 50 shares every 15 seconds from 0-90s when the initially cheaper side is below $0.40; from 105-195s buy that same side only when above $0.50 and now more expensive. Hold to official settlement. ${bot.entriesPaused ? 'New paper entries paused.' : 'New paper entries enabled.'} Cash, fresh-book, visible-depth, and fee safeguards remain; no live execution.`);
 
   let stopping = false;
   const shutdown = async () => {
