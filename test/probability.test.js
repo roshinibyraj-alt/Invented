@@ -202,10 +202,31 @@ test('paused validation records one forecast per window and resolves it official
   f.advance(5000); f.book('UP', .41, .40); f.book('DOWN', .60, .59); f.consider();
   assert.equal(f.bot.validationSamples.length, 1);
   f.advance(85000); await f.bot.settle(f.now);
+  assert.equal(f.bot.validationSamples[0].winner, null);
+  f.advance(30000); await f.bot.settle(f.now);
   assert.equal(f.bot.validationSamples[0].winner, 'UP');
   assert.equal(f.bot.validationSummary().resolvedSamples, 1);
   near(f.bot.validationSummary().brierScoreUp, .09);
   assert.equal(f.bot.validationSummary().recentSamples[0].winner, 'UP');
+});
+test('validation outcome needs two matching official checks before scoring', async () => {
+  const f = fixture();
+  f.bot.validationSamples = [{ marketId: 'm', marketSlug: 'btc-updown-5m-test',
+    windowStart: START, windowEnd: START + 300000, observedAt: START + 100000,
+    secondsRemaining: 200, probabilityUp: .7, probabilityDown: .3, winner: null }];
+  f.advance(300000);
+  f.data.resolvedWinner = () => 'UP';
+  await f.bot.settle(f.now);
+  assert.equal(f.bot.validationSummary().resolvedSamples, 0);
+  assert.equal(f.bot.validationSummary().recentSamples[0].candidateWinner, 'UP');
+  f.advance(30000);
+  f.data.resolvedWinner = () => 'DOWN';
+  await f.bot.settle(f.now);
+  assert.equal(f.bot.validationSummary().resolvedSamples, 0);
+  assert.equal(f.bot.validationSummary().recentSamples[0].candidateWinner, 'DOWN');
+  f.advance(30000); await f.bot.settle(f.now);
+  assert.equal(f.bot.validationSummary().resolvedSamples, 1);
+  assert.equal(f.bot.validationSummary().recentSamples[0].winner, 'DOWN');
 });
 test('validation audit keeps a forecast pending until the official result is final', async () => {
   const f = fixture();

@@ -127,6 +127,7 @@ class ProbabilityBot extends CalibratedBot {
       lowerUp: model.lowerUp, lowerDown: model.lowerDown, uncertaintyMargin: model.uncertaintyMargin,
       spot: model.spot, beatPrice: model.beatPrice, feeRate: f.rate, feeExponent: f.exponent,
       quotes, winner: null, resolvedAt: null, lastResolutionCheckAt: 0,
+      candidateWinner: null, candidateFirstSeenAt: null, confirmedAt: null,
     });
     this.validationSamples = this.validationSamples.slice(0, VALIDATION_SAMPLE_LIMIT);
     this.dirty = true;
@@ -141,6 +142,8 @@ class ProbabilityBot extends CalibratedBot {
         marketId: sample.marketId, marketSlug: sample.marketSlug, windowStart: sample.windowStart,
         observedAt: sample.observedAt, secondsRemaining: sample.secondsRemaining,
         probabilityUp: sample.probabilityUp, winner: sample.winner, resolvedAt: sample.resolvedAt,
+        candidateWinner: sample.candidateWinner, candidateFirstSeenAt: sample.candidateFirstSeenAt,
+        confirmedAt: sample.confirmedAt,
         lastResolutionCheckAt: sample.lastResolutionCheckAt, resolutionError: sample.resolutionError || null,
       })) };
     if (!resolved.length) return summary;
@@ -301,8 +304,8 @@ class ProbabilityBot extends CalibratedBot {
     await super.settle(now);
     let changed = false;
     for (const sample of this.validationSamples) {
-      if (sample.winner === 'UP' || sample.winner === 'DOWN' || now < sample.windowEnd
-        || now - (sample.lastResolutionCheckAt || 0) < 30000) continue;
+      const checkInterval = sample.winner === 'UP' || sample.winner === 'DOWN' ? 120000 : 30000;
+      if (now < sample.windowEnd || now - (sample.lastResolutionCheckAt || 0) < checkInterval) continue;
       sample.lastResolutionCheckAt = now;
       changed = true;
       try {
@@ -310,16 +313,30 @@ class ProbabilityBot extends CalibratedBot {
         if (!market || (String(market.id) !== sample.marketId && market.slug !== sample.marketSlug)) {
           sample.resolutionError = 'Official market identity did not match the recorded forecast.';
           this.validationError = sample.resolutionError;
+          sample.candidateWinner = null; sample.candidateFirstSeenAt = null;
+          if (sample.winner) { sample.winner = null; sample.resolvedAt = null; sample.confirmedAt = null; }
           continue;
         }
+        this.validationError = null;
         const winner = this.data.resolvedWinner(market);
         if (winner === 'UP' || winner === 'DOWN') {
-          sample.winner = winner;
-          sample.resolvedAt = this.now();
-          sample.resolutionError = null;
-          this.validationError = null;
-          this.log(`Validation forecast ${sample.marketSlug} officially resolved ${winner}.`);
+          if (sample.candidateWinner === winner && Number.isFinite(sample.candidateFirstSeenAt)
+            && now - sample.candidateFirstSeenAt >= 30000) {
+            const newlyConfirmed = sample.winner !== winner;
+            sample.winner = winner;
+            sample.resolvedAt = sample.resolvedAt || this.now();
+            sample.confirmedAt = this.now();
+            sample.resolutionError = null;
+            if (newlyConfirmed) this.log(`Validation forecast ${sample.marketSlug} officially confirmed ${winner}.`);
+          } else {
+            sample.candidateWinner = winner;
+            sample.candidateFirstSeenAt = now;
+            if (sample.winner) { sample.winner = null; sample.resolvedAt = null; sample.confirmedAt = null; }
+            sample.resolutionError = 'Official result seen once; awaiting a second consistent closed-market check.';
+          }
         } else {
+          sample.candidateWinner = null; sample.candidateFirstSeenAt = null;
+          if (sample.winner) { sample.winner = null; sample.resolvedAt = null; sample.confirmedAt = null; }
           sample.resolutionError = 'Official market is not closed or has no final outcome.';
         }
       } catch (error) {
