@@ -92,3 +92,44 @@ test('failed migration backup cannot flush or replace the preserved paper histor
   await assert.rejects(restoreOrResetLedger(b,{strategyId:LEGACY_ID},STRATEGY.id),/backup failed/);
   assert.equal(restored,false);assert.equal(saved,false);
 });
+
+test('requested reset archives either legacy or current strategy and starts $1500 with no old positions, orders or signals',async()=>{
+  const fs=require('node:fs'),os=require('node:os'),path=require('node:path');
+  const Store=require('../paper-ledger-store');
+  const {restoreOrResetLedger,HISTORY_RESET_REQUEST_ID}=require('../index');
+  for(const id of [LEGACY_ID,STRATEGY.id]){
+    const dir=fs.mkdtempSync(path.join(os.tmpdir(),'fractal-reset-'));
+    try{
+      const f=fixture();f.buy();
+      const old={strategyId:id,accounts:structuredClone(f.b.accounts),entryLocks:f.b.entryLocks,
+        entryOrders:f.b.entryOrders,signalLog:f.b.signalLog};
+      const store=new Store(path.join(dir,'ledger.json'));await store.save(old);
+      const b=new FractalBot({now:f.now,feed:f.feed,ledgerStore:store});
+      assert.equal(await restoreOrResetLedger(b,old,STRATEGY.id),'reset');
+      assert.equal(b.accounts['5m'].cash,1500);assert.equal(b.accounts['5m'].positions.length,0);
+      assert.equal(b.accounts['5m'].history.length,0);assert.equal(b.entryOrders.length,0);assert.equal(b.signalLog.length,0);
+      assert.equal(b.ledgerReset.archivedOpen,1);assert.equal(b.historyResetRequestId,HISTORY_RESET_REQUEST_ID);
+      assert.equal(b.entryLocks[String(START)].status,'RESET_GUARD');
+      const files=fs.readdirSync(dir).filter(n=>n.includes('.archive-'));
+      assert.equal(files.length,1);
+      assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir,files[0]),'utf8')),JSON.parse(JSON.stringify(old)));
+      const again=new FractalBot({now:f.now,feed:f.feed,ledgerStore:store});
+      assert.equal(await restoreOrResetLedger(again,store.load(),STRATEGY.id),'restored');
+      assert.equal(again.ledgerReset.at,b.ledgerReset.at);
+      assert.equal(fs.readdirSync(dir).filter(n=>n.includes('.archive-')).length,1);
+    }finally{fs.rmSync(dir,{recursive:true,force:true});}
+  }
+});
+
+test('fresh trades after a requested reset survive restart instead of being erased again',async()=>{
+  const {restoreOrResetLedger,HISTORY_RESET_REQUEST_ID}=require('../index');
+  const f=fixture();f.buy();f.advance(10);f.books(1);f.r.quotes.UP.bestBid=.99;f.b.consider('5m',f.now());
+  const saved={strategyId:STRATEGY.id,historyResetRequestId:HISTORY_RESET_REQUEST_ID,
+    accounts:f.b.accounts,entryLocks:f.b.entryLocks,ledgerReset:{at:START,requestId:HISTORY_RESET_REQUEST_ID}};
+  let archived=0,flushed;
+  const b=new FractalBot({now:f.now,feed:f.feed,
+    ledgerStore:{async archive(){archived++;throw Error('Must not reset again');},async save(x){flushed=x;}}});
+  assert.equal(await restoreOrResetLedger(b,saved,STRATEGY.id),'restored');
+  assert.equal(archived,0);assert.equal(b.accounts['5m'].cash,1524.375);
+  assert.equal(b.accounts['5m'].history.length,1);assert.equal(flushed.accounts['5m'].history.length,1);
+});

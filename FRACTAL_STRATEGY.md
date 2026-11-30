@@ -42,10 +42,13 @@ $1/share (not an executable sale). Bid <=0.01 starts selling actual available
 bid depth, without extra exit fee debits, and remains latched. Unclosed shares
 wait for official resolution; there are no model or fractal reversal exits.
 
-Migration backs up the prior full ledger and preserves accounts, history, cash,
-open positions, exit-depth usage and old reset metadata. Old-window entries are
-locked out; there is no balance/history reset. Restarts cancel unfilled intents
-without making another entry possible in the same window.
+The user subsequently requested a fresh ledger. This release backs up the full
+prior ledger and performs a one-time reset to $1,500, no positions, no orders and
+no trade history. The request marker is persisted. Future restarts restore the
+fresh history instead of resetting it again. The reset window is entry-locked
+to avoid a second entry after erasing the earlier trade history.
+Restarts cancel unfilled intents without making another entry possible in the
+same window.
 
 The dashboard displays one-minute OHLC candles, confirmed high/low fractals with
 confirmation times, technical setups and actual paper entry markers. BTCUSDT

@@ -1,7 +1,23 @@
 'use strict';
 
+const HISTORY_RESET_REQUEST_ID = 'fractal1m-fresh-paper-20261130-v1';
 async function restoreOrResetLedger(bot, savedLedger, strategyId) {
   const savedStrategyId = savedLedger?.snapshot?.strategy?.id || savedLedger?.strategyId;
+  if (strategyId === 'invented-btc5m-fractal1m-v11'
+    && savedLedger?.historyResetRequestId !== HISTORY_RESET_REQUEST_ID) {
+    if (savedLedger && ![strategyId, 'invented-btc5m-dual-box-taker-adaptive-v10'].includes(savedStrategyId)) {
+      throw new Error('Unexpected ledger identity; refusing to reset a different bot.');
+    }
+    if (savedLedger) {
+      if (!bot.ledgerStore?.archive) throw new Error('Cannot reset paper history without a complete backup.');
+      const archive = await bot.ledgerStore.archive(savedLedger);
+      bot.resetPaperHistory(savedLedger, archive, HISTORY_RESET_REQUEST_ID);
+      await bot.flushLedger();
+      return 'reset';
+    }
+    bot.historyResetRequestId = HISTORY_RESET_REQUEST_ID;
+    return 'fresh';
+  }
   if (savedLedger && savedStrategyId === strategyId) {
     bot.restoreLedger(savedLedger);
     await bot.flushLedger();
@@ -81,7 +97,7 @@ async function main() {
   bot.start();
   const server = startServer(bot, process.env.PORT || 3000);
 
-  console.log('MODE: PAPER ONLY -- confirmed one-minute Williams fractals select UP / DOWN / SKIP for BTC 5m. One 50-share IOC request per window after 500 ms latency; known entry fees, visible depth, spread/cost guards. Legacy paper history and positions preserved. Existing synthetic TP, depth-based SL and official settlement retained. No dual-box strategy or live execution.');
+  console.log('MODE: PAPER ONLY -- confirmed one-minute Williams fractals select UP / DOWN / SKIP for BTC 5m. One 50-share IOC request per window after 500 ms latency; known entry fees, visible depth, spread/cost guards. User-requested one-time paper reset is marked and persisted; subsequent restarts restore history. Existing synthetic TP, depth-based SL and official settlement retained. No dual-box strategy or live execution.');
 
   let stopping = false;
   const shutdown = async () => {
@@ -107,4 +123,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { restoreOrResetLedger };
+module.exports = { restoreOrResetLedger, HISTORY_RESET_REQUEST_ID };

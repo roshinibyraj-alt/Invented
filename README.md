@@ -2,7 +2,7 @@
 
 **Current production entrypoint:** `FractalBot`, with a live one-minute candle
 and confirmed-fractal dashboard. See [FRACTAL_STRATEGY.md](FRACTAL_STRATEGY.md)
-for exact rules, data sources, cost guards and history-preserving migration.
+for exact rules, data sources, cost guards and the requested one-time paper reset.
 The older strategy notes below are historical and do not describe active entries.
 
 ## Historical strategy notes (inactive)

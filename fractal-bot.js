@@ -37,7 +37,7 @@ class FractalBot extends CalibratedBot{
   constructor(options={}){
     super(options);this.feed=options.feed||new Feed({now:this.now});
     this.entryLocks={};this.entryOrders=[];this.signalLog=[];this.tradeSequence=0;
-    this.strategyMigration=null;this.ledgerReset=null;
+    this.strategyMigration=null;this.ledgerReset=null;this.historyResetRequestId=null;
     this.marketStream=null;this.marketStreamKey=null;this.marketStreamStatus='WAITING';this.marketStreamError=null;
     this.prefetchedMarkets=new Map();this.prefetchPromises=new Map();
     this.lastTopOfBook=null;
@@ -135,6 +135,24 @@ class FractalBot extends CalibratedBot{
       status:'CANCELLED',filledShares:0,requestedShares:50,reason});
     this.entryOrders=this.entryOrders.slice(0,500);r.pending=null;this.dirty=true;
   }
+  resetPaperHistory(saved,archive,requestId){
+    const now=this.now(),start=Math.floor(now/300000)*300000;
+    const fs=require('node:fs'),path=require('node:path'),a=saved.accounts?.['5m'];
+    const bytes=fs.statSync(archive).size;
+    this.accounts={'5m':{initialCapital:1500,cash:1500,positions:[],history:[],equityCurve:[]}};
+    this.events=[];this.entryOrders=[];this.signalLog=[];this.tradeSequence=0;
+    this.strategyMigration=null;this.historyResetRequestId=requestId;
+    this.entryLocks={[String(start)]:{status:'RESET_GUARD',
+      reason:'Requested reset blocks another entry in the same window; start fresh next window.'}};
+    this.records['5m'].pending=null;this.records['5m'].exitDepths={};
+    this.ledgerReset={requestId,at:now,fromStrategyId:saved.strategyId,toStrategyId:STRATEGY.id,
+      initialCapital:1500,archiveFile:path.basename(archive),archiveBytes:bytes,
+      archivedClosed:a?.history?.length||0,archivedOpen:a?.positions?.length||0,
+      previousCash:a?.cash??null,blockedWindowStart:start,
+      reason:'User requested a one-time fresh paper balance, trade history and positions for the fractal bot.'};
+    this.log('Archived the full prior ledger and reset this bot to $1,500 with no paper positions or trade history.');
+    this.dirty=true;
+  }
   restoreLedger(saved){
     if(![STRATEGY.id,LEGACY_ID].includes(saved.strategyId))throw Error('Unsupported fractal ledger; refusing a reset.');
     const a=saved.accounts?.['5m'];
@@ -154,6 +172,7 @@ class FractalBot extends CalibratedBot{
     if(Math.abs(cash-a.cash)>.0001)throw Error('Preserved paper ledger failed cash reconciliation.');
     this.accounts=structuredClone(saved.accounts);this.events=structuredClone(saved.events||[]);
     this.tradeSequence=saved.tradeSequence||0;this.ledgerReset=saved.ledgerReset||null;
+    this.historyResetRequestId=saved.historyResetRequestId||null;
     this.entryLocks=structuredClone(saved.entryLocks||{});
     this.entryOrders=structuredClone(saved.entryOrders||[]);
     this.signalLog=structuredClone(saved.signalLog||[]);
@@ -174,6 +193,7 @@ class FractalBot extends CalibratedBot{
     if(!this.ledgerStore)return;
     const payload=structuredClone({strategyId:STRATEGY.id,accounts:this.accounts,events:this.events,
       tradeSequence:this.tradeSequence,ledgerReset:this.ledgerReset,strategyMigration:this.strategyMigration,
+      historyResetRequestId:this.historyResetRequestId,
       entryLocks:this.entryLocks,entryOrders:this.entryOrders,signalLog:this.signalLog,
       exitDepths:this.records['5m'].exitDepths||{},savedAt:this.now()});
     this.saveChain=this.saveChain.catch(()=>{}).then(()=>this.ledgerStore.save(payload));
@@ -189,7 +209,8 @@ class FractalBot extends CalibratedBot{
       referenceAlignment:this.records['5m'].market
         ?this.feed.alignment(this.records['5m'].market,'UP',0):null,
       strategyMigration:this.strategyMigration,ledgerReset:this.ledgerReset,
-      legacyHistoryPreserved:true,newStrategy:{closed:currentRows.filter(p=>Number.isFinite(p.pnl)).length,
+      historyResetRequestId:this.historyResetRequestId,
+      legacyHistoryPreserved:!!this.strategyMigration,newStrategy:{closed:currentRows.filter(p=>Number.isFinite(p.pnl)).length,
         realizedPnl:currentRows.reduce((sum,p)=>sum+(p.pnl||0),0)},
       marketStream:{status:this.marketStreamStatus,error:this.marketStreamError},
       account:a};

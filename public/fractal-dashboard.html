@@ -32,7 +32,7 @@ summary{cursor:pointer;font-weight:600}a{color:var(--low)}#windowTitle{overflow-
 <p class="details">Fractal arrows mark the middle candle, but become known only after two later candles close. Hover for confirmation times. The outlined last candle may still be forming. Shading marks the current five-minute window. Times use your local timezone.</p>
 <div class="row details"><span id="feeds">Waiting for feeds…</span><span id="updated">—</span></div>
 </section>
-<section class="card"><h2>Paper account · history retained</h2><div class="stats">
+<section class="card"><h2 id="accountTitle">Paper account</h2><div class="stats">
 <div class="stat"><small>Available cash</small><strong id="cash">—</strong></div><div class="stat"><small>Live equity</small><strong id="equity">—</strong></div>
 <div class="stat"><small>All-history realized P&amp;L</small><strong id="pnl">—</strong></div><div class="stat"><small>Fractal strategy P&amp;L</small><strong id="newPnl">—</strong></div>
 </div><p class="details" id="historyStatus"></p></section>
@@ -44,7 +44,7 @@ summary{cursor:pointer;font-weight:600}a{color:var(--low)}#windowTitle{overflow-
 <section class="card"><h2>Latest confirmed fractals</h2><div id="fractalList" class="details">Waiting for completed candles…</div><p class="details">A high arrow is a resistance marker, not automatically “buy UP.” Equal highs/lows do not qualify under the strict five-candle rule.</p></section>
 </div>
 <section class="card"><h2>Open positions</h2><div class="scroll"><table><thead><tr><th>Strategy / side</th><th>Shares</th><th>Entry</th><th>Live bid</th><th>Status</th></tr></thead><tbody id="positions"></tbody></table></div></section>
-<section class="card"><div class="row"><h2>Recent closed trades</h2><small id="historyCount"></small></div><div class="scroll"><table><thead><tr><th>Closed</th><th>Strategy / side</th><th>Shares</th><th>Entry</th><th>Exit</th><th>Net P&amp;L</th></tr></thead><tbody id="history"></tbody></table></div><p class="details">Legacy trades remain in account totals and are labelled separately from the new fractal strategy.</p></section>
+<section class="card"><div class="row"><h2>Recent closed trades</h2><small id="historyCount"></small></div><div class="scroll"><table><thead><tr><th>Closed</th><th>Strategy / side</th><th>Shares</th><th>Entry</th><th>Exit</th><th>Net P&amp;L</th></tr></thead><tbody id="history"></tbody></table></div><p class="details" id="legacyNote">Loading ledger status…</p></section>
 <section class="card"><details><summary>Exact strategy &amp; accounting rules</summary>
 <p>Only completed one-minute candles confirm five-bar Williams fractals: two lower highs on either side of a high, or two higher lows on either side of a low. Levels carry across market boundaries, expire after 15 minutes, and must already be confirmed before the trigger candle begins.</p>
 <p>Trending regime: EMA9/EMA21 separation exceeds 0.15 ATR14. Trade a same-direction buffered breakout or a breakout/retest within three candles. Ranging regime: use a failed breakout that sweeps a confirmed level and closes back through it. Buffer: max($2, 0.10 ATR14). Opposing signals skip.</p>
@@ -110,7 +110,10 @@ function render(s){
  text('windowTitle',r.market?`${r.market.title} · ${Math.max(0,Math.ceil((r.market.end-s.now)/1000))}s left`:'Discovering current five-minute market…');
  text('cash',money(a.cash));text('equity',money(a.equity));text('pnl',money(a.realizedPnl));text('newPnl',money(s.newStrategy?.realizedPnl));
  $('pnl').className=(a.realizedPnl||0)<0?'down':'up';$('newPnl').className=(s.newStrategy?.realizedPnl||0)<0?'down':'up';
- text('historyStatus',`${a.totalClosed||0} total closed trades · ${a.positions?.length||0} open · ${s.newStrategy?.closed||0} fractal closes. ${s.strategyMigration?'Previous ledger preserved during strategy replacement.':'No history reset requested.'} Persistence: ${s.persistence?.error||'OK'}.`);
+ const reset=!!(s.historyResetRequestId&&s.ledgerReset?.archiveFile);
+ text('accountTitle',reset?'Paper account · fresh start':'Paper account · history retained');
+ text('historyStatus',`${a.totalClosed||0} total closed trades · ${a.positions?.length||0} open · ${s.newStrategy?.closed||0} fractal closes. ${reset?'Previous ledger archived; $1,500 fresh start at '+time(s.ledgerReset.at)+'.':s.strategyMigration?'Previous ledger preserved during strategy replacement.':'New paper account.'} Persistence: ${s.persistence?.error||'OK'}.`);
+ text('legacyNote',reset?'Previous history was archived. These totals contain only trades since the requested reset.':'Legacy trades remain in account totals and are labelled separately from the new fractal strategy.');
  text('reference',money(f.reference?.start===r.market?.start?f.reference?.price:null));
  text('twap',money(s.referenceAlignment?.ready?s.referenceAlignment.estimatedTwap:null));
  text('alignment',s.referenceAlignment?.reason||f.referenceError||'Waiting for reference alignment data.');

@@ -2,7 +2,7 @@
 const test=require('node:test'),assert=require('node:assert/strict');
 const fs=require('node:fs'),os=require('node:os'),path=require('node:path'),net=require('node:net');
 const {spawn}=require('node:child_process');
-test('real process backs up the dual-box ledger once and preserves history across fractal restarts',async t=>{
+test('real process archives the old ledger, resets once, and preserves the reset marker across restarts',async t=>{
  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'dualbox-start-'));
  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
  const file=path.join(dir,'ledger.json');
@@ -15,6 +15,7 @@ test('real process backs up the dual-box ledger once and preserves history acros
  fs.writeFileSync(file,JSON.stringify({strategyId:p.strategyId,
   ledgerReset:{at:1234},accounts:{'5m':{initialCapital:1500,cash:1548.75,
    positions:[],history:[p],equityCurve:[]}}}));
+ let resetAt=null;
  for(let run=0;run<2;run++){
  const portServer=net.createServer();await new Promise(r=>portServer.listen(0,'127.0.0.1',r));
  const port=portServer.address().port;await new Promise(r=>portServer.close(r));
@@ -30,12 +31,16 @@ test('real process backs up the dual-box ledger once and preserves history acros
  }
  assert.ok(state,'HTTP startup timed out: '+output);
  assert.equal(state.strategy.id,'invented-btc5m-fractal1m-v11');
- assert.equal(state.accounts['5m'].cash,1548.75);assert.equal(state.accounts['5m'].totalClosed,1);
- assert.equal(state.accounts['5m'].history[0].id,'legacy-trade-preserved');
- assert.equal(state.ledgerReset.at,1234);
+ assert.equal(state.accounts['5m'].cash,1500);assert.equal(state.accounts['5m'].totalClosed,0);
+ assert.equal(state.accounts['5m'].history.length,0);
+ assert.equal(state.historyResetRequestId,require('../index').HISTORY_RESET_REQUEST_ID);
+ assert.equal(state.ledgerReset.archivedClosed,1);
+ assert.ok(state.ledgerReset.archiveBytes>0);
+ if(run===0)resetAt=state.ledgerReset.at;
+ assert.equal(state.ledgerReset.at,resetAt);
  assert.equal(state.accounts['5m'].positions.length,0);
  assert.equal(state.boxes,undefined);assert.equal(state.chart.interval,'1m');
- assert.equal(state.strategyMigration.preservedClosed,1);
+ assert.equal(state.strategyMigration,null);
  assert.equal(fs.readdirSync(dir).filter(n=>n.includes('.archive-')).length,1);
  assert.equal(JSON.parse(fs.readFileSync(file)).strategyId,state.strategy.id);
  child.kill('SIGTERM');

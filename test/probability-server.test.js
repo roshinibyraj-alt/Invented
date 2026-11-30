@@ -28,5 +28,11 @@ test('live HTTP exposes fractal state, health and a black mobile dashboard with 
  assert.match(node('btcChart').innerHTML,/data-candle/);assert.match(node('btcChart').innerHTML,/data-fractal/);
  assert.doesNotMatch(node('btcChart').innerHTML,/NaN|Infinity/);
  assert.match(node('cash').textContent,/1,500/);assert.match(node('history').innerHTML,/No closed trades/);
+ const fresh=structuredClone(state);fresh.historyResetRequestId='requested-reset';
+ fresh.ledgerReset={at:state.now,archiveFile:'ledger-backup.json'};
+ context.render(fresh);
+ assert.match(node('accountTitle').textContent,/fresh start/);
+ assert.match(node('historyStatus').textContent,/Previous ledger archived/);
+ assert.match(node('legacyNote').textContent,/only trades since the requested reset/);
  bot.status='ERROR';assert.equal((await fetch(url+'/api/healthz')).status,503);
 });
