@@ -7,12 +7,12 @@ const Selector=require('./fractal-selector');
 const EPS=1e-6,LEGACY_ID='invented-btc5m-dual-box-taker-adaptive-v10';
 const STRATEGY=Object.freeze({id:'invented-btc5m-fractal1m-v11',version:11,
   name:'BTC 5m · Confirmed 1m Williams fractals',mode:'PAPER',
-  ...Selector.CONFIG,submissionLatencyMs:500,orderType:'TAKER_IOC',maxAllInPrice:1,
-  entryGateRevision:'optional-chainlink-v1',referenceAlignmentRequired:false,
+  ...Selector.CONFIG,submissionLatencyMs:500,orderType:'TAKER_IOC',maxAllInPrice:null,maxSpread:null,
+  entryGateRevision:'unrestricted-valid-asks-v2',referenceAlignmentRequired:false,
   takeProfitBid:.99,takeProfitAccountingPrice:1,stopLossBid:.01,
   setups:['BREAKOUT','RETEST','FAILED_BREAKOUT'],
   selection:'EMA9/21 separation above 0.15 ATR selects trend breakout/retest; otherwise range failed-breakout. Strict five-bar fractals require two CLOSED right-hand candles. Conflicts or stale data skip.',
-  costGuard:'Maximum all-in entry cost $1.00/share (the contract settlement ceiling) and spread $0.03. Fixed 50-share sizing caps entry spend at $50; this is NOT a calibrated positive-edge estimate.',
+  costGuard:'No maximum ask-price or spread gate. Submit for up to 50 shares against the actual fresh matching-token asks; actual cash and visible depth limit paper fills. Entry fees remain charged. This is NOT a calibrated positive-edge estimate.',
   exits:'Existing rules retained: bid >= .99 credits a synthetic $1/share; bid <= .01 sells actual visible bid depth, with no additional exit fee. Remaining shares await official resolution.',
   removed:'No dual-side opening orders, $300 box pauses, ten-window sizing reviews or recovery scaling.',
   warning:'Unproven paper-only rules. Chart: Binance BTCUSDT. Chainlink alignment is informational only and cannot veto entries. No calibrated win probability. Synthetic TP is not an executable $1 sale.'});
@@ -24,28 +24,23 @@ function knownFees(m){
 function planProblem(q,cash,m){
   const f=knownFees(m);
   if(!f)return ['UNKNOWN_FEES','Official entry fee schedule is unavailable.'];
-  if(q.bestAsk-q.bestBid>STRATEGY.maxSpread+EPS)return ['WIDE_SPREAD','Order-book spread exceeds 3 cents.'];
-  const unit=p=>p+f.rate*(p*(1-p))**f.exponent;
-  if(unit(q.bestAsk)>STRATEGY.maxAllInPrice+EPS)
-    return ['ENTRY_COST','All-in entry price, including fees, exceeds $1.00 per share.'];
-  if(cash<5*unit(q.bestAsk)+.00001)return ['INSUFFICIENT_CASH','Cash cannot cover the minimum 5-share IOC fill including fees.'];
-  return ['INSUFFICIENT_DEPTH','Not enough affordable visible ask depth for the minimum IOC fill.'];
+  const unit=q.bestAsk+f.rate*(q.bestAsk*(1-q.bestAsk))**f.exponent;
+  if(cash<unit-EPS)return ['INSUFFICIENT_CASH','Available cash cannot cover even one share at the best ask including fees.'];
+  return ['INSUFFICIENT_DEPTH','No executable ask shares are available within the paper account cash.'];
 }
 function plan(q,cash,m){
   const f=knownFees(m);
-  if(!f||!Number.isFinite(q?.bestAsk)||!Number.isFinite(q?.bestBid)
-    ||q.bestAsk-q.bestBid>STRATEGY.maxSpread+EPS)return null;
+  if(!f||!Number.isFinite(q?.bestAsk)||!Number.isFinite(q?.bestBid))return null;
   let shares=0,cost=0,fees=0;const fills=[];
   for(const l of q.asks){
     const feeUnit=f.rate*(l.price*(1-l.price))**f.exponent;
-    if(l.price+feeUnit>STRATEGY.maxAllInPrice+EPS)break;
     const n=Math.floor(Math.min(50-shares,l.size,Math.max(0,cash-cost-fees-.00001)/(l.price+feeUnit))*1e6)/1e6;
     if(n<=EPS)continue;
     const fee=Number((n*feeUnit).toFixed(5));
     shares+=n;cost+=n*l.price;fees+=fee;fills.push({price:l.price,shares:n,fee});
     if(shares>=50-EPS)break;
   }
-  return shares>=5&&cost+fees<=cash+EPS?{shares,cost,fees,fills,entryPrice:cost/shares,
+  return shares>EPS&&cost+fees<=cash+EPS?{shares,cost,fees,fills,entryPrice:cost/shares,
     entryFeeRate:f.rate,entryFeeExponent:f.exponent}:null;
 }
 class FractalBot extends CalibratedBot{
@@ -56,7 +51,7 @@ class FractalBot extends CalibratedBot{
     this.marketStream=null;this.marketStreamKey=null;this.marketStreamStatus='WAITING';this.marketStreamError=null;
     this.prefetchedMarkets=new Map();this.prefetchPromises=new Map();
     this.lastTopOfBook=null;
-    this.entryDiagnostics={since:this.now(),counts:{},recent:[],lastBlock:null};
+    this.entryDiagnostics={revision:STRATEGY.entryGateRevision,since:this.now(),counts:{},recent:[],lastBlock:null,priorRevisions:[]};
     this.diagnosticKeys=new Set();
   }
   start(){this.feed.start();super.start();}
@@ -184,7 +179,7 @@ class FractalBot extends CalibratedBot{
     const bytes=fs.statSync(archive).size;
     this.accounts={'5m':{initialCapital:1500,cash:1500,positions:[],history:[],equityCurve:[]}};
     this.events=[];this.entryOrders=[];this.signalLog=[];this.tradeSequence=0;
-    this.entryDiagnostics={since:now,counts:{},recent:[],lastBlock:null};this.diagnosticKeys=new Set();
+    this.entryDiagnostics={revision:STRATEGY.entryGateRevision,since:now,counts:{},recent:[],lastBlock:null,priorRevisions:[]};this.diagnosticKeys=new Set();
     this.strategyMigration=null;this.historyResetRequestId=requestId;
     this.entryLocks={[String(start)]:{status:'RESET_GUARD',
       reason:'Requested reset blocks another entry in the same window; start fresh next window.'}};
@@ -220,7 +215,15 @@ class FractalBot extends CalibratedBot{
     this.entryLocks=structuredClone(saved.entryLocks||{});
     this.entryOrders=structuredClone(saved.entryOrders||[]);
     this.signalLog=structuredClone(saved.signalLog||[]);
-    this.entryDiagnostics=structuredClone(saved.entryDiagnostics||{since:this.now(),counts:{},recent:[],lastBlock:null});
+    const oldDiagnostics=saved.entryDiagnostics||{};
+    const previous=structuredClone(oldDiagnostics.priorRevisions||[]);
+    if(oldDiagnostics.revision&&oldDiagnostics.revision!==STRATEGY.entryGateRevision)
+      previous.unshift({revision:oldDiagnostics.revision,since:oldDiagnostics.since,
+        counts:oldDiagnostics.counts||{},recent:oldDiagnostics.recent||[]});
+    this.entryDiagnostics=oldDiagnostics.revision===STRATEGY.entryGateRevision
+      ?structuredClone(oldDiagnostics)
+      :{revision:STRATEGY.entryGateRevision,since:this.now(),counts:{},recent:[],lastBlock:null,priorRevisions:previous.slice(0,5)};
+    this.entryDiagnostics.priorRevisions=previous.slice(0,5);
     this.diagnosticKeys=new Set(saved.diagnosticKeys||[]);
     this.records['5m'].exitDepths=structuredClone(saved.exitDepths||{});
     for(const p of [...a.positions,...a.history])this.entryLocks[String(p.windowStart)]||={status:'FILLED',positionId:p.id};
@@ -254,7 +257,8 @@ class FractalBot extends CalibratedBot{
     return {...s,strategy:STRATEGY,chart:this.feed.snapshot(),signals:this.signalLog.slice(0,100),
       orders:this.entryOrders.slice(0,100),entryLocks:this.entryLocks,
       entryDiagnostics:{...this.entryDiagnostics,
-        counting:'Each technical signal counted once per rejection reason; no retrospective reasons inferred.'},
+      counting:'Each technical signal counted once per rejection reason; no retrospective reasons inferred.',
+      priceAndSpreadGates:false},
       referenceAlignment:this.records['5m'].market
         ?this.referenceInfo(this.records['5m'].market,'UP',0):null,
       strategyMigration:this.strategyMigration,ledgerReset:this.ledgerReset,

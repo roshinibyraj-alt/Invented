@@ -12,7 +12,8 @@ test('live HTTP exposes fractal state, health and a black mobile dashboard with 
  assert.equal(state.strategy.id,'invented-btc5m-fractal1m-v11');
  assert.equal(state.strategy.interval,'1m');assert.equal(state.strategy.maxEntriesPerWindow,1);
  assert.equal(state.strategy.referenceAlignmentRequired,false);
- assert.equal(state.strategy.maxAllInPrice,1);
+ assert.equal(state.strategy.maxAllInPrice,null);
+ assert.equal(state.strategy.maxSpread,null);
  assert.equal(state.boxes,undefined);
  const html=await(await fetch(url)).text();
  assert.match(html,/One-minute fractal lab/);assert.match(html,/color-scheme:dark/);
