@@ -25,8 +25,20 @@ and its market rules must specify Chainlink TWAP60.
 Current alignment uses a **derived** trailing 60-second average of timestamped
 Chainlink observations (carry-forward at most three seconds). It is not a
 verified official current TWAP. No missing long gaps are filled or fabricated.
-The derived value must be above/below the official opening reference by the
-signal buffer. Binance live price must still hold the signalled level.
+**Alignment is informational only and never vetoes an entry.** Missing, stale
+or disagreeing live Chainlink data does not prevent a qualifying fractal trade.
+The official opening reference remains displayed; official settlement is unchanged.
+Binance WebSocket price must be connected, at most five seconds old, not in the
+future, and must still hold the signalled level.
+
+Chainlink recovery allows 60 seconds for new-connection bootstrap, independently
+of old samples. After receiving current data, 20 seconds of silence reconnects.
+Handshake timeout is 20 seconds; retries back off 2, 4, 8, 16, then 30 seconds.
+Fresh data resets backoff. A provider outage is shown as stale, not as fresh data.
+
+Entry diagnostics expose the current block code and recent rejected setups.
+Counters count each signal once per reason, not each WebSocket update, persist
+across restarts, and do not fabricate historical rejection reasons.
 
 Target 50 shares. No model-generated win probability or positive-edge claim.
 Spread <= $0.03; every fill's price plus known per-share entry fee <= $0.65.
@@ -49,6 +61,9 @@ fresh history instead of resetting it again. The reset window is entry-locked
 to avoid a second entry after erasing the earlier trade history.
 Restarts cancel unfilled intents without making another entry possible in the
 same window.
+
+The subsequent optional-Chainlink gate revision keeps the existing reset marker,
+ledger, cash, positions, orders and signal history. It does not trigger a reset.
 
 The dashboard displays one-minute OHLC candles, confirmed high/low fractals with
 confirmation times, technical setups and actual paper entry markers. BTCUSDT

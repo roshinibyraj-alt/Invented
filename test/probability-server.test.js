@@ -11,6 +11,7 @@ test('live HTTP exposes fractal state, health and a black mobile dashboard with 
  const state=await(await fetch(url+'/api/state')).json();
  assert.equal(state.strategy.id,'invented-btc5m-fractal1m-v11');
  assert.equal(state.strategy.interval,'1m');assert.equal(state.strategy.maxEntriesPerWindow,1);
+ assert.equal(state.strategy.referenceAlignmentRequired,false);
  assert.equal(state.boxes,undefined);
  const html=await(await fetch(url)).text();
  assert.match(html,/One-minute fractal lab/);assert.match(html,/color-scheme:dark/);
@@ -34,5 +35,14 @@ test('live HTTP exposes fractal state, health and a black mobile dashboard with 
  assert.match(node('accountTitle').textContent,/fresh start/);
  assert.match(node('historyStatus').textContent,/Previous ledger archived/);
  assert.match(node('legacyNote').textContent,/only trades since the requested reset/);
+ assert.match(node('oracleAdvisory').textContent,/does NOT block entries/);
+ const blocked=structuredClone(fresh);
+ blocked.markets['5m'].decision={action:'SKIP',code:'ENTRY_COST',reason:'All-in cost above cap'};
+ blocked.entryDiagnostics={since:state.now,counts:{ENTRY_COST:1},recent:[
+   {at:state.now,side:'UP',setup:'BREAKOUT',code:'ENTRY_COST',reason:'All-in cost above cap'}]};
+ context.render(blocked);
+ assert.match(node('entryBlock').textContent,/ENTRY_COST/);
+ assert.match(node('rejectionCounts').innerHTML,/ENTRY_COST: 1/);
+ assert.match(node('recentRejections').innerHTML,/All-in cost above cap/);
  bot.status='ERROR';assert.equal((await fetch(url+'/api/healthz')).status,503);
 });

@@ -8,17 +8,32 @@ const EPS=1e-6,LEGACY_ID='invented-btc5m-dual-box-taker-adaptive-v10';
 const STRATEGY=Object.freeze({id:'invented-btc5m-fractal1m-v11',version:11,
   name:'BTC 5m · Confirmed 1m Williams fractals',mode:'PAPER',
   ...Selector.CONFIG,submissionLatencyMs:500,orderType:'TAKER_IOC',
+  entryGateRevision:'optional-chainlink-v1',referenceAlignmentRequired:false,
   takeProfitBid:.99,takeProfitAccountingPrice:1,stopLossBid:.01,
   setups:['BREAKOUT','RETEST','FAILED_BREAKOUT'],
   selection:'EMA9/21 separation above 0.15 ATR selects trend breakout/retest; otherwise range failed-breakout. Strict five-bar fractals require two CLOSED right-hand candles. Conflicts or stale data skip.',
   costGuard:'Maximum all-in entry cost $0.65/share and spread $0.03. These are cost limits, NOT a calibrated positive-edge estimate.',
   exits:'Existing rules retained: bid >= .99 credits a synthetic $1/share; bid <= .01 sells actual visible bid depth, with no additional exit fee. Remaining shares await official resolution.',
   removed:'No dual-side opening orders, $300 box pauses, ten-window sizing reviews or recovery scaling.',
-  warning:'Unproven paper-only rules. Chart: Binance BTCUSDT. Alignment: derived 60-second Chainlink estimate versus official opening reference, not a verified official current TWAP. No calibrated win probability. Synthetic TP is not an executable $1 sale.'});
-function plan(q,cash,m){
+  warning:'Unproven paper-only rules. Chart: Binance BTCUSDT. Chainlink alignment is informational only and cannot veto entries. No calibrated win probability. Synthetic TP is not an executable $1 sale.'});
+function knownFees(m){
   const f=m.feesEnabled===false?{rate:0,exponent:1}:m.feeSchedule;
-  if(!f||!Number.isFinite(f.rate)||f.rate<0||f.rate>1||!Number.isFinite(f.exponent)||f.exponent<0
-    ||!Number.isFinite(q?.bestAsk)||!Number.isFinite(q?.bestBid)
+  return f&&Number.isFinite(f.rate)&&f.rate>=0&&f.rate<=1
+    &&Number.isFinite(f.exponent)&&f.exponent>=0?f:null;
+}
+function planProblem(q,cash,m){
+  const f=knownFees(m);
+  if(!f)return ['UNKNOWN_FEES','Official entry fee schedule is unavailable.'];
+  if(q.bestAsk-q.bestBid>STRATEGY.maxSpread+EPS)return ['WIDE_SPREAD','Order-book spread exceeds 3 cents.'];
+  const unit=p=>p+f.rate*(p*(1-p))**f.exponent;
+  if(unit(q.bestAsk)>STRATEGY.maxAllInPrice+EPS)
+    return ['ENTRY_COST','All-in entry price, including fees, exceeds 65 cents per share.'];
+  if(cash<5*unit(q.bestAsk)+.00001)return ['INSUFFICIENT_CASH','Cash cannot cover the minimum 5-share IOC fill including fees.'];
+  return ['INSUFFICIENT_DEPTH','Not enough affordable visible ask depth for the minimum IOC fill.'];
+}
+function plan(q,cash,m){
+  const f=knownFees(m);
+  if(!f||!Number.isFinite(q?.bestAsk)||!Number.isFinite(q?.bestBid)
     ||q.bestAsk-q.bestBid>STRATEGY.maxSpread+EPS)return null;
   let shares=0,cost=0,fees=0;const fills=[];
   for(const l of q.asks){
@@ -41,6 +56,8 @@ class FractalBot extends CalibratedBot{
     this.marketStream=null;this.marketStreamKey=null;this.marketStreamStatus='WAITING';this.marketStreamError=null;
     this.prefetchedMarkets=new Map();this.prefetchPromises=new Map();
     this.lastTopOfBook=null;
+    this.entryDiagnostics={since:this.now(),counts:{},recent:[],lastBlock:null};
+    this.diagnosticKeys=new Set();
   }
   start(){this.feed.start();super.start();}
   stop(){super.stop();this.feed.stop();this.marketStream?.close?.();this.marketStream=null;}
@@ -55,10 +72,29 @@ class FractalBot extends CalibratedBot{
   decide(r,action,reason,extra={}){
     r.status=reason;r.decision={at:this.now(),action,reason,...extra};
   }
+  referenceInfo(m,side,buffer){
+    try{return {...this.feed.alignment(m,side,buffer),informational:true,blocksEntries:false};}
+    catch(e){return {ready:false,reason:'Informational Chainlink check unavailable: '+e.message,
+      informational:true,blocksEntries:false};}
+  }
+  block(r,code,reason,signal=null){
+    this.decide(r,'SKIP',reason,{code});
+    const row={at:this.now(),code,reason,windowStart:r.market?.start,
+      signalId:signal?.id||null,side:signal?.side||null,setup:signal?.setup||null};
+    this.entryDiagnostics.lastBlock=row;
+    if(!signal?.id)return;
+    const key=signal.id+':'+code;
+    if(this.diagnosticKeys.has(key))return;
+    this.diagnosticKeys.add(key);
+    if(this.diagnosticKeys.size>2000)this.diagnosticKeys.delete(this.diagnosticKeys.values().next().value);
+    this.entryDiagnostics.counts[code]=(this.entryDiagnostics.counts[code]||0)+1;
+    this.entryDiagnostics.recent.unshift(row);this.entryDiagnostics.recent=this.entryDiagnostics.recent.slice(0,100);
+    this.dirty=true;
+  }
   consider(tf,now){
     const r=this.records[tf],m=r.market,a=this.accounts[tf];
     if(!m||now<m.start||now>=m.end||m.raw?.closed||m.raw?.acceptingOrders===false){
-      r.pending=null;this.decide(r,'SKIP','Waiting for an open current BTC five-minute market.');return;
+      r.pending=null;this.block(r,'MARKET_NOT_OPEN','Waiting for an open current BTC five-minute market.');return;
     }
     if(this.manageExits(r,a,now))return;
     if(a.positions.some(p=>p.windowStart===m.start)){
@@ -67,7 +103,7 @@ class FractalBot extends CalibratedBot{
     const elapsed=(now-m.start)/1000;
     if(elapsed<30||elapsed>195){
       if(r.pending)this.cancelPending(r,'Entry time limit passed.');
-      this.decide(r,'SKIP',elapsed<30?'First 30 seconds: waiting.':'After 195 seconds: no new entries.');return;
+      this.block(r,elapsed<30?'EARLY_WINDOW':'LATE_WINDOW',elapsed<30?'First 30 seconds: waiting.':'After 195 seconds: no new entries.');return;
     }
     const signal=Selector.evaluate(this.feed.candles,now);r.fractalSignal=signal;
     if(signal.action!=='SKIP'&&!this.signalLog.some(s=>s.id===signal.id)){
@@ -75,23 +111,26 @@ class FractalBot extends CalibratedBot{
     }
     if(signal.action==='SKIP'||signal.at<m.start){
       if(r.pending)this.cancelPending(r,'Closed-candle signal expired or changed.');
-      this.decide(r,'SKIP',signal.at<m.start?'Signal predates this window; waiting for a new closed candle.':signal.reason);return;
+      this.block(r,signal.at<m.start?'OLD_SIGNAL':'NO_SIGNAL',
+        signal.at<m.start?'Signal predates this window; waiting for a new closed candle.':signal.reason,signal);return;
     }
-    const side=signal.side,alignment=this.feed.alignment(m,side,signal.buffer);r.alignment=alignment;
+    const side=signal.side;r.alignment=this.referenceInfo(m,side,signal.buffer);
     const tick=this.feed.lastTick;
-    const validLive=tick&&Number.isFinite(tick.price)&&Number.isFinite(tick.at)&&tick.at<=now&&now-tick.at<=5000
-      &&(tick.price-signal.level.price)*(side==='UP'?1:-1)>signal.buffer;
-    if(!alignment.ready||!alignment.aligned||!validLive){
-      if(r.pending)this.cancelPending(r,'Signal or reference alignment no longer holds.');
-      this.decide(r,'SKIP',!alignment.ready?alignment.reason:!validLive?'Live BTC price no longer holds the fractal level.'
-        :'Derived Chainlink TWAP estimate does not align with this direction versus the official reference.');return;
+    const freshSpot=this.feed.klineStatus==='CONNECTED'&&tick&&Number.isFinite(tick.price)
+      &&Number.isFinite(tick.at)&&tick.at<=now&&now-tick.at<=5000;
+    const holds=freshSpot&&(tick.price-signal.level.price)*(side==='UP'?1:-1)>signal.buffer;
+    if(!holds){
+      if(r.pending)this.cancelPending(r,'Live BTC price became stale or stopped holding the fractal level.');
+      this.block(r,freshSpot?'LEVEL_NOT_HELD':'STALE_SPOT',
+        freshSpot?'Live BTC price no longer holds the fractal level.':'Live BTC WebSocket price is stale or disconnected.',signal);return;
     }
     const lock=this.entryLocks[String(m.start)];
     if(lock&&(!r.pending||lock.status!=='PENDING')){
-      this.decide(r,'SKIP','One entry request already used this window, including cancelled or partial IOC orders.');return;
+      this.block(r,'WINDOW_USED','One entry request already used this window, including cancelled or partial IOC orders.',signal);return;
     }
     if(r.pending&&(r.pending.signalId!==signal.id||r.pending.side!==side)){
-      this.cancelPending(r,'Fractal signal changed during execution latency.');return;
+      this.cancelPending(r,'Fractal signal changed during execution latency.');
+      this.block(r,'SIGNAL_CHANGED','Fractal signal changed during execution latency.',signal);return;
     }
     const q=r.quotes[side];
     const fresh=this.fresh(q,m,side,now);
@@ -99,7 +138,8 @@ class FractalBot extends CalibratedBot{
       if(r.pending&&((fresh&&now>=r.pending.dueAt&&q.updatedAt>=r.pending.dueAt&&q.exchangeAt>=r.pending.dueAt)
         ||now-r.pending.at>5000))
         this.cancelPending(r,'First post-latency executable book violated cost, cash or depth limits; no retry.');
-      this.decide(r,'SKIP','Waiting for fresh affordable depth: spread <= 3¢, all-in entry <= 65¢, known entry fees.');return;
+      const [code,reason]=fresh?planProblem(q,a.cash,m):['STALE_BOOK','Waiting for a fresh, matching-token order book.'];
+      this.block(r,code,reason,signal);return;
     }
     if(!r.pending){
       r.pending={at:now,dueAt:now+500,side,signalId:signal.id,windowStart:m.start,signal};
@@ -108,7 +148,10 @@ class FractalBot extends CalibratedBot{
     }
     const pending=r.pending;
     if(now<pending.dueAt||q.updatedAt<pending.dueAt||q.exchangeAt<pending.dueAt){
-      if(now-pending.at>5000)this.cancelPending(r,'No post-latency exchange book; request cancelled.');
+      if(now-pending.at>5000){
+        this.cancelPending(r,'No post-latency exchange book; request cancelled.');
+        this.block(r,'NO_POST_LATENCY_BOOK','No post-latency exchange book; request cancelled.',signal);
+      }else this.decide(r,'PENDING','Waiting for a fresh exchange book after the 500 ms deadline.',{code:'POST_LATENCY_BOOK',side});
       return;
     }
     const fill=plan(q,a.cash,m);
@@ -132,7 +175,7 @@ class FractalBot extends CalibratedBot{
     const p=r.pending;if(!p)return;
     this.entryLocks[String(p.windowStart)]={status:'CANCELLED',at:this.now(),reason};
     this.entryOrders.unshift({windowStart:p.windowStart,side:p.side,requestedAt:p.at,
-      status:'CANCELLED',filledShares:0,requestedShares:50,reason});
+      status:'CANCELLED',filledShares:0,requestedShares:50,reason,signalId:p.signalId});
     this.entryOrders=this.entryOrders.slice(0,500);r.pending=null;this.dirty=true;
   }
   resetPaperHistory(saved,archive,requestId){
@@ -141,6 +184,7 @@ class FractalBot extends CalibratedBot{
     const bytes=fs.statSync(archive).size;
     this.accounts={'5m':{initialCapital:1500,cash:1500,positions:[],history:[],equityCurve:[]}};
     this.events=[];this.entryOrders=[];this.signalLog=[];this.tradeSequence=0;
+    this.entryDiagnostics={since:now,counts:{},recent:[],lastBlock:null};this.diagnosticKeys=new Set();
     this.strategyMigration=null;this.historyResetRequestId=requestId;
     this.entryLocks={[String(start)]:{status:'RESET_GUARD',
       reason:'Requested reset blocks another entry in the same window; start fresh next window.'}};
@@ -176,6 +220,8 @@ class FractalBot extends CalibratedBot{
     this.entryLocks=structuredClone(saved.entryLocks||{});
     this.entryOrders=structuredClone(saved.entryOrders||[]);
     this.signalLog=structuredClone(saved.signalLog||[]);
+    this.entryDiagnostics=structuredClone(saved.entryDiagnostics||{since:this.now(),counts:{},recent:[],lastBlock:null});
+    this.diagnosticKeys=new Set(saved.diagnosticKeys||[]);
     this.records['5m'].exitDepths=structuredClone(saved.exitDepths||{});
     for(const p of [...a.positions,...a.history])this.entryLocks[String(p.windowStart)]||={status:'FILLED',positionId:p.id};
     for(const [key,lock] of Object.entries(this.entryLocks))if(lock.status==='PENDING')
@@ -195,6 +241,7 @@ class FractalBot extends CalibratedBot{
       tradeSequence:this.tradeSequence,ledgerReset:this.ledgerReset,strategyMigration:this.strategyMigration,
       historyResetRequestId:this.historyResetRequestId,
       entryLocks:this.entryLocks,entryOrders:this.entryOrders,signalLog:this.signalLog,
+      entryDiagnostics:this.entryDiagnostics,diagnosticKeys:[...this.diagnosticKeys],
       exitDepths:this.records['5m'].exitDepths||{},savedAt:this.now()});
     this.saveChain=this.saveChain.catch(()=>{}).then(()=>this.ledgerStore.save(payload));
     try{await this.saveChain;this.lastSavedAt=this.now();this.persistenceError=null;}
@@ -206,8 +253,10 @@ class FractalBot extends CalibratedBot{
       .filter(p=>p.strategyId===STRATEGY.id);
     return {...s,strategy:STRATEGY,chart:this.feed.snapshot(),signals:this.signalLog.slice(0,100),
       orders:this.entryOrders.slice(0,100),entryLocks:this.entryLocks,
+      entryDiagnostics:{...this.entryDiagnostics,
+        counting:'Each technical signal counted once per rejection reason; no retrospective reasons inferred.'},
       referenceAlignment:this.records['5m'].market
-        ?this.feed.alignment(this.records['5m'].market,'UP',0):null,
+        ?this.referenceInfo(this.records['5m'].market,'UP',0):null,
       strategyMigration:this.strategyMigration,ledgerReset:this.ledgerReset,
       historyResetRequestId:this.historyResetRequestId,
       legacyHistoryPreserved:!!this.strategyMigration,newStrategy:{closed:currentRows.filter(p=>Number.isFinite(p.pnl)).length,

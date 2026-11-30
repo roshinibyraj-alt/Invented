@@ -18,7 +18,7 @@ function barsFor(setup='BREAKOUT',side='UP',end=START+60000){
 function fixture(side='UP'){
   const {FractalBot}=require('../../fractal-bot');
   let now=START+60001;
-  const feed={candles:barsFor('BREAKOUT',side),lastTick:{at:now,price:side==='UP'?114:86},
+  const feed={klineStatus:'CONNECTED',candles:barsFor('BREAKOUT',side),lastTick:{at:now,price:side==='UP'?114:86},
     alignment:()=>({ready:true,aligned:true,estimatedTwap:side==='UP'?103:97,reference:100}),
     snapshot(){return {candles:this.candles,fractals:require('../../fractal-selector').fractals(this.candles,now),status:'CONNECTED'};},
     async refreshHistory(){},async refreshReference(){},start(){},stop(){}};

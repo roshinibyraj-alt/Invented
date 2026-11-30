@@ -40,15 +40,20 @@ summary{cursor:pointer;font-weight:600}a{color:var(--low)}#windowTitle{overflow-
 <section class="card"><h2>Reference &amp; entry checks</h2><div class="stats" style="grid-template-columns:1fr 1fr">
 <div class="stat"><small>Official price to beat</small><strong id="reference">—</strong></div><div class="stat"><small>Derived 60s TWAP estimate</small><strong id="twap">—</strong></div>
 <div class="stat"><small>UP bid / ask</small><strong id="upBook">—</strong></div><div class="stat"><small>DOWN bid / ask</small><strong id="downBook">—</strong></div>
-</div><p class="details">Reference values are BTC/USD; the candle chart is BTCUSDT. The derived Chainlink average is an estimate, not the verified official current TWAP. Missing or stale data blocks entries.</p><p class="details" id="alignment"></p></section>
+</div><p class="details">Chainlink alignment is informational only—not an entry requirement. Reference values are BTC/USD; the candle chart is BTCUSDT. A missing or stale Chainlink estimate does not block trades. Live BTC prices and order books must still be fresh.</p><p class="details" id="alignment"></p></section>
 <section class="card"><h2>Latest confirmed fractals</h2><div id="fractalList" class="details">Waiting for completed candles…</div><p class="details">A high arrow is a resistance marker, not automatically “buy UP.” Equal highs/lows do not qualify under the strict five-candle rule.</p></section>
 </div>
+<section class="card"><h2>Why an entry was skipped</h2>
+<p id="entryBlock">Waiting for entry diagnostics…</p><p id="oracleAdvisory" class="details"></p>
+<div id="rejectionCounts" class="details"></div><div id="recentRejections" class="details"></div>
+<p class="details" id="diagnosticSince">Each technical setup is counted once per rejection reason, not once per price update. Earlier missed trades cannot be attributed retrospectively.</p>
+</section>
 <section class="card"><h2>Open positions</h2><div class="scroll"><table><thead><tr><th>Strategy / side</th><th>Shares</th><th>Entry</th><th>Live bid</th><th>Status</th></tr></thead><tbody id="positions"></tbody></table></div></section>
 <section class="card"><div class="row"><h2>Recent closed trades</h2><small id="historyCount"></small></div><div class="scroll"><table><thead><tr><th>Closed</th><th>Strategy / side</th><th>Shares</th><th>Entry</th><th>Exit</th><th>Net P&amp;L</th></tr></thead><tbody id="history"></tbody></table></div><p class="details" id="legacyNote">Loading ledger status…</p></section>
 <section class="card"><details><summary>Exact strategy &amp; accounting rules</summary>
 <p>Only completed one-minute candles confirm five-bar Williams fractals: two lower highs on either side of a high, or two higher lows on either side of a low. Levels carry across market boundaries, expire after 15 minutes, and must already be confirmed before the trigger candle begins.</p>
 <p>Trending regime: EMA9/EMA21 separation exceeds 0.15 ATR14. Trade a same-direction buffered breakout or a breakout/retest within three candles. Ranging regime: use a failed breakout that sweeps a confirmed level and closes back through it. Buffer: max($2, 0.10 ATR14). Opposing signals skip.</p>
-<p>Entry: 30–195 seconds into the window, signal at most 20 seconds old and no older than this window; live BTC must still hold the level. A derived Chainlink 60-second estimate must agree with the direction versus the official opening reference by the buffer. No estimated win probability is manufactured.</p>
+<p>Entry: 30–195 seconds into the window, signal at most 20 seconds old and no older than this window; a fresh BTC WebSocket price must still hold the level. Derived Chainlink alignment is informational only; disagreement or an unavailable oracle stream cannot veto entries. Official settlement is unchanged. No estimated win probability is manufactured.</p>
 <p>Fixed target: 50 shares. One IOC request per window, including partial or cancelled requests; no recovery scaling, box pauses or ten-window adaptation. Execution needs a post-latency exchange book after at least 500 ms. Official entry fee schedule required; spread ≤ $0.03 and all-in ask cost ≤ $0.65/share. Visible depth or cash can reduce the fill; unfilled remainder is cancelled.</p>
 <p class="warn">Existing exit assumptions retained: fresh bid ≥ $0.99 credits a synthetic $1/share without exit fees or depth simulation—not an executable $1 sale. Bid ≤ $0.01 starts liquidation against actual visible bid depth; no additional exit fee is debited. Any remaining shares wait for official resolution. No model/fractal reversal exits.</p>
 <p class="warn">Paper trading only. This strategy has not demonstrated a profitable edge. No guaranteed fills, outcomes or returns.</p>
@@ -116,10 +121,17 @@ function render(s){
  text('legacyNote',reset?'Previous history was archived. These totals contain only trades since the requested reset.':'Legacy trades remain in account totals and are labelled separately from the new fractal strategy.');
  text('reference',money(f.reference?.start===r.market?.start?f.reference?.price:null));
  text('twap',money(s.referenceAlignment?.ready?s.referenceAlignment.estimatedTwap:null));
- text('alignment',s.referenceAlignment?.reason||f.referenceError||'Waiting for reference alignment data.');
+ text('alignment','INFORMATIONAL — '+(s.referenceAlignment?.reason||f.referenceError||'Waiting for reference alignment data.'));
+ const diag=s.entryDiagnostics||{};
+ text('entryBlock',`${d.code||d.action||'WAITING'}: ${d.reason||'Waiting for a signal.'}`);
+ const oracle=f.chainlink,oracleLive=oracle?.dataStatus==='LIVE';
+ text('oracleAdvisory',`Chainlink ${oracleLive?'LIVE':'STALE / UNAVAILABLE'} — informational; does NOT block entries.${num(oracle?.ageMs)?' Last sample '+Math.max(0,Math.floor(oracle.ageMs/1000))+'s ago.':''}${num(oracle?.nextRetryAt)?' Retry '+time(oracle.nextRetryAt)+'.':''}`);
+ $('rejectionCounts').innerHTML=Object.entries(diag.counts||{}).map(([code,n])=>`<span class="badge" style="display:inline-block;margin:3px">${esc(code)}: ${Number(n)}</span>`).join('')||'No rejected technical setups recorded since diagnostics started.';
+ $('recentRejections').innerHTML=(diag.recent||[]).slice(0,5).map(x=>`<div class="signal">${time(x.at)} · ${esc(x.side)} ${esc(x.setup)} · <b>${esc(x.code)}</b><br>${esc(x.reason)}</div>`).join('');
+ text('diagnosticSince',`Counting since ${time(diag.since)}. Each technical setup is counted once per rejection reason, not once per price update. Earlier missed trades cannot be attributed retrospectively.`);
  for(const side of ['UP','DOWN']){const q=r.quotes?.[side],fresh=q&&s.now-q.updatedAt<=3000; text(side==='UP'?'upBook':'downBook',fresh?`${px(q.bestBid)} / ${px(q.bestAsk)}`:'Stale / waiting');}
  text('feeds',`BTC 1m WS ${f.status||'WAITING'} · CLOB ${s.marketStream?.status||'WAITING'} · Chainlink ${f.chainlink?.status||'WAITING'}${f.historyError?' · history retrying':''}`);
- text('updated',`Updated ${time(s.now)}`);text('strategy',s.strategy?.id||'—');
+ text('updated',`Updated ${time(s.now)}`);text('strategy',(s.strategy?.id||'—')+' · '+(s.strategy?.entryGateRevision||''));
  $('fractalList').innerHTML=(f.fractals||[]).slice(-4).reverse().map(x=>`<div class="signal"><b style="color:${x.type==='HIGH'?'var(--high)':'var(--low)'}">${esc(x.type)} ${money(x.price)}</b><br>Middle candle ${time(x.time)} · confirmed ${time(x.confirmedAt)}</div>`).join('')||'No confirmed fractals yet.';
  $('positions').innerHTML=(a.positions||[]).map(p=>`<tr><td>${strategyName(p)} / ${esc(p.side)}</td><td>${Number(p.shares).toFixed(2)}</td><td>${px(p.entryPrice)}</td><td>${px(p.mark?.bid)}</td><td>${esc(p.status)}</td></tr>`).join('')||'<tr><td colspan="5" class="muted">No open positions</td></tr>';
  const hist=(a.history||[]).slice(0,25);

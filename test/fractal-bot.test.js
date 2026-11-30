@@ -28,11 +28,46 @@ test('unaffordable or excessively expensive post-latency books cancel rather tha
   f.b.consider('5m',f.now());assert.equal(f.r.pending,null);assert.equal(f.a.positions.length,0);
   f.books(.5);f.b.consider('5m',f.now());assert.equal(f.a.positions.length,0);
 });
-test('changed live structure or reference alignment cancels the pending request',()=>{
-  for(const change of [f=>{f.feed.lastTick.price=100;},f=>{f.feed.alignment=()=>({ready:true,aligned:false});}]){
+test('changed live structure, stale prices or a disconnected BTC feed cancels the pending request',()=>{
+  for(const change of [f=>{f.feed.lastTick.price=100;},f=>{f.feed.lastTick.at-=6000;},
+    f=>{f.feed.klineStatus='DISCONNECTED';},f=>{f.feed.lastTick.at+=1000;}]){
     const f=fixture();f.b.consider('5m',f.now());f.advance(500);f.books();change(f);
     f.b.consider('5m',f.now());assert.equal(f.a.positions.length,0);assert.equal(f.r.pending,null);
   }
+});
+for(const side of ['UP','DOWN'])for(const oracle of ['UNAVAILABLE','DISAGREES','THROWS']){
+  test(`${side} can fill with Chainlink ${oracle}, but only after normal signal and execution checks`,()=>{
+    const f=fixture(side);
+    f.feed.alignment=()=>{if(oracle==='THROWS')throw Error('Provider offline');
+      return oracle==='UNAVAILABLE'?{ready:false,reason:'No live oracle data'}:{ready:true,aligned:false};};
+    f.buy();assert.equal(f.a.positions.length,1);assert.equal(f.a.positions[0].side,side);
+    assert.equal(f.a.positions[0].shares,50);assert.equal(f.b.entryOrders[0].actualLatencyMs,500);
+    assert.equal(f.b.snapshot().referenceAlignment.blocksEntries,false);
+    assert.equal(STRATEGY.referenceAlignmentRequired,false);
+  });
+}
+test('distinct block codes explain fees, spread, cost, cash, depth and stale book failures',()=>{
+  const scenarios=[
+    ['UNKNOWN_FEES',f=>{delete f.r.market.feeSchedule;}],
+    ['WIDE_SPREAD',f=>{f.r.quotes.UP.bestBid=.4;f.r.quotes.UP.bids=[{price:.4,size:100}];}],
+    ['ENTRY_COST',f=>f.books(.8)],
+    ['INSUFFICIENT_CASH',f=>{f.a.cash=1;}],
+    ['INSUFFICIENT_DEPTH',f=>f.books(.5,1)],
+    ['STALE_BOOK',f=>{f.r.quotes.UP.updatedAt-=4000;}]];
+  for(const [code,change] of scenarios){
+    const f=fixture();f.feed.alignment=()=>({ready:false});change(f);
+    for(let i=0;i<10;i++)f.b.consider('5m',f.now());
+    assert.equal(f.r.decision.code,code);assert.equal(f.b.entryDiagnostics.counts[code],1);
+    assert.equal(f.a.positions.length,0);assert.equal(f.b.entryOrders.length,0);
+  }
+});
+test('signal rejection counters persist and deduplicate across restarts without resetting the ledger',async()=>{
+  const f=fixture();f.books(.8);f.b.consider('5m',f.now());
+  let saved;f.b.ledgerStore={async save(x){saved=x;}};await f.b.flushLedger();
+  const b=new FractalBot({now:f.now,feed:f.feed});b.restoreLedger(saved);
+  b.records['5m'].market=f.r.market;b.records['5m'].quotes=f.r.quotes;b.consider('5m',f.now());
+  assert.equal(b.entryDiagnostics.counts.ENTRY_COST,1);assert.equal(b.entryDiagnostics.recent.length,1);
+  assert.equal(b.accounts['5m'].cash,1500);assert.equal(b.signalLog.length,1);
 });
 test('first 30 seconds, after 195 seconds, stale signals and unknown fees skip',()=>{
   for(const change of [f=>f.at(START+29000),f=>f.at(START+196000),

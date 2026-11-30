@@ -5,10 +5,72 @@ class FractalFeed extends ProbabilityFeed{
   constructor(options={}){
     super(options);this.candles=[];this.klineStatus='WAITING';this.klineError=null;
     this.klineSocket=null;this.lastTick=null;this.nextCandles=0;
+    this.chainlinkOpenedAt=null;this.chainlinkConnectionAt=null;this.chainlinkReceivedAt=null;
+    this.chainlinkRetryAttempts=0;this.chainlinkNextRetryAt=null;
   }
   start(){super.start();this.connectKlines();}
   stop(){super.stop();clearTimeout(this.klineRetry);clearInterval(this.klineWatch);
-    this.klineSocket?.close();this.klineSocket=null;}
+    this.klineSocket?.close();this.klineSocket=null;this.chainlinkNextRetryAt=null;}
+  // Recovery is measured against THIS connection, never an old price left by
+  // a previous socket. A silent provider remains an explicit advisory, not an entry veto.
+  connect(){
+    if(this.closed)return;
+    clearTimeout(this.reconnect);clearInterval(this.ping);
+    const previous=this.socket;this.socket=null;try{previous?.close();}catch{}
+    this.chainlinkConnectionAt=this.now();this.chainlinkOpenedAt=null;this.chainlinkReceivedAt=null;
+    this.chainlinkNextRetryAt=null;this.socketStatus='CONNECTING';
+    let ws;
+    try{ws=this.socket=new this.WebSocket('wss://ws-live-data.polymarket.com');}
+    catch(e){this.socketError=e.message;this.socketStatus='DISCONNECTED';this.retry();return;}
+    this.ping=setInterval(()=>this.chainlinkHeartbeat(ws),5000);this.ping.unref?.();
+    ws.addEventListener('open',()=>{
+      if(this.closed||ws!==this.socket)return;
+      this.socketStatus='CONNECTED';this.chainlinkOpenedAt=this.now();
+      try{ws.send(JSON.stringify({action:'subscribe',subscriptions:[
+        {topic:'crypto_prices_chainlink',type:'*',filters:JSON.stringify({symbol:'btc/usd'})}]}));}
+      catch(e){this.disconnectChainlink(ws,e.message);}
+    });
+    ws.addEventListener('message',e=>{
+      if(this.closed||ws!==this.socket)return;
+      try{
+        const before=this.chainlink.at(-1)?.at??-Infinity;
+        this.ingest(JSON.parse(String(e.data)));
+        const at=this.chainlink.at(-1)?.at;
+        if(Number.isFinite(at)&&at>before&&at<=this.now()&&this.now()-at<=3000){
+          this.chainlinkReceivedAt=this.now();this.chainlinkRetryAttempts=0;this.socketError=null;
+        }
+      }catch{} // Heartbeat/non-price frames are not fabricated into samples.
+    });
+    ws.addEventListener('error',()=>this.disconnectChainlink(ws,'Chainlink WebSocket connection error'));
+    ws.addEventListener('close',()=>this.disconnectChainlink(ws,'Chainlink connection closed; retry scheduled.'));
+  }
+  chainlinkHeartbeat(ws){
+    if(this.closed||ws!==this.socket)return;
+    const now=this.now();
+    if(this.chainlinkOpenedAt===null){
+      if(now-this.chainlinkConnectionAt>=20000)this.disconnectChainlink(ws,'Chainlink connection handshake timed out.');
+      return;
+    }
+    const limit=this.chainlinkReceivedAt===null?60000:20000;
+    if(now-(this.chainlinkReceivedAt??this.chainlinkOpenedAt)>=limit){
+      this.disconnectChainlink(ws,'Chainlink price stream is silent or stale; retrying with backoff.');return;
+    }
+    try{if(ws.readyState===1)ws.send('PING');}
+    catch(e){this.disconnectChainlink(ws,e.message);}
+  }
+  disconnectChainlink(ws,reason){
+    if(ws!==this.socket)return;
+    this.socket=null;clearInterval(this.ping);this.socketStatus='DISCONNECTED';this.socketError=reason;
+    try{ws.close();}catch{}
+    this.retry();
+  }
+  retry(){
+    if(this.closed)return;
+    clearTimeout(this.reconnect);
+    const delay=Math.min(30000,2000*2**Math.min(this.chainlinkRetryAttempts++,4));
+    this.chainlinkNextRetryAt=this.now()+delay;
+    this.reconnect=setTimeout(()=>this.connect(),delay);this.reconnect.unref?.();
+  }
   merge(candle){
     if(!Selector.valid(candle)||candle.openTime>this.now())return false;
     const previous=this.candles.find(c=>c.openTime===candle.openTime);
@@ -76,10 +138,13 @@ class FractalFeed extends ProbabilityFeed{
       reason:'Alignment uses a derived trailing 60-second Chainlink estimate, not a verified official current TWAP or a win probability.'};
   }
   snapshot(){
+    const latest=this.chainlink.at(-1)||null,age=latest?this.now()-latest.at:null;
     return {interval:'1m',source:'Binance BTCUSDT',status:this.klineStatus,error:this.klineError,
       historyError:this.historyError,lastTick:this.lastTick,candles:this.candles.slice(-120),
       fractals:Selector.fractals(this.candles,this.now()),reference:this.reference,referenceError:this.referenceError,
-      chainlink:{status:this.socketStatus,latest:this.chainlink.at(-1)||null,error:this.socketError}};
+      chainlink:{status:this.socketStatus,latest,error:this.socketError,dataStatus:age!==null&&age>=0&&age<=3000?'LIVE':'STALE',
+        ageMs:age,informational:true,blocksEntries:false,retryAttempts:this.chainlinkRetryAttempts,
+        nextRetryAt:this.chainlinkNextRetryAt,bootstrapGraceMs:60000}};
   }
 }
 module.exports=FractalFeed;
