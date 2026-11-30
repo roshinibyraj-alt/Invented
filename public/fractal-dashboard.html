@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>BTC · One-minute fractal lab</title>
+<style>
+:root{color-scheme:dark;--bg:#000;--card:#11151b;--line:#29313d;--text:#ecf0f6;--muted:#a3adbb;--up:#88C3A3;--down:#F59A98;--high:#DD83C9;--low:#61A9BD}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:14px system-ui,-apple-system,sans-serif;line-height:1.5}
+main{max-width:1120px;margin:auto;padding:22px 16px 40px}h1{font-size:27px;letter-spacing:-1px;margin:4px 0}h2{font-size:16px;margin:0 0 12px}
+p{margin:8px 0}.muted,small{color:var(--muted)}.top,.row,.legend{display:flex;gap:12px;justify-content:space-between;align-items:center;flex-wrap:wrap}
+.eyebrow{font-size:11px;letter-spacing:1.7px;color:var(--low);text-transform:uppercase}.badge{font-size:11px;border:1px solid var(--line);padding:5px 9px;border-radius:6px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:18px;margin-top:14px;min-width:0}
+.decision{display:grid;grid-template-columns:140px 1fr;gap:20px;align-items:center}.direction{font-size:40px;font-weight:800;letter-spacing:-1px}
+.up{color:var(--up)}.down{color:var(--down)}.stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px}.stat small{display:block;font-size:11px;text-transform:uppercase;letter-spacing:.6px}.stat strong{display:block;font-size:21px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.details{font-size:12px;color:var(--muted)}.legend{justify-content:flex-start;font-size:11px;margin:10px 0}.legend span{white-space:nowrap}
+svg{width:100%;height:320px;display:block;overflow:hidden}.chartwrap{min-width:0}select{background:#181f29;border:1px solid var(--line);color:var(--text);padding:6px;border-radius:5px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:14px}.grid .card{height:calc(100% - 14px)}.scroll{overflow-x:auto;max-width:100%}
+table{border-collapse:collapse;width:100%;font-size:12px;white-space:nowrap}th,td{text-align:left;padding:9px 10px;border-bottom:1px solid var(--line)}th{color:var(--muted);font-weight:500}td:first-child,th:first-child{padding-left:0}
+.signal{border-bottom:1px solid var(--line);padding:8px 0;font-size:12px}.signal:last-child{border:0}.warn{color:#EDED96}.error{display:none;padding:10px;border:1px solid var(--down);margin-top:12px;border-radius:6px}
+summary{cursor:pointer;font-weight:600}a{color:var(--low)}#windowTitle{overflow-wrap:anywhere}
+@media(max-width:650px){main{padding:16px 10px 30px}.card{padding:13px}.stats{grid-template-columns:1fr 1fr;gap:12px}.grid{grid-template-columns:1fr;gap:0}.decision{grid-template-columns:85px 1fr;gap:12px}.direction{font-size:30px}h1{font-size:23px}.stat strong{font-size:19px}}
+</style>
+</head>
+<body><main>
+<header class="top"><div><div class="eyebrow">Paper only · BTC five-minute windows</div><h1>One-minute fractal lab</h1><div class="muted">Confirmed structure. UP, DOWN or SKIP.</div></div><span class="badge" id="status">CONNECTING</span></header>
+<div id="error" class="error" role="alert"></div>
+<section class="card decision"><div><small id="actionLabel">BOT ACTION</small><div id="action" class="direction">—</div></div><div><strong id="reason">Loading market and indicator…</strong><div class="details" id="setup">No calibrated win probability is claimed.</div><div class="details" id="windowTitle"></div></div></section>
+<section class="card chartwrap">
+<div class="row"><h2>BTCUSDT · 1-minute candles</h2><label class="details">View <select id="bars" aria-label="Visible candles"><option value="30">30 minutes</option><option value="60">60 minutes</option><option value="90">90 minutes</option></select></label></div>
+<div class="legend"><span style="color:var(--high)">▼ Confirmed fractal high</span><span style="color:var(--low)">▲ Confirmed fractal low</span><span>U / D = technical setup</span><span style="color:var(--up)">E = actual paper entry</span></div>
+<svg id="btcChart" role="img" aria-label="BTC one-minute candlestick chart with confirmed Williams fractals and paper entries"></svg>
+<p class="details">Fractal arrows mark the middle candle, but become known only after two later candles close. Hover for confirmation times. The outlined last candle may still be forming. Shading marks the current five-minute window. Times use your local timezone.</p>
+<div class="row details"><span id="feeds">Waiting for feeds…</span><span id="updated">—</span></div>
+</section>
+<section class="card"><h2>Paper account · history retained</h2><div class="stats">
+<div class="stat"><small>Available cash</small><strong id="cash">—</strong></div><div class="stat"><small>Live equity</small><strong id="equity">—</strong></div>
+<div class="stat"><small>All-history realized P&amp;L</small><strong id="pnl">—</strong></div><div class="stat"><small>Fractal strategy P&amp;L</small><strong id="newPnl">—</strong></div>
+</div><p class="details" id="historyStatus"></p></section>
+<div class="grid">
+<section class="card"><h2>Reference &amp; entry checks</h2><div class="stats" style="grid-template-columns:1fr 1fr">
+<div class="stat"><small>Official price to beat</small><strong id="reference">—</strong></div><div class="stat"><small>Derived 60s TWAP estimate</small><strong id="twap">—</strong></div>
+<div class="stat"><small>UP bid / ask</small><strong id="upBook">—</strong></div><div class="stat"><small>DOWN bid / ask</small><strong id="downBook">—</strong></div>
+</div><p class="details">Reference values are BTC/USD; the candle chart is BTCUSDT. The derived Chainlink average is an estimate, not the verified official current TWAP. Missing or stale data blocks entries.</p><p class="details" id="alignment"></p></section>
+<section class="card"><h2>Latest confirmed fractals</h2><div id="fractalList" class="details">Waiting for completed candles…</div><p class="details">A high arrow is a resistance marker, not automatically “buy UP.” Equal highs/lows do not qualify under the strict five-candle rule.</p></section>
+</div>
+<section class="card"><h2>Open positions</h2><div class="scroll"><table><thead><tr><th>Strategy / side</th><th>Shares</th><th>Entry</th><th>Live bid</th><th>Status</th></tr></thead><tbody id="positions"></tbody></table></div></section>
+<section class="card"><div class="row"><h2>Recent closed trades</h2><small id="historyCount"></small></div><div class="scroll"><table><thead><tr><th>Closed</th><th>Strategy / side</th><th>Shares</th><th>Entry</th><th>Exit</th><th>Net P&amp;L</th></tr></thead><tbody id="history"></tbody></table></div><p class="details">Legacy trades remain in account totals and are labelled separately from the new fractal strategy.</p></section>
+<section class="card"><details><summary>Exact strategy &amp; accounting rules</summary>
+<p>Only completed one-minute candles confirm five-bar Williams fractals: two lower highs on either side of a high, or two higher lows on either side of a low. Levels carry across market boundaries, expire after 15 minutes, and must already be confirmed before the trigger candle begins.</p>
+<p>Trending regime: EMA9/EMA21 separation exceeds 0.15 ATR14. Trade a same-direction buffered breakout or a breakout/retest within three candles. Ranging regime: use a failed breakout that sweeps a confirmed level and closes back through it. Buffer: max($2, 0.10 ATR14). Opposing signals skip.</p>
+<p>Entry: 30–195 seconds into the window, signal at most 20 seconds old and no older than this window; live BTC must still hold the level. A derived Chainlink 60-second estimate must agree with the direction versus the official opening reference by the buffer. No estimated win probability is manufactured.</p>
+<p>Fixed target: 50 shares. One IOC request per window, including partial or cancelled requests; no recovery scaling, box pauses or ten-window adaptation. Execution needs a post-latency exchange book after at least 500 ms. Official entry fee schedule required; spread ≤ $0.03 and all-in ask cost ≤ $0.65/share. Visible depth or cash can reduce the fill; unfilled remainder is cancelled.</p>
+<p class="warn">Existing exit assumptions retained: fresh bid ≥ $0.99 credits a synthetic $1/share without exit fees or depth simulation—not an executable $1 sale. Bid ≤ $0.01 starts liquidation against actual visible bid depth; no additional exit fee is debited. Any remaining shares wait for official resolution. No model/fractal reversal exits.</p>
+<p class="warn">Paper trading only. This strategy has not demonstrated a profitable edge. No guaranteed fills, outcomes or returns.</p>
+</details></section>
+<footer class="details" style="margin-top:18px">Strategy: <span id="strategy">—</span> · <a href="/api/state">Live state</a></footer>
+</main>
+<script>
+'use strict';
+const $=id=>document.getElementById(id),num=v=>typeof v==='number'&&Number.isFinite(v);
+const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const money=v=>num(v)?new Intl.NumberFormat(undefined,{style:'currency',currency:'USD'}).format(v):'Unavailable';
+const px=v=>num(v)?'$'+v.toFixed(3):'—';
+const time=v=>num(v)?new Date(v).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit',second:'2-digit'}):'—';
+const text=(id,value)=>{$(id).textContent=String(value);};
+const strategyName=p=>p.strategyId==='invented-btc5m-fractal1m-v11'?'Fractal':'Legacy';
+let current=null,busy=false;
+function draw(s){
+ const all=(s.chart?.candles||[]).filter(c=>[c.openTime,c.open,c.high,c.low,c.close].every(num));
+ const c=all.slice(-Number($('bars').value)),svg=$('btcChart');
+ if(!c.length){svg.innerHTML='<text x="20" y="80" fill="#a3adbb">Waiting for one-minute candle history…</text>';return;}
+ const w=Math.max(340,svg.clientWidth||800),h=320,L=65,R=12,T=25,B=30;
+ svg.setAttribute('viewBox',`0 0 ${w} ${h}`);
+ // Keep the current minute on the time axis even while its first kline is in
+ // flight; entries after a minute close must remain visible without inventing OHLC.
+ const x0=c[0].openTime,x1=Math.max(c.at(-1).openTime+60000,Math.floor(s.now/60000)*60000+60000);
+ let lo=Math.min(...c.map(x=>x.low)),hi=Math.max(...c.map(x=>x.high));
+ const pad=Math.max(2,(hi-lo)*.15);lo-=pad;hi+=pad;
+ const X=t=>L+(t-x0)/(x1-x0)*(w-L-R),Y=v=>T+(hi-v)/(hi-lo)*(h-T-B);
+ const width=Math.max(2,(w-L-R)/c.length*.60);
+ let body='';
+ const m=s.markets?.['5m']?.market;
+ if(m){const a=Math.max(x0,m.start),b=Math.min(x1,m.end);if(b>a)body+=`<rect data-window x="${X(a)}" y="${T}" width="${X(b)-X(a)}" height="${h-T-B}" fill="#1c2632"/>`;}
+ for(let i=0;i<4;i++){const v=lo+(hi-lo)*i/3,y=Y(v);body+=`<line x1="${L}" x2="${w-R}" y1="${y}" y2="${y}" stroke="#29313d"/><text x="${L-5}" y="${y+4}" text-anchor="end" fill="#a3adbb" font-size="10">${v.toFixed(1)}</text>`;}
+ for(const p of c){const x=X(p.openTime+30000),color=p.close>=p.open?'#88C3A3':'#F59A98';
+   const title=`${time(p.openTime)} · O ${p.open} H ${p.high} L ${p.low} C ${p.close}${p.closed?' · CLOSED':' · FORMING'}`;
+   body+=`<g data-candle="${p.openTime}"><title>${esc(title)}</title><line x1="${x}" x2="${x}" y1="${Y(p.high)}" y2="${Y(p.low)}" stroke="${color}"/><rect x="${x-width/2}" y="${Math.min(Y(p.open),Y(p.close))}" width="${width}" height="${Math.max(1,Math.abs(Y(p.open)-Y(p.close)))}" fill="${p.closed?color:'#11151b'}" stroke="${color}"/></g>`;
+ }
+ const fs=(s.chart?.fractals||[]).filter(f=>f.time>=x0&&f.time<x1&&f.confirmedAt<=s.now&&num(f.price));
+ for(const f of fs){const x=X(f.time+30000),y=Y(f.price)+(f.type==='HIGH'?-7:7),d=f.type==='HIGH'?-1:1;
+   body+=`<path data-fractal="${f.type}" d="M${x} ${y} L${x-4} ${y+7*d} L${x+4} ${y+7*d}Z" fill="${f.type==='HIGH'?'#DD83C9':'#61A9BD'}"><title>${f.type} ${f.price.toFixed(2)} · center ${time(f.time)} · confirmed ${time(f.confirmedAt)}</title></path>`;
+ }
+ for(const sig of (s.signals||[]).filter(p=>p.at>=x0&&p.at<x1&&num(p.price))){const x=X(sig.at),y=Y(sig.price);
+   body+=`<text data-signal="${esc(sig.side)}" x="${x}" y="${Math.max(T+12,y-14)}" fill="#EDED96" text-anchor="middle" font-size="11"><title>${esc(sig.setup)} ${esc(sig.side)} · known ${time(sig.at)}</title>${sig.side==='UP'?'U':'D'}</text>`;}
+ for(const o of(s.orders||[]).filter(p=>num(p.executedAt)&&p.executedAt>=x0&&p.executedAt<x1&&p.filledShares>0&&num(p.spotAtEntry))){
+   body+=`<text data-entry x="${X(o.executedAt)}" y="${Math.min(h-B,Y(o.spotAtEntry)+17)}" fill="#88C3A3" text-anchor="middle" font-size="12"><title>Actual ${esc(o.side)} paper entry · ${time(o.executedAt)} · ${o.filledShares} shares</title>E</text>`;}
+ for(let i=0;i<4;i++){const t=x0+(x1-x0)*i/3;body+=`<text x="${X(t)}" y="${h-8}" text-anchor="${i===0?'start':i===3?'end':'middle'}" fill="#a3adbb" font-size="10">${esc(new Date(t).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'}))}</text>`;}
+ svg.innerHTML=body;
+}
+function render(s){
+ current=s;const a=s.accounts?.['5m']||{},r=s.markets?.['5m']||{},d=r.decision||{},f=s.chart||{};
+ const heldSide=a.positions?.find(p=>p.windowStart===r.market?.start)?.side;
+ const activeSide=d.side||(['PENDING','BOUGHT'].includes(d.action)?r.fractalSignal?.side:null)
+   ||(d.action==='HOLD'?heldSide:null);
+ const displayAction=['BOUGHT','PENDING','SOLD','HOLD'].includes(d.action)&&activeSide?activeSide:(d.action||'SKIP');
+ text('status',s.status||'WAITING');text('action',displayAction);text('actionLabel','BOT ACTION · '+(d.action||'SKIP'));
+ $('action').className='direction '+(d.side==='UP'||d.action==='UP'?'up':d.side==='DOWN'||d.action==='DOWN'?'down':'');
+ text('reason',d.reason||r.status||'Waiting for confirmed data.');
+ text('setup',r.fractalSignal?.setup?`${r.fractalSignal.setup} · ${r.fractalSignal.regime} · confirmed ${time(r.fractalSignal.at)}`:'No fresh qualified fractal setup.');
+ text('windowTitle',r.market?`${r.market.title} · ${Math.max(0,Math.ceil((r.market.end-s.now)/1000))}s left`:'Discovering current five-minute market…');
+ text('cash',money(a.cash));text('equity',money(a.equity));text('pnl',money(a.realizedPnl));text('newPnl',money(s.newStrategy?.realizedPnl));
+ $('pnl').className=(a.realizedPnl||0)<0?'down':'up';$('newPnl').className=(s.newStrategy?.realizedPnl||0)<0?'down':'up';
+ text('historyStatus',`${a.totalClosed||0} total closed trades · ${a.positions?.length||0} open · ${s.newStrategy?.closed||0} fractal closes. ${s.strategyMigration?'Previous ledger preserved during strategy replacement.':'No history reset requested.'} Persistence: ${s.persistence?.error||'OK'}.`);
+ text('reference',money(f.reference?.start===r.market?.start?f.reference?.price:null));
+ text('twap',money(s.referenceAlignment?.ready?s.referenceAlignment.estimatedTwap:null));
+ text('alignment',s.referenceAlignment?.reason||f.referenceError||'Waiting for reference alignment data.');
+ for(const side of ['UP','DOWN']){const q=r.quotes?.[side],fresh=q&&s.now-q.updatedAt<=3000; text(side==='UP'?'upBook':'downBook',fresh?`${px(q.bestBid)} / ${px(q.bestAsk)}`:'Stale / waiting');}
+ text('feeds',`BTC 1m WS ${f.status||'WAITING'} · CLOB ${s.marketStream?.status||'WAITING'} · Chainlink ${f.chainlink?.status||'WAITING'}${f.historyError?' · history retrying':''}`);
+ text('updated',`Updated ${time(s.now)}`);text('strategy',s.strategy?.id||'—');
+ $('fractalList').innerHTML=(f.fractals||[]).slice(-4).reverse().map(x=>`<div class="signal"><b style="color:${x.type==='HIGH'?'var(--high)':'var(--low)'}">${esc(x.type)} ${money(x.price)}</b><br>Middle candle ${time(x.time)} · confirmed ${time(x.confirmedAt)}</div>`).join('')||'No confirmed fractals yet.';
+ $('positions').innerHTML=(a.positions||[]).map(p=>`<tr><td>${strategyName(p)} / ${esc(p.side)}</td><td>${Number(p.shares).toFixed(2)}</td><td>${px(p.entryPrice)}</td><td>${px(p.mark?.bid)}</td><td>${esc(p.status)}</td></tr>`).join('')||'<tr><td colspan="5" class="muted">No open positions</td></tr>';
+ const hist=(a.history||[]).slice(0,25);
+ text('historyCount',`Showing ${hist.length} of ${a.totalClosed||0}`);
+ $('history').innerHTML=hist.map(p=>`<tr><td>${time(p.closedAt)}</td><td>${strategyName(p)} / ${esc(p.side)}</td><td>${Number(p.initialShares||p.shares).toFixed(2)}</td><td>${px(p.entryPrice)}</td><td>${esc(p.status)} ${px(p.exitPrice)}</td><td class="${p.pnl<0?'down':'up'}">${money(p.pnl)}</td></tr>`).join('')||'<tr><td colspan="6" class="muted">No closed trades</td></tr>';
+ draw(s);
+}
+async function load(){
+ if(busy)return;busy=true;
+ try{const response=await fetch('/api/state',{cache:'no-store',signal:AbortSignal.timeout(7000)});
+   if(!response.ok)throw Error(`State HTTP ${response.status}`);
+   render(await response.json());$('error').style.display='none';
+ }catch(e){$('error').style.display='block';text('error','Live dashboard connection interrupted: '+e.message);text('status','STALE');}
+ finally{busy=false;}
+}
+$('bars').addEventListener('change',()=>{if(current)draw(current);});
+window.addEventListener('resize',()=>{if(current)draw(current);});
+load();setInterval(load,2000);
+</script></body></html>

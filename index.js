@@ -7,6 +7,20 @@ async function restoreOrResetLedger(bot, savedLedger, strategyId) {
     await bot.flushLedger();
     return 'restored';
   }
+  if (strategyId === 'invented-btc5m-fractal1m-v11') {
+    if (savedLedger && savedStrategyId !== 'invented-btc5m-dual-box-taker-adaptive-v10') {
+      throw new Error('Unsupported prior ledger for fractal migration; refusing to reset history.');
+    }
+    if (savedLedger) {
+      if (!bot.ledgerStore?.archive) throw new Error('Cannot replace strategy without a backup of the preserved ledger.');
+      const archive = await bot.ledgerStore.archive(savedLedger);
+      bot.restoreLedger(savedLedger);
+      bot.strategyMigration.backupFile = require('node:path').basename(archive);
+      await bot.flushLedger();
+      return 'migrated';
+    }
+    return 'fresh';
+  }
   if (savedLedger && ['invented-btc5m-independent-phases-tpsl-v6', 'invented-btc5m-cheap-only-tpsl-v7']
     .includes(savedStrategyId) && strategyId === 'invented-btc5m-dual-box-maker-adaptive-v8') {
     if (!bot.ledgerStore?.archive) throw new Error('Cannot reset without archiving the prior paper ledger.');
@@ -50,7 +64,7 @@ async function main() {
     return;
   }
 
-  const { DualTakerBot: Bot } = require('./dual-taker-bot');
+  const { FractalBot: Bot } = require('./fractal-bot');
   const startServer = require('./server');
   const fs = require('node:fs');
   const path = require('node:path');
@@ -67,7 +81,7 @@ async function main() {
   bot.start();
   const server = startServer(bot, process.env.PORT || 3000);
 
-  console.log('MODE: PAPER ONLY -- BTC 5m dual window-opening taker boxes. Base 100 shares per active side at available asks after 500 ms latency, entry taker fees from market schedule. TP $0.99 bid credited at synthetic $1/share; SL $0.01 bid at available depth. Exit fees zero by user request. No maker rebates or live execution.');
+  console.log('MODE: PAPER ONLY -- confirmed one-minute Williams fractals select UP / DOWN / SKIP for BTC 5m. One 50-share IOC request per window after 500 ms latency; known entry fees, visible depth, spread/cost guards. Legacy paper history and positions preserved. Existing synthetic TP, depth-based SL and official settlement retained. No dual-box strategy or live execution.');
 
   let stopping = false;
   const shutdown = async () => {

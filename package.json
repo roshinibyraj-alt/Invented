@@ -1,12 +1,13 @@
 {
-  "name": "invented-btc-timed-threshold-paper-bot",
-  "version": "2.0.0",
+  "name": "invented-btc-fractal-paper-bot",
+  "version": "3.0.0",
   "private": true,
-  "description": "BTC 5m paper bot with scheduled fixed-size entries and strict token-price thresholds.",
+  "description": "BTC 5m paper bot with confirmed one-minute Williams fractals and a live candle dashboard.",
   "main": "index.js",
   "scripts": {
     "start": "node index.js",
-    "test": "node --test test/dual-taker.test.js test/dual-box.test.js test/dual-box-process.test.js test/probability.test.js test/probability-server.test.js test/wick-market-data.test.js test/market-stream.test.js test/paper-ledger-store.test.js"
+    "build": "npm test",
+    "test": "node --test test/fractal-selector.test.js test/fractal-feed.test.js test/fractal-bot.test.js test/dual-taker.test.js test/dual-box.test.js test/dual-box-process.test.js test/probability.test.js test/probability-server.test.js test/wick-market-data.test.js test/market-stream.test.js test/paper-ledger-store.test.js"
   },
   "engines": {
     "node": ">=22"

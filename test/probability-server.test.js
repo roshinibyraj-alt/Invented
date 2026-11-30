@@ -1,33 +1,32 @@
 'use strict';
 const test=require('node:test'),assert=require('node:assert/strict'),vm=require('node:vm');
-const {DualTakerBot:DualBoxBot,STRATEGY}=require('../dual-taker-bot');
+const {fixture}=require('./helpers/fractal-fixtures.cjs');
 const startServer=require('../server');
-test('live HTTP exposes dual-box state, health and black mobile dashboard',async t=>{
- const bot=new DualBoxBot({feed:{snapshot:()=>({})}});bot.status='RUNNING';
+test('live HTTP exposes fractal state, health and a black mobile dashboard with one-minute candles',async t=>{
+ const {b:bot}=fixture();bot.status='RUNNING';
  const server=startServer(bot,0);await new Promise(r=>server.once('listening',r));
  t.after(()=>new Promise(r=>server.close(r)));
  const url='http://127.0.0.1:'+server.address().port;
  assert.equal((await fetch(url+'/api/healthz')).status,200);
  const state=await(await fetch(url+'/api/state')).json();
- assert.equal(state.strategy.id,STRATEGY.id);
- assert.equal(state.strategy.profitTarget,300);
- assert.equal(state.boxes.UP.baseShares,100);assert.equal(state.boxes.DOWN.paused,false);
- assert.equal(state.boxes.UP.profitTarget,300);assert.equal(state.boxes.UP.profitTargetReached,false);
+ assert.equal(state.strategy.id,'invented-btc5m-fractal1m-v11');
+ assert.equal(state.strategy.interval,'1m');assert.equal(state.strategy.maxEntriesPerWindow,1);
+ assert.equal(state.boxes,undefined);
  const html=await(await fetch(url)).text();
- assert.match(html,/dual-box-taker-v10/);assert.match(html,/background:#000/);
- assert.ok(html.includes('cumulative net realized P&amp;L reaches $300'));
- assert.ok(html.includes('winner-block net profit ÷ 10'));
- assert.match(html,/viewport/);assert.match(html,/PAPER ONLY/);
- assert.ok(html.indexOf('id="boxes"')<html.indexOf('id="paper-account"'));
- const nodes=new Map();
- const context=vm.createContext({document:{getElementById:id=>{
-   if(!nodes.has(id))nodes.set(id,{innerHTML:'',textContent:'',style:{}});
+ assert.match(html,/One-minute fractal lab/);assert.match(html,/color-scheme:dark/);
+ assert.match(html,/id="btcChart"/);assert.match(html,/confirmedAt/);assert.match(html,/viewport/);
+ assert.match(html,/two later candles close/);assert.match(html,/synthetic \$1\/share/);
+ const nodes=new Map(),node=id=>{
+   if(!nodes.has(id))nodes.set(id,{innerHTML:'',textContent:'',style:{},clientWidth:390,
+     value:'30',setAttribute(){},addEventListener(){}});
    return nodes.get(id);
- }},fetch:async()=>({ok:true,json:async()=>state}),setTimeout(){},setInterval(){},Date,console});
+ };
+ const context=vm.createContext({document:{getElementById:node},window:{addEventListener(){}},
+   fetch:async()=>({ok:true,json:async()=>state}),AbortSignal,setInterval(){},Date,console});
  vm.runInContext(html.match(/<script>([\s\S]*?)<\/script>/)[1],context);
  await new Promise(r=>setImmediate(r));
- assert.match(nodes.get('boxes').innerHTML,/UP/);assert.match(nodes.get('boxes').innerHTML,/DOWN/);
- assert.match(nodes.get('account').innerHTML,/1,500/);
- assert.match(nodes.get('history').innerHTML,/No closed trades/);
+ assert.match(node('btcChart').innerHTML,/data-candle/);assert.match(node('btcChart').innerHTML,/data-fractal/);
+ assert.doesNotMatch(node('btcChart').innerHTML,/NaN|Infinity/);
+ assert.match(node('cash').textContent,/1,500/);assert.match(node('history').innerHTML,/No closed trades/);
  bot.status='ERROR';assert.equal((await fetch(url+'/api/healthz')).status,503);
 });

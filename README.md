@@ -1,4 +1,11 @@
-# BTC 5-minute timed-threshold paper bot
+# BTC 5-minute Williams-fractal paper bot
+
+**Current production entrypoint:** `FractalBot`, with a live one-minute candle
+and confirmed-fractal dashboard. See [FRACTAL_STRATEGY.md](FRACTAL_STRATEGY.md)
+for exact rules, data sources, cost guards and history-preserving migration.
+The older strategy notes below are historical and do not describe active entries.
+
+## Historical strategy notes (inactive)
 
 This is a paper-only strategy, not live trading.
 

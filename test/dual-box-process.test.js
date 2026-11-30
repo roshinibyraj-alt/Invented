@@ -2,11 +2,20 @@
 const test=require('node:test'),assert=require('node:assert/strict');
 const fs=require('node:fs'),os=require('node:os'),path=require('node:path'),net=require('node:net');
 const {spawn}=require('node:child_process');
-test('real process archives old ledger, starts new engine, and persists one-time reset',async t=>{
+test('real process backs up the dual-box ledger once and preserves history across fractal restarts',async t=>{
  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'dualbox-start-'));
  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
  const file=path.join(dir,'ledger.json');
- fs.writeFileSync(file,JSON.stringify({strategyId:'invented-btc5m-dual-box-maker-adaptive-v8',accounts:{}}));
+ const now=Date.now(),start=Math.floor(now/300000)*300000-300000;
+ const p={id:'legacy-trade-preserved',strategyId:'invented-btc5m-dual-box-taker-adaptive-v10',
+  side:'UP',windowStart:start,windowEnd:start+300000,timeframe:'5m',
+  shares:100,initialShares:100,cost:50,initialCost:50,entryPrice:.5,
+  entryFees:1.25,exitFees:0,fees:1.25,proceeds:100,payout:100,pnl:48.75,
+  feeRate:0,feeExponent:1,openedAt:start+1000,closedAt:now-1000,status:'TAKE_PROFIT'};
+ fs.writeFileSync(file,JSON.stringify({strategyId:p.strategyId,
+  ledgerReset:{at:1234},accounts:{'5m':{initialCapital:1500,cash:1548.75,
+   positions:[],history:[p],equityCurve:[]}}}));
+ for(let run=0;run<2;run++){
  const portServer=net.createServer();await new Promise(r=>portServer.listen(0,'127.0.0.1',r));
  const port=portServer.address().port;await new Promise(r=>portServer.close(r));
  const child=spawn(process.execPath,['index.js'],{cwd:path.join(__dirname,'..'),
@@ -20,12 +29,16 @@ test('real process archives old ledger, starts new engine, and persists one-time
   await new Promise(r=>setTimeout(r,50));
  }
  assert.ok(state,'HTTP startup timed out: '+output);
- assert.equal(state.strategy.id,'invented-btc5m-dual-box-taker-adaptive-v10');
- assert.equal(state.accounts['5m'].cash,1500);assert.equal(state.accounts['5m'].totalClosed,0);
+ assert.equal(state.strategy.id,'invented-btc5m-fractal1m-v11');
+ assert.equal(state.accounts['5m'].cash,1548.75);assert.equal(state.accounts['5m'].totalClosed,1);
+ assert.equal(state.accounts['5m'].history[0].id,'legacy-trade-preserved');
+ assert.equal(state.ledgerReset.at,1234);
  assert.equal(state.accounts['5m'].positions.length,0);
- assert.equal(state.boxes.UP.paused,false);assert.equal(state.boxes.DOWN.paused,false);
+ assert.equal(state.boxes,undefined);assert.equal(state.chart.interval,'1m');
+ assert.equal(state.strategyMigration.preservedClosed,1);
  assert.equal(fs.readdirSync(dir).filter(n=>n.includes('.archive-')).length,1);
  assert.equal(JSON.parse(fs.readFileSync(file)).strategyId,state.strategy.id);
  child.kill('SIGTERM');
  await new Promise(r=>child.once('exit',r));
+ }
 });
