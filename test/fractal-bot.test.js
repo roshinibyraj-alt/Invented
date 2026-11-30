@@ -23,9 +23,24 @@ test('partial IOC fills cancel the remainder and cannot add another fill this wi
   assert.equal(f.a.positions[0].shares,10);assert.equal(f.b.entryOrders[0].cancelledShares,40);
   f.advance(10);f.books(.5,100);f.b.consider('5m',f.now());assert.equal(f.a.positions[0].shares,10);
 });
-test('unaffordable or excessively expensive post-latency books cancel rather than waiting for a favorable price',()=>{
-  const f=fixture();f.b.consider('5m',f.now());f.advance(500);f.books(.8);
+test('first post-latency book fills at 99 cents when signal is valid; fees above $1 all-in still cancel',()=>{
+  const f=fixture();f.b.consider('5m',f.now());f.advance(500);f.books(.99);
+  f.b.consider('5m',f.now());assert.equal(f.a.positions.length,1);
+  assert.equal(f.a.positions[0].shares,50);assert.equal(f.a.positions[0].entryPrice,.99);
+  assert.ok(Math.abs(f.a.positions[0].entryFees-.02475)<1e-8);
+  assert.equal(f.a.cash,1450.47525);
+  assert.equal(STRATEGY.maxAllInPrice,1);
+});
+test('all-in price above the $1 settlement ceiling cancels instead of waiting for a favorable price',()=>{
+  const f=fixture();f.b.consider('5m',f.now());f.advance(500);
+  f.books(.5);f.r.market.feeSchedule={rate:1,exponent:0};
   f.b.consider('5m',f.now());assert.equal(f.r.pending,null);assert.equal(f.a.positions.length,0);
+  assert.equal(f.b.entryLocks[String(START)].status,'CANCELLED');
+  f.books(.5);f.b.consider('5m',f.now());assert.equal(f.a.positions.length,0);
+});
+test('unaffordable first post-latency book cancels rather than waiting for a favorable price',()=>{
+  const f=fixture();f.b.consider('5m',f.now());f.advance(500);f.books(.8);
+  f.a.cash=1;f.b.consider('5m',f.now());assert.equal(f.r.pending,null);assert.equal(f.a.positions.length,0);
   f.books(.5);f.b.consider('5m',f.now());assert.equal(f.a.positions.length,0);
 });
 test('changed live structure, stale prices or a disconnected BTC feed cancels the pending request',()=>{
@@ -50,7 +65,7 @@ test('distinct block codes explain fees, spread, cost, cash, depth and stale boo
   const scenarios=[
     ['UNKNOWN_FEES',f=>{delete f.r.market.feeSchedule;}],
     ['WIDE_SPREAD',f=>{f.r.quotes.UP.bestBid=.4;f.r.quotes.UP.bids=[{price:.4,size:100}];}],
-    ['ENTRY_COST',f=>f.books(.8)],
+    ['ENTRY_COST',f=>{f.r.market.feeSchedule={rate:1,exponent:0};}],
     ['INSUFFICIENT_CASH',f=>{f.a.cash=1;}],
     ['INSUFFICIENT_DEPTH',f=>f.books(.5,1)],
     ['STALE_BOOK',f=>{f.r.quotes.UP.updatedAt-=4000;}]];
@@ -62,7 +77,7 @@ test('distinct block codes explain fees, spread, cost, cash, depth and stale boo
   }
 });
 test('signal rejection counters persist and deduplicate across restarts without resetting the ledger',async()=>{
-  const f=fixture();f.books(.8);f.b.consider('5m',f.now());
+  const f=fixture();f.r.market.feeSchedule={rate:1,exponent:0};f.b.consider('5m',f.now());
   let saved;f.b.ledgerStore={async save(x){saved=x;}};await f.b.flushLedger();
   const b=new FractalBot({now:f.now,feed:f.feed});b.restoreLedger(saved);
   b.records['5m'].market=f.r.market;b.records['5m'].quotes=f.r.quotes;b.consider('5m',f.now());

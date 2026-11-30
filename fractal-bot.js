@@ -7,12 +7,12 @@ const Selector=require('./fractal-selector');
 const EPS=1e-6,LEGACY_ID='invented-btc5m-dual-box-taker-adaptive-v10';
 const STRATEGY=Object.freeze({id:'invented-btc5m-fractal1m-v11',version:11,
   name:'BTC 5m · Confirmed 1m Williams fractals',mode:'PAPER',
-  ...Selector.CONFIG,submissionLatencyMs:500,orderType:'TAKER_IOC',
+  ...Selector.CONFIG,submissionLatencyMs:500,orderType:'TAKER_IOC',maxAllInPrice:1,
   entryGateRevision:'optional-chainlink-v1',referenceAlignmentRequired:false,
   takeProfitBid:.99,takeProfitAccountingPrice:1,stopLossBid:.01,
   setups:['BREAKOUT','RETEST','FAILED_BREAKOUT'],
   selection:'EMA9/21 separation above 0.15 ATR selects trend breakout/retest; otherwise range failed-breakout. Strict five-bar fractals require two CLOSED right-hand candles. Conflicts or stale data skip.',
-  costGuard:'Maximum all-in entry cost $0.65/share and spread $0.03. These are cost limits, NOT a calibrated positive-edge estimate.',
+  costGuard:'Maximum all-in entry cost $1.00/share (the contract settlement ceiling) and spread $0.03. Fixed 50-share sizing caps entry spend at $50; this is NOT a calibrated positive-edge estimate.',
   exits:'Existing rules retained: bid >= .99 credits a synthetic $1/share; bid <= .01 sells actual visible bid depth, with no additional exit fee. Remaining shares await official resolution.',
   removed:'No dual-side opening orders, $300 box pauses, ten-window sizing reviews or recovery scaling.',
   warning:'Unproven paper-only rules. Chart: Binance BTCUSDT. Chainlink alignment is informational only and cannot veto entries. No calibrated win probability. Synthetic TP is not an executable $1 sale.'});
@@ -27,7 +27,7 @@ function planProblem(q,cash,m){
   if(q.bestAsk-q.bestBid>STRATEGY.maxSpread+EPS)return ['WIDE_SPREAD','Order-book spread exceeds 3 cents.'];
   const unit=p=>p+f.rate*(p*(1-p))**f.exponent;
   if(unit(q.bestAsk)>STRATEGY.maxAllInPrice+EPS)
-    return ['ENTRY_COST','All-in entry price, including fees, exceeds 65 cents per share.'];
+    return ['ENTRY_COST','All-in entry price, including fees, exceeds $1.00 per share.'];
   if(cash<5*unit(q.bestAsk)+.00001)return ['INSUFFICIENT_CASH','Cash cannot cover the minimum 5-share IOC fill including fees.'];
   return ['INSUFFICIENT_DEPTH','Not enough affordable visible ask depth for the minimum IOC fill.'];
 }

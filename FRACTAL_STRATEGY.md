@@ -41,7 +41,8 @@ Counters count each signal once per reason, not each WebSocket update, persist
 across restarts, and do not fabricate historical rejection reasons.
 
 Target 50 shares. No model-generated win probability or positive-edge claim.
-Spread <= $0.03; every fill's price plus known per-share entry fee <= $0.65.
+Spread <= $0.03; every fill's price plus known per-share entry fee <= $1.00,
+the contract settlement ceiling. Fixed sizing caps entry spend at $50.
 IOC execution waits >=500ms and requires an exchange book timestamp after that
 deadline. First executable post-delay book either fills eligible visible depth
 once or cancels; it cannot wait for a more favourable price. A missing post-delay
