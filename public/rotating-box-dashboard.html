@@ -1,0 +1,267 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#090b0e">
+  <title>Rotating Boxes · BTC 5m Paper Bot</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #090b0e; --panel: #11151a; --panel-2: #171c22; --line: #252c34;
+      --text: #f3f5f7; --muted: #9aa4af; --green: #48d597; --red: #ff727e;
+      --blue: #82b8ff; --amber: #f3c56a; --radius: 16px;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; background: var(--bg); color: var(--text);
+      font: 14px/1.45 ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    }
+    .shell { width: min(1100px, 100%); margin: 0 auto; padding: 22px 18px 48px; }
+    header { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; margin-bottom: 20px; }
+    h1 { margin: 0; font-size: clamp(22px, 5vw, 32px); letter-spacing: -.04em; }
+    h2 { margin: 0; font-size: 16px; letter-spacing: -.015em; }
+    h3 { margin: 0 0 12px; font-size: 14px; }
+    p { margin: 5px 0 0; }
+    .sub { color: var(--muted); font-size: 13px; }
+    .badge { flex: 0 0 auto; padding: 6px 10px; border: 1px solid #214b3a; border-radius: 999px; color: var(--green); background: #102019; font-size: 11px; font-weight: 750; letter-spacing: .08em; }
+    .grid { display: grid; gap: 14px; }
+    .boxes { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .metrics { grid-template-columns: repeat(4, minmax(0, 1fr)); margin: 14px 0; }
+    .two { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .card { min-width: 0; padding: 17px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); }
+    .box { position: relative; overflow: hidden; }
+    .box.up { border-top: 3px solid var(--green); }
+    .box.down { border-top: 3px solid var(--blue); }
+    .box-head, .row, .metric-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+    .box-title { display: flex; align-items: center; gap: 9px; }
+    .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--green); }
+    .down .dot { background: var(--blue); }
+    .trigger { margin-top: 14px; color: var(--muted); font-size: 12px; }
+    .trigger strong { color: var(--text); font-size: 25px; letter-spacing: -.04em; }
+    .kv { display: grid; grid-template-columns: 1fr auto; gap: 9px 12px; margin-top: 15px; padding-top: 13px; border-top: 1px solid var(--line); }
+    .kv span, .label { color: var(--muted); }
+    .kv strong { text-align: right; font-variant-numeric: tabular-nums; }
+    .metric { padding: 14px 15px; }
+    .metric .label { font-size: 11px; text-transform: uppercase; letter-spacing: .08em; }
+    .metric .value { margin-top: 7px; font-size: clamp(17px, 3vw, 23px); font-weight: 760; letter-spacing: -.04em; font-variant-numeric: tabular-nums; }
+    .good { color: var(--green); } .bad { color: var(--red); } .muted { color: var(--muted); }
+    .section { margin-top: 14px; }
+    .window-card { display: flex; flex-direction: column; gap: 12px; }
+    .window-top { display: flex; justify-content: space-between; gap: 12px; align-items: flex-start; }
+    .timer { color: var(--amber); font-size: 12px; font-weight: 750; white-space: nowrap; }
+    .quotes { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 10px; }
+    .quote { padding: 12px; background: var(--panel-2); border-radius: 12px; }
+    .quote .value { display: block; margin-top: 4px; font-size: 20px; font-weight: 760; font-variant-numeric: tabular-nums; }
+    .decision { padding: 12px; border: 1px solid var(--line); border-radius: 12px; color: var(--muted); background: #0d1014; }
+    .decision b { color: var(--text); }
+    .table-wrap { overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; font-size: 12px; white-space: nowrap; }
+    th, td { padding: 10px 8px; text-align: left; border-bottom: 1px solid var(--line); }
+    th { color: var(--muted); font-size: 10px; text-transform: uppercase; letter-spacing: .08em; font-weight: 650; }
+    tr:last-child td { border-bottom: 0; }
+    .empty { padding: 15px 0 3px; color: var(--muted); }
+    .rules { color: var(--muted); }
+    .rules ul { margin: 12px 0 0; padding-left: 18px; }
+    .rules li + li { margin-top: 7px; }
+    .reset { margin-top: 10px; color: #6f7a85; font-size: 10px; overflow-wrap: anywhere; }
+    footer { padding: 18px 2px 0; color: #737e89; font-size: 11px; }
+    @media (max-width: 700px) {
+      .shell { padding: 17px 12px 36px; }
+      header { align-items: center; margin-bottom: 15px; }
+      .boxes { gap: 9px; }
+      .metrics { grid-template-columns: repeat(2, minmax(0,1fr)); gap: 9px; }
+      .two { grid-template-columns: 1fr; }
+      .card { padding: 14px; border-radius: 14px; }
+      .box { padding: 13px; }
+      .trigger strong { font-size: 22px; }
+      .kv { gap: 8px; font-size: 12px; }
+      .metric { padding: 12px; }
+    }
+    @media (max-width: 360px) {
+      .badge { padding: 5px 7px; font-size: 9px; }
+      .box-head { align-items: flex-start; }
+      .box-title h2 { font-size: 14px; }
+      .trigger strong { font-size: 20px; }
+      .kv { font-size: 11px; }
+    }
+  </style>
+</head>
+<body>
+  <main class="shell">
+    <header>
+      <div>
+        <h1>Rotating boxes</h1>
+        <p class="sub">BTC 5-minute paper strategy · one box per window</p>
+      </div>
+      <span class="badge" id="status-badge">CONNECTING</span>
+    </header>
+
+    <section class="grid boxes" aria-label="UP and DOWN boxes">
+      <article class="card box up">
+        <div class="box-head">
+          <div class="box-title"><span class="dot"></span><h2>UP box</h2></div>
+          <span class="muted" id="up-count">0 trades</span>
+        </div>
+        <div class="trigger">BUY UP at or below<br><strong>$0.70</strong></div>
+        <div class="kv">
+          <span>Base order</span><strong>100 shares</strong>
+          <span>Profit waiting to use</span><strong id="up-pending">$0.00</strong>
+          <span>Next order value</span><strong id="up-budget">$70.00</strong>
+          <span>Box net P&amp;L</span><strong id="up-pnl">$0.00</strong>
+          <span>Last result</span><strong id="up-last">—</strong>
+        </div>
+      </article>
+      <article class="card box down">
+        <div class="box-head">
+          <div class="box-title"><span class="dot"></span><h2>DOWN box</h2></div>
+          <span class="muted" id="down-count">0 trades</span>
+        </div>
+        <div class="trigger">BUY DOWN at or below<br><strong>$0.30</strong></div>
+        <div class="kv">
+          <span>Base order</span><strong>100 shares</strong>
+          <span>Profit waiting to use</span><strong id="down-pending">$0.00</strong>
+          <span>Next order value</span><strong id="down-budget">$30.00</strong>
+          <span>Box net P&amp;L</span><strong id="down-pnl">$0.00</strong>
+          <span>Last result</span><strong id="down-last">—</strong>
+        </div>
+      </article>
+    </section>
+
+    <section class="grid metrics" aria-label="Paper account">
+      <article class="card metric"><div class="label">Paper equity</div><div class="value" id="equity">—</div></article>
+      <article class="card metric"><div class="label">Cash</div><div class="value" id="cash">—</div></article>
+      <article class="card metric"><div class="label">Realized P&amp;L</div><div class="value" id="realized">$0.00</div></article>
+      <article class="card metric"><div class="label">Open positions</div><div class="value" id="open-count">0</div></article>
+    </section>
+
+    <section class="card window-card section">
+      <div class="window-top">
+        <div><h2>Current window</h2><p class="sub" id="market-title">Waiting for market data</p></div>
+        <span class="timer" id="window-timer">—</span>
+      </div>
+      <div class="quotes">
+        <div class="quote"><span class="muted">UP ask</span><span class="value" id="up-ask">—</span></div>
+        <div class="quote"><span class="muted">DOWN ask</span><span class="value" id="down-ask">—</span></div>
+      </div>
+      <p class="sub">Next box in sequence: <strong id="next-box">Either box</strong></p>
+      <div class="decision" id="decision">Connecting to the paper bot…</div>
+    </section>
+
+    <section class="grid two section">
+      <article class="card">
+        <div class="row"><h2>Open position</h2><span class="muted" id="position-count">0</span></div>
+        <div class="table-wrap" id="positions"><p class="empty">No open positions.</p></div>
+      </article>
+      <article class="card rules">
+        <h2>How profit rolls over</h2>
+        <ul>
+          <li>Only one box can enter each 5-minute window. After a filled trade, the opposite box is next; if its price cap is not met, the bot waits.</li>
+          <li>UP's ask must be ≤ $0.70; DOWN's ask must be ≤ $0.30. Orders never pay above these prices.</li>
+          <li>Each order starts with a 100-share base. Net profit from an officially resolved win is added as order value to the opposite box.</li>
+          <li>Losses stay in that box's results; only positive net profit transfers. Unused transferred value remains queued.</li>
+          <li>Positions are held to official market resolution. The next box waits for the prior result so its profit budget is known; no fractal entry, take-profit, stop-loss or early exit is used.</li>
+          <li>Paper fills use fresh visible asks after 500 ms, actual fill prices and the market's fee schedule.</li>
+        </ul>
+      </article>
+    </section>
+
+    <section class="grid two section">
+      <article class="card">
+        <div class="row"><h2>Recent trades</h2><span class="muted" id="trade-count">0 settled</span></div>
+        <div class="table-wrap" id="trades"><p class="empty">No trades yet.</p></div>
+      </article>
+      <article class="card">
+        <div class="row"><h2>Profit transfers</h2><span class="muted">Net profit only</span></div>
+        <div class="table-wrap" id="transfers"><p class="empty">No profit transfers yet.</p></div>
+      </article>
+    </section>
+    <p class="reset" id="reset-marker"></p>
+    <footer>Paper simulation only. It does not place live orders. Price thresholds and historical paper results do not guarantee future outcomes.</footer>
+  </main>
+  <script>
+    const $ = id => document.getElementById(id);
+    const money = n => Number.isFinite(Number(n))
+      ? (Number(n) < 0 ? '-$' : '$') + Math.abs(Number(n)).toFixed(2) : '—';
+    const price = n => Number.isFinite(Number(n)) ? '$' + Number(n).toFixed(3) : '—';
+    const time = n => n ? new Date(n).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }) : '—';
+    const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c]));
+    const signed = n => `<span class="${Number(n) >= 0 ? 'good' : 'bad'}">${money(n)}</span>`;
+    function table(rows, headers, renderRow, empty) {
+      if (!rows?.length) return `<p class="empty">${empty}</p>`;
+      return `<table><thead><tr>${headers.map(h => `<th>${h}</th>`).join('')}</tr></thead><tbody>${rows.map(renderRow).join('')}</tbody></table>`;
+    }
+    function render(state) {
+      const strategy = state.strategy || {};
+      const account = state.account || state.accounts?.['5m'] || {};
+      const boxes = state.boxes || {};
+      const window = state.currentWindow;
+      const status = state.status || 'UNKNOWN';
+      $('status-badge').textContent = `${state.mode || 'PAPER'} · ${status}`;
+      $('status-badge').style.borderColor = status === 'RUNNING' ? '#214b3a' : '#604d27';
+      $('status-badge').style.color = status === 'RUNNING' ? 'var(--green)' : 'var(--amber)';
+      for (const side of ['UP', 'DOWN']) {
+        const key = side.toLowerCase(), box = boxes[side] || {};
+        const threshold = Number(strategy.entryPrices?.[side] ?? (side === 'UP' ? .70 : .30));
+        const pending = Number(box.pendingProfit || 0);
+        $(`${key}-pending`).textContent = money(pending);
+        $(`${key}-budget`).textContent = money(threshold * Number(box.baseShares || 100) + pending);
+        $(`${key}-pnl`).innerHTML = signed(box.realizedPnl || 0);
+        $(`${key}-count`).textContent = `${box.trades || 0} trades · ${box.wins || 0}W / ${box.losses || 0}L`;
+        const last = box.lastResult;
+        $(`${key}-last`).textContent = last ? `${last.outcome} ${money(last.pnl)}` : '—';
+      }
+      $('equity').textContent = money(account.equity);
+      $('cash').textContent = money(account.cash);
+      $('realized').innerHTML = signed(account.realizedPnl || 0);
+      $('open-count').textContent = String(account.positions?.length || 0);
+      $('position-count').textContent = `${account.positions?.length || 0} open`;
+      $('trade-count').textContent = `${account.totalClosed || account.history?.length || 0} settled`;
+
+      $('market-title').textContent = window?.title || 'Waiting for current market';
+      $('window-timer').textContent = window
+        ? `${Math.floor(window.secondsElapsed / 60)}:${String(window.secondsElapsed % 60).padStart(2, '0')} elapsed · ${Math.floor(window.secondsRemaining / 60)}:${String(window.secondsRemaining % 60).padStart(2, '0')} left`
+        : '—';
+      $('up-ask').textContent = price(window?.quotes?.UP?.bestAsk);
+      $('down-ask').textContent = price(window?.quotes?.DOWN?.bestAsk);
+      $('next-box').textContent = state.nextBoxToFire || 'Either box';
+      const decision = window?.decision;
+      $('decision').innerHTML = decision
+        ? `<b>${esc(decision.action || 'STATUS')}:</b> ${esc(decision.reason || 'Waiting for a qualifying price.')}`
+        : esc(state.markets?.['5m']?.status || 'Waiting for market data.');
+
+      const positions = (account.positions || []).slice(0, 8);
+      $('positions').innerHTML = table(positions, ['Box', 'Shares', 'Avg entry', 'Window', 'Status'], p =>
+        `<tr><td>${esc(p.boxSide || p.side)}</td><td>${Number(p.shares || 0).toFixed(2)}</td><td>${price(p.entryPrice)}</td><td>${esc(p.title || p.marketSlug || 'BTC 5m')}</td><td>${esc(p.status || 'OPEN')}</td></tr>`,
+        'No open positions.');
+
+      const history = (account.history || []).slice(0, 8);
+      $('trades').innerHTML = table(history, ['Box', 'Winner', 'Shares', 'Entry', 'Net P&amp;L'], p =>
+        `<tr><td>${esc(p.boxSide || p.side)}</td><td>${esc(p.winner || '—')}</td><td>${Number(p.initialShares || p.shares || 0).toFixed(2)}</td><td>${price(p.entryPrice)}</td><td>${signed(p.pnl)}</td></tr>`,
+        'No settled trades yet.');
+
+      const transfers = (state.transfers || []).slice(0, 8);
+      $('transfers').innerHTML = table(transfers, ['From', 'To', 'Amount', 'Time'], t =>
+        `<tr><td>${esc(t.fromBox)}</td><td>${esc(t.toBox)}</td><td>${Number(t.amount) > 0 ? signed(t.amount) : '—'}</td><td>${esc(time(t.at))}</td></tr>`,
+        'No profit transfers yet.');
+
+      const reset = state.ledgerReset;
+      $('reset-marker').textContent = reset
+        ? `Paper history reset ${time(reset.at)} · $${Number(reset.initialCapital || 1500).toFixed(2)} start · ${reset.archivedClosed || 0} prior trades archived · ${esc(reset.requestId)}`
+        : `Paper history marker: ${esc(state.historyResetRequestId || 'not set')}`;
+    }
+    async function poll() {
+      try {
+        const response = await fetch('/api/state', { cache: 'no-store' });
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        render(await response.json());
+      } catch (error) {
+        $('status-badge').textContent = 'API ERROR';
+        $('decision').textContent = `State request failed: ${error.message}`;
+      }
+    }
+    poll();
+    setInterval(poll, 2000);
+  </script>
+</body>
+</html>

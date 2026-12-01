@@ -30,17 +30,16 @@ test('real process archives the old ledger, resets once, and preserves the reset
   await new Promise(r=>setTimeout(r,50));
  }
  assert.ok(state,'HTTP startup timed out: '+output);
- assert.equal(state.strategy.id,'invented-btc5m-fractal1m-v11');
+  assert.equal(state.strategy.id,'invented-btc5m-rotating-boxes-v12');
  assert.equal(state.accounts['5m'].cash,1500);assert.equal(state.accounts['5m'].totalClosed,0);
  assert.equal(state.accounts['5m'].history.length,0);
- assert.equal(state.historyResetRequestId,require('../index').HISTORY_RESET_REQUEST_ID);
+  assert.equal(state.historyResetRequestId,require('../index').BOX_HISTORY_RESET_REQUEST_ID);
  assert.equal(state.ledgerReset.archivedClosed,1);
- assert.ok(state.ledgerReset.archiveBytes>0);
+  assert.match(state.ledgerReset.archiveFile,/archive-/);
  if(run===0)resetAt=state.ledgerReset.at;
  assert.equal(state.ledgerReset.at,resetAt);
  assert.equal(state.accounts['5m'].positions.length,0);
- assert.equal(state.boxes,undefined);assert.equal(state.chart.interval,'1m');
- assert.equal(state.strategyMigration,null);
+  assert.equal(state.boxes.UP.baseShares,100);assert.equal(state.boxes.DOWN.baseShares,100);
  assert.equal(fs.readdirSync(dir).filter(n=>n.includes('.archive-')).length,1);
  assert.equal(JSON.parse(fs.readFileSync(file)).strategyId,state.strategy.id);
  child.kill('SIGTERM');

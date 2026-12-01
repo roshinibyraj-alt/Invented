@@ -1,13 +1,13 @@
 {
-  "name": "invented-btc-fractal-paper-bot",
-  "version": "3.0.0",
+  "name": "invented-btc-rotating-box-paper-bot",
+  "version": "4.0.0",
   "private": true,
-  "description": "BTC 5m paper bot with confirmed one-minute Williams fractals and a live candle dashboard.",
+  "description": "BTC 5m paper bot with one price-capped UP/DOWN box per window and net-profit rollover.",
   "main": "index.js",
   "scripts": {
     "start": "node index.js",
     "build": "npm test",
-    "test": "node --test test/fractal-selector.test.js test/fractal-feed.test.js test/fractal-bot.test.js test/dual-taker.test.js test/dual-box.test.js test/dual-box-process.test.js test/probability.test.js test/probability-server.test.js test/wick-market-data.test.js test/market-stream.test.js test/paper-ledger-store.test.js"
+    "test": "node --test test/rotating-box-bot.test.js test/probability-server.test.js test/index.test.js test/server.test.js test/fractal-selector.test.js test/fractal-feed.test.js test/fractal-bot.test.js test/dual-taker.test.js test/dual-box.test.js test/dual-box-process.test.js test/probability.test.js test/wick-market-data.test.js test/market-stream.test.js test/paper-ledger-store.test.js"
   },
   "engines": {
     "node": ">=22"

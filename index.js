@@ -1,8 +1,33 @@
 'use strict';
 
 const HISTORY_RESET_REQUEST_ID = 'fractal1m-fresh-paper-20261130-v1';
+const BOX_HISTORY_RESET_REQUEST_ID = 'rotating-boxes-fresh-paper-20261201-v1';
+const BOX_STRATEGY_ID = 'invented-btc5m-rotating-boxes-v12';
 async function restoreOrResetLedger(bot, savedLedger, strategyId) {
   const savedStrategyId = savedLedger?.snapshot?.strategy?.id || savedLedger?.strategyId;
+  if (strategyId === BOX_STRATEGY_ID) {
+    if (savedLedger && savedStrategyId === strategyId
+      && savedLedger.historyResetRequestId === BOX_HISTORY_RESET_REQUEST_ID) {
+      bot.restoreLedger(savedLedger);
+      await bot.flushLedger();
+      return 'restored';
+    }
+    if (savedLedger && ![
+      strategyId,
+      'invented-btc5m-fractal1m-v11',
+      'invented-btc5m-dual-box-taker-adaptive-v10',
+    ].includes(savedStrategyId)) {
+      throw new Error('Unexpected ledger identity; refusing to reset a different bot.');
+    }
+    let archive = null;
+    if (savedLedger) {
+      if (!bot.ledgerStore?.archive) throw new Error('Cannot reset paper history without a complete backup.');
+      archive = await bot.ledgerStore.archive(savedLedger);
+    }
+    bot.resetPaperHistory(savedLedger, archive, BOX_HISTORY_RESET_REQUEST_ID);
+    await bot.flushLedger();
+    return savedLedger ? 'reset' : 'fresh';
+  }
   if (strategyId === 'invented-btc5m-fractal1m-v11'
     && savedLedger?.historyResetRequestId !== HISTORY_RESET_REQUEST_ID) {
     if (savedLedger && ![strategyId, 'invented-btc5m-dual-box-taker-adaptive-v10'].includes(savedStrategyId)) {
@@ -61,7 +86,7 @@ async function restoreOrResetLedger(bot, savedLedger, strategyId) {
   if (savedLedger) {
     if (!bot.ledgerStore?.archive) throw new Error('Cannot replace the strategy without archiving the prior paper ledger.');
     await bot.ledgerStore.archive(savedLedger);
-    bot.ledgerReset = { at: bot.now(), fromStrategyId: savedStrategyId, toStrategyId: strategyId,
+    bot.ledgerReset = { at: typeof bot.now === 'function' ? bot.now() : Date.now(), fromStrategyId: savedStrategyId, toStrategyId: strategyId,
       initialCapital: 1500, reason: 'User requested a fresh paper ledger for the updated strategy.' };
     bot.log('Previous paper ledger archived; started a fresh ledger for the new strategy.', {
       type: 'LEDGER_RESET',
@@ -80,7 +105,7 @@ async function main() {
     return;
   }
 
-  const { FractalBot: Bot } = require('./fractal-bot');
+  const Bot = require('./rotating-box-bot');
   const startServer = require('./server');
   const fs = require('node:fs');
   const path = require('node:path');
@@ -97,7 +122,7 @@ async function main() {
   bot.start();
   const server = startServer(bot, process.env.PORT || 3000);
 
-  console.log('MODE: PAPER ONLY -- confirmed one-minute Williams fractals select UP / DOWN / SKIP for BTC 5m. One 50-share IOC request per window after 500 ms latency; known entry fees, visible depth, spread/cost guards. User-requested one-time paper reset is marked and persisted; subsequent restarts restore history. Existing synthetic TP, depth-based SL and official settlement retained. No dual-box strategy or live execution.');
+  console.log('MODE: PAPER ONLY -- two rotating BTC 5m boxes. UP: 100-share base at a $0.70 max ask; DOWN: 100-share base at a $0.30 max ask. At most one box enters per window after a fresh 500 ms book. Positive net resolution profit rolls to the opposite box as extra order value. Positions hold to official resolution; the fresh paper ledger is archived/reset once and restored on later restarts. No live execution.');
 
   let stopping = false;
   const shutdown = async () => {
@@ -123,4 +148,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { restoreOrResetLedger, HISTORY_RESET_REQUEST_ID };
+module.exports = { restoreOrResetLedger, HISTORY_RESET_REQUEST_ID, BOX_HISTORY_RESET_REQUEST_ID };

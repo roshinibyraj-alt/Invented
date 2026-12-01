@@ -1,8 +1,9 @@
-# Active strategy: confirmed one-minute Williams fractals
+# Archived strategy: confirmed one-minute Williams fractals
 
-The production entrypoint runs `FractalBot` (`invented-btc5m-fractal1m-v11`).
-Old modules remain for historical compatibility and regression tests only. Their
-dual-box placement, adaptive sizing, pauses and scheduled-entry logic do not run.
+This file describes an inactive historical strategy. The production entrypoint now
+runs `RotatingBoxBot` (`invented-btc5m-rotating-boxes-v12`). See `README.md` for the
+current price-capped UP/DOWN boxes, one-entry-per-window rule, profit rollover, and
+one-time paper-ledger reset. The legacy fractal module is not loaded by `index.js`.
 
 ## Signals
 
