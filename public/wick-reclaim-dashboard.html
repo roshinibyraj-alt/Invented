@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#090b0f">
+  <title>Wick Reclaim · BTC 5m Paper Bot</title>
+  <style>
+    :root{color-scheme:dark;--bg:#090b0f;--panel:#12161d;--panel2:#181e27;--line:#27303b;--text:#f2f5f8;--muted:#9ba7b4;--green:#50d6a0;--red:#ff7180;--blue:#80b8ff;--amber:#f4c96e;--radius:16px}
+    *{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 20% -15%,#182331 0,transparent 38%),var(--bg);color:var(--text);font:14px/1.45 ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif}
+    .shell{width:min(1120px,100%);margin:auto;padding:22px 16px 42px}header,.row,.head{display:flex;justify-content:space-between;align-items:center;gap:12px}header{align-items:flex-start;margin-bottom:16px}h1{font-size:clamp(23px,5vw,34px);letter-spacing:-.04em;margin:0}h2{font-size:16px;margin:0;letter-spacing:-.02em}p{margin:4px 0 0}.sub,.muted{color:var(--muted)}.sub{font-size:12px}
+    .badge{border:1px solid #295740;border-radius:999px;padding:6px 10px;color:var(--green);background:#10251b;font-size:10px;font-weight:800;letter-spacing:.08em;white-space:nowrap}
+    .grid{display:grid;gap:12px}.metrics{grid-template-columns:repeat(4,minmax(0,1fr));margin:12px 0}.two{grid-template-columns:repeat(2,minmax(0,1fr))}.three{grid-template-columns:repeat(3,minmax(0,1fr))}
+    .card{min-width:0;padding:16px;border:1px solid var(--line);border-radius:var(--radius);background:linear-gradient(145deg,#141a22,var(--panel) 70%);box-shadow:0 10px 28px #0003}.metric .label{color:var(--muted);font-size:10px;text-transform:uppercase;letter-spacing:.1em}.metric .value{margin-top:7px;font-size:clamp(17px,3vw,24px);font-weight:780;letter-spacing:-.04em;font-variant-numeric:tabular-nums}
+    .signal-card{border-top:2px solid var(--blue)}.signal{font-size:23px;font-weight:820;letter-spacing:-.04em;margin-top:7px}.up{color:var(--green)}.down{color:var(--red)}.good{color:var(--green)}.bad{color:var(--red)}.amber{color:var(--amber)}
+    .kv{display:grid;grid-template-columns:1fr auto;gap:8px 12px;margin-top:13px;padding-top:12px;border-top:1px solid var(--line);font-size:12px}.kv span{color:var(--muted)}.kv strong{text-align:right;font-variant-numeric:tabular-nums}
+    .section{margin-top:12px}.window-head{align-items:flex-start}.timer{color:var(--amber);font-size:12px;font-weight:750;white-space:nowrap}.quotes{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px;margin-top:13px}.quote{background:var(--panel2);border-radius:12px;padding:12px}.quote .value{display:block;font-size:21px;font-weight:780;margin-top:3px;font-variant-numeric:tabular-nums}.decision{padding:13px;border:1px solid #303a47;border-radius:12px;background:#0c1016;color:var(--muted);margin-top:12px}.decision b{color:var(--text)}
+    .bars{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.bar{padding:12px;border-radius:12px;background:var(--panel2)}.bar-title{font-size:11px;color:var(--muted)}.bar-value{font-size:17px;font-weight:760;margin-top:4px}
+    .table-wrap{overflow-x:auto}table{width:100%;border-collapse:collapse;font-size:12px;white-space:nowrap}td,th{text-align:left;padding:9px 7px;border-bottom:1px solid var(--line)}th{color:var(--muted);font-size:9px;text-transform:uppercase;letter-spacing:.08em;font-weight:700}tr:last-child td{border-bottom:0}.empty{color:var(--muted);padding:12px 0}
+    .rules ul{margin:10px 0 0;padding-left:18px;color:var(--muted);font-size:12px}.rules li+li{margin-top:7px}.reset{color:#7f8b99;font-size:10px;overflow-wrap:anywhere;margin-top:12px}footer{color:#788491;font-size:10px;padding:16px 2px 0}
+    @media(max-width:700px){.shell{padding:16px 11px 32px}.metrics{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.three{grid-template-columns:1fr}.two{grid-template-columns:1fr}.card{padding:13px;border-radius:14px}.signal{font-size:20px}.timer{font-size:10px}}
+  </style>
+</head>
+<body>
+  <main class="shell">
+    <header>
+      <div><h1>BTC wick-reclaim</h1><p class="sub">5-minute paper strategy · Binance spot context · Polymarket visible-book fills</p></div>
+      <span class="badge" id="status">CONNECTING</span>
+    </header>
+
+    <section class="grid metrics" aria-label="Paper account">
+      <article class="card metric"><div class="label">Paper equity</div><div class="value" id="equity">—</div></article>
+      <article class="card metric"><div class="label">Available cash</div><div class="value" id="cash">—</div></article>
+      <article class="card metric"><div class="label">Realized net P&amp;L</div><div class="value" id="pnl">—</div></article>
+      <article class="card metric"><div class="label">Open positions</div><div class="value" id="open">0</div></article>
+    </section>
+
+    <section class="grid three">
+      <article class="card signal-card">
+        <div class="head"><h2>BTC spot context</h2><span class="muted" id="feed-status">—</span></div>
+        <div class="signal" id="spot-price">—</div>
+        <div class="kv">
+          <span>Recent 5m bias</span><strong id="bias">—</strong>
+          <span>Active candle</span><strong id="candle-color">—</strong>
+          <span>Reference range</span><strong id="ref-range">—</strong>
+          <span>Prior 3-candle swing</span><strong id="swing">—</strong>
+        </div>
+      </article>
+      <article class="card">
+        <div class="head"><h2>Live wick measurements</h2><span class="muted">BTCUSDT</span></div>
+        <div class="bars" style="margin-top:12px">
+          <div class="bar"><div class="bar-title">Bottom wick · UP setup</div><div class="bar-value up" id="up-wick">—</div><div class="sub" id="up-reclaim">Snapback —</div></div>
+          <div class="bar"><div class="bar-title">Top wick · DOWN setup</div><div class="bar-value down" id="down-wick">—</div><div class="sub" id="down-reclaim">Snapback —</div></div>
+        </div>
+        <p class="sub" id="wick-rule" style="margin-top:10px">Waiting for candle data.</p>
+      </article>
+      <article class="card">
+        <div class="head"><h2>Current 5-minute window</h2><span class="timer" id="timer">—</span></div>
+        <p class="sub" id="market-title">Waiting for market data</p>
+        <div class="quotes">
+          <div class="quote"><span class="muted">UP ask</span><span class="value up" id="up-ask">—</span></div>
+          <div class="quote"><span class="muted">DOWN ask</span><span class="value down" id="down-ask">—</span></div>
+        </div>
+        <div class="decision" id="decision">Connecting to the paper bot…</div>
+      </article>
+    </section>
+
+    <section class="grid two section">
+      <article class="card">
+        <div class="row"><h2>Open positions</h2><span class="muted" id="position-count">0</span></div>
+        <div class="table-wrap" id="positions"><p class="empty">No open positions.</p></div>
+      </article>
+      <article class="card rules">
+        <h2>Entry and exit rules</h2>
+        <ul>
+          <li>Use the live Binance 5-minute candle. A lower wick plus an early snapback can signal UP; an upper wick plus a drop can signal DOWN. Current candle color is displayed, not used as a gate.</li>
+          <li>The prior three completed candles set trend and swing context. With-bias setups need a smaller reclaim; countertrend/range setups also need a sweep of the prior swing and a stronger reclaim.</li>
+          <li>Either Polymarket side must have an ask at or below $0.30. Each entry requests 100 shares; cash, fees, visible depth and 500 ms execution latency can reduce or prevent fills.</li>
+          <li>A confirmed opposite wick signal triggers an exit at visible bids; only one reversal is allowed per 5-minute window. Otherwise, positions settle at official market resolution.</li>
+        </ul>
+      </article>
+    </section>
+
+    <section class="grid two section">
+      <article class="card"><div class="row"><h2>Recent trades</h2><span class="muted" id="trade-count">0 settled</span></div><div class="table-wrap" id="trades"><p class="empty">No trades yet.</p></div></article>
+      <article class="card"><div class="row"><h2>Execution notes</h2><span class="muted">Paper only</span></div><div class="table-wrap" id="events"><p class="empty">No recent events.</p></div><p class="reset" id="reset-marker"></p></article>
+    </section>
+    <footer>Paper simulation only; no live orders. A wick-reclaim signal is a rule-based heuristic, not a forecast or guarantee. Fees and displayed depth are modeled, but paper fills cannot reproduce real queue position or market impact.</footer>
+  </main>
+  <script>
+    const $=id=>document.getElementById(id);
+    const money=n=>Number.isFinite(Number(n))?(Number(n)<0?'-$':'$')+Math.abs(Number(n)).toFixed(2):'—';
+    const price=n=>Number.isFinite(Number(n))?'$'+Number(n).toFixed(3):'—';
+    const usd=n=>Number.isFinite(Number(n))?'$'+Number(n).toLocaleString(undefined,{maximumFractionDigits:2}):'—';
+    const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+    const sign=n=>`<span class="${Number(n)>=0?'good':'bad'}">${money(n)}</span>`;
+    const table=(rows,headers,render,empty)=>!rows?.length?`<p class="empty">${empty}</p>`:`<table><thead><tr>${headers.map(h=>`<th>${h}</th>`).join('')}</tr></thead><tbody>${rows.map(render).join('')}</tbody></table>`;
+    function render(s){
+      const a=s.account||s.accounts?.['5m']||{},w=s.currentWindow,spot=s.spot||{},signal=w?.signal||spot.signal||null,m=signal||{};
+      const status=s.status||'UNKNOWN';$('status').textContent=`${s.mode||'PAPER'} · ${status}`;$('status').style.color=status==='RUNNING'?'var(--green)':'var(--amber)';
+      $('equity').textContent=money(a.equity);$('cash').textContent=money(a.cash);$('pnl').innerHTML=sign(a.realizedPnl||0);$('open').textContent=String(a.positions?.length||0);
+      $('position-count').textContent=`${a.positions?.length||0} open`;$('trade-count').textContent=`${a.totalClosed||a.history?.length||0} closed`;
+      $('feed-status').textContent=`${spot.status||'—'} · ${spot.tickAgeMs==null?'—':Math.round(spot.tickAgeMs)+'ms'}`;
+      $('spot-price').textContent=usd(spot.price);$('bias').textContent=m.bias||'—';$('bias').className=m.bias==='UP'?'up':m.bias==='DOWN'?'down':'';
+      const c=m.currentCandle||spot.currentCandle;$('candle-color').textContent=c?.color|| (c?Number(c.close)>=Number(c.open)?'GREEN':'RED':'—');
+      $('ref-range').textContent=Number.isFinite(m.referenceRange)?usd(m.referenceRange):'—';
+      $('swing').textContent=Number.isFinite(m.swingLow)&&Number.isFinite(m.swingHigh)?`${usd(m.swingLow)} – ${usd(m.swingHigh)}`:'—';
+      const up=m.up||{},down=m.down||{};$('up-wick').textContent=usd(up.wick);$('up-reclaim').textContent=`Snapback ${usd(up.reclaim)} · ${up.swept?'swept swing':'no swing sweep'}`;
+      $('down-wick').textContent=usd(down.wick);$('down-reclaim').textContent=`Snapback ${usd(down.reclaim)} · ${down.swept?'swept swing':'no swing sweep'}`;
+      $('wick-rule').textContent=m.ready?m.reason:(m.reason||'Waiting for a measurable wick and reclaim.');
+      $('market-title').textContent=w?.title||'Waiting for current market';
+      $('timer').textContent=w?`${Math.floor(w.secondsElapsed/60)}:${String(w.secondsElapsed%60).padStart(2,'0')} elapsed · ${Math.floor(w.secondsRemaining/60)}:${String(w.secondsRemaining%60).padStart(2,'0')} left`:'—';
+      $('up-ask').textContent=price(w?.quotes?.UP?.bestAsk);$('down-ask').textContent=price(w?.quotes?.DOWN?.bestAsk);
+      const d=w?.decision;$('decision').innerHTML=d?`<b>${esc(d.action||'STATUS')}:</b> ${esc(d.reason||'Waiting for a qualifying setup.')}`:esc(s.markets?.['5m']?.status||'Waiting for market data.');
+      $('positions').innerHTML=table((a.positions||[]).slice(0,10),['Side','Shares','Avg entry','Window','Mark / P&amp;L'],p=>`<tr><td class="${p.side==='UP'?'up':'down'}">${esc(p.side)}${p.isReversal?' · reversal':''}</td><td>${Number(p.shares||0).toFixed(2)}</td><td>${price(p.entryPrice)}</td><td>${esc(p.title||p.marketSlug||'BTC 5m')}</td><td>${p.unrealizedPnl==null?'—':sign(p.unrealizedPnl)}</td></tr>`,'No open positions.');
+      $('trades').innerHTML=table((a.history||[]).slice(0,10),['Side','Result','Shares','Entry','Net P&amp;L'],p=>`<tr><td class="${p.side==='UP'?'up':'down'}">${esc(p.side)}${p.isReversal?' · reversal':''}</td><td>${esc(p.winner||p.status||'—')}</td><td>${Number(p.initialShares||p.shares||0).toFixed(2)}</td><td>${price(p.entryPrice)}</td><td>${sign(p.pnl)}</td></tr>`,'No closed trades yet.');
+      $('events').innerHTML=table((s.events||[]).slice(0,7),['Time','Note'],e=>`<tr><td>${new Date(e.at).toLocaleTimeString()}</td><td>${esc(e.message)}</td></tr>`,'No recent events.');
+      const reset=s.ledgerReset;$('reset-marker').textContent=reset?`History reset: ${reset.requestId} · start ${money(reset.initialCapital)} · archived ${reset.archivedClosed||0} closed / ${reset.archivedOpen||0} open from ${reset.fromStrategyId||'fresh start'}.`:'Paper history reset marker pending.';
+    }
+    async function poll(){try{const r=await fetch('/api/state',{cache:'no-store'});if(!r.ok)throw Error(`API ${r.status}`);render(await r.json())}catch(e){$('status').textContent='API RETRY';$('decision').textContent=`Waiting for bot state: ${e.message}`}}
+    poll();setInterval(poll,2000);
+  </script>
+</body>
+</html>

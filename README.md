@@ -1,29 +1,26 @@
-# BTC 5-minute rotating-box paper bot
+# BTC 5-minute wick-reclaim paper bot
 
-**Active production entrypoint:** `RotatingBoxBot`, with a mobile-first dashboard at `/`.
-The app is paper-only; it does not send live orders.
+The active production entrypoint is `WickReclaimBot`, with a live paper dashboard at `/`. The bot does not place real orders.
 
-## Active strategy
+## Active paper strategy
 
-- BTC five-minute UP/DOWN markets. UP qualifies when its fresh best ask is **$0.70 or lower**; DOWN qualifies when its fresh best ask is **$0.30 or lower**. These are hard limit prices; the simulated order never fills above its box price.
-- At most one box may enter in each five-minute window. If both qualify on the same book update, the engine selects the larger relative discount; an exact tie is skipped.
-- Each order has a 100-share base. Positive **net realized P&L after entry fees** from an officially resolved win is added as order value to the opposite box's next eligible order. That transferred value buys additional shares after the base; any unspent amount stays queued. Losses do not transfer.
-- Boxes alternate after a filled entry. The next box waits for the prior position's official result, then waits for its own price cap if needed; it does not silently let the same side trade again.
-- Entry uses a fresh visible ask book after 500 ms, with the current market fee schedule and available paper cash. Visible depth may produce a partial fill, which is recorded at its actual size and price.
-- Positions are held through the window and paid only after official market resolution. The previous fractal selector, synthetic take-profit and stop-loss are inactive.
-- The one-time strategy switch archives the previous active paper ledger, then starts a new $1,500 ledger. Its reset request ID is persisted so later restarts restore this new ledger rather than resetting it again.
+- Binance BTCUSDT live trades form the current 5-minute candle; three completed, contiguous Binance 5-minute candles provide recent trend and swing context.
+- A lower wick plus live snapback can signal UP; an upper wick plus live drop can signal DOWN. The current candle can still be red or green; its color is displayed but is not a gate.
+- With-bias setups use a smaller wick/reclaim threshold. Countertrend or range setups must sweep the prior three-candle swing and reclaim more of the wick. Stale, incomplete or misaligned data produces no signal.
+- Either Polymarket outcome must have a fresh ask at or below **$0.30**. Each entry requests **100 shares**; fills depend on available cash, fee schedule, visible depth, and 500 ms post-trigger latency.
+- A confirmed opposite wick signal starts an exit against visible bids. At most one reversal is allowed per five-minute window. Without an opposite signal, positions settle at the official market result.
+- The active fee schedule is charged on buys and sales. There is no profit rollover, compounding, or martingale sizing.
+- The previous rotating-box ledger is archived before the strategy switch; the new paper ledger starts at **$1,500** and persists its reset marker across restarts.
 
-The sizing/transfer loop is experimental and not evidence of profitability. Paper fills do not reproduce real queue position, market impact, or guaranteed liquidity after latency. See the dashboard for live quotes, box budgets, positions, transfer history, and realized results.
+This is an experimental heuristic, not a forecast or evidence of profitability. Paper fills cannot reproduce queue position or market impact.
 
 ## Run
 
-Node.js 22 or later, no Python model worker required:
+Node.js 22 or later:
 
 ```sh
 npm test
 npm start
 ```
 
-Set `PAPER_LEDGER_PATH` to a file on persistent storage (Railway volume mounted at `/data`). `PORT` defaults to 3000. Setting `LIVE_TRADING=true` refuses startup; no real order execution exists here.
-
-Dashboard `/`; state `/api/state`; health `/api/healthz`. Missing executable marks are shown as unknown, not zero.
+Set `PAPER_LEDGER_PATH` to persistent storage (Railway volume mounted at `/data`). `PORT` defaults to 3000. Setting `LIVE_TRADING=true` refuses startup. Dashboard `/`; state `/api/state`; health `/api/healthz`.

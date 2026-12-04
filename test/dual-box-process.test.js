@@ -30,16 +30,16 @@ test('real process archives the old ledger, resets once, and preserves the reset
   await new Promise(r=>setTimeout(r,50));
  }
  assert.ok(state,'HTTP startup timed out: '+output);
-  assert.equal(state.strategy.id,'invented-btc5m-rotating-boxes-v12');
+   assert.equal(state.strategy.id,'invented-btc5m-wick-reclaim-v1');
  assert.equal(state.accounts['5m'].cash,1500);assert.equal(state.accounts['5m'].totalClosed,0);
  assert.equal(state.accounts['5m'].history.length,0);
-  assert.equal(state.historyResetRequestId,require('../index').BOX_HISTORY_RESET_REQUEST_ID);
+  assert.equal(state.historyResetRequestId,require('../index').WICK_HISTORY_RESET_REQUEST_ID);
  assert.equal(state.ledgerReset.archivedClosed,1);
   assert.match(state.ledgerReset.archiveFile,/archive-/);
  if(run===0)resetAt=state.ledgerReset.at;
  assert.equal(state.ledgerReset.at,resetAt);
  assert.equal(state.accounts['5m'].positions.length,0);
-  assert.equal(state.boxes.UP.baseShares,100);assert.equal(state.boxes.DOWN.baseShares,100);
+  assert.equal(state.strategy.baseShares,100);
  assert.equal(fs.readdirSync(dir).filter(n=>n.includes('.archive-')).length,1);
  assert.equal(JSON.parse(fs.readFileSync(file)).strategyId,state.strategy.id);
  child.kill('SIGTERM');

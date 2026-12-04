@@ -44,23 +44,23 @@ test('health endpoint reports strategy errors as unhealthy', async t => {
   assert.deepEqual(await response.json(), { ok: false, status: 'ERROR', now: 123 });
 });
 
-test('dashboard serves the rotating-box paper strategy', async t => {
+test('dashboard serves the wick-reclaim paper strategy', async t => {
   const server = startServer({ snapshot: () => ({}) }, 0);
   await new Promise(resolve => server.once('listening', resolve));
   t.after(() => new Promise(resolve => server.close(resolve)));
   const response = await fetch(`http://127.0.0.1:${server.address().port}/`);
   const html = await response.text();
   assert.equal(response.status, 200);
-  assert.match(html, /Rotating boxes/);
-  assert.match(html, /UP box/);
-  assert.match(html, /DOWN box/);
-  assert.match(html, /at or below/);
-  assert.match(html, /one box per window/i);
-  assert.match(html, /profit transfers/i);
+  assert.match(html, /BTC wick-reclaim/);
+  assert.match(html, /Bottom wick/);
+  assert.match(html, /Top wick/);
+  assert.match(html, /\$0\.30/);
+  assert.match(html, /Binance.*5-minute/i);
+  assert.match(html, /one reversal/i);
   assert.match(html, /official market resolution/i);
   assert.match(html, /color-scheme:\s*dark/i);
   assert.match(html, /viewport/);
-  assert.doesNotMatch(html, /Williams fractal|synthetic \$1\/share/i);
+  assert.doesNotMatch(html, /Rotating boxes|profit transfers|one box per window/i);
 });
 
 test('unknown dashboard paths still return 404', async t => {

@@ -3,11 +3,14 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const vm = require('node:vm');
-const Bot = require('../rotating-box-bot');
+const Bot = require('../wick-reclaim-bot');
 const startServer = require('../server');
 
-test('root serves the rotating-box state, health endpoint and mobile black dashboard', async t => {
-  const bot = new Bot({ now: () => 1_700_000_000_000 });
+test('root serves the wick-reclaim state, health endpoint and mobile dashboard', async t => {
+  const bot = new Bot({
+    now: () => 1_700_000_000_000,
+    spotFeed: { start() {}, stop() {}, snapshot: () => ({ status: 'WAITING', historyStatus: 'WAITING' }) },
+  });
   bot.status = 'RUNNING';
   const server = startServer(bot, 0);
   await new Promise(resolve => server.once('listening', resolve));
@@ -19,18 +22,18 @@ test('root serves the rotating-box state, health endpoint and mobile black dashb
   assert.equal((await health.json()).mode, 'PAPER');
   const state = await (await fetch(`${url}/api/state`)).json();
   assert.equal(state.strategy.id, Bot.STRATEGY.id);
-  assert.deepEqual(state.strategy.entryPrices, { UP: 0.70, DOWN: 0.30 });
-  assert.equal(state.strategy.maxEntriesPerWindow, 1);
-  assert.equal(state.boxes.UP.baseShares, 100);
-  assert.equal(state.boxes.DOWN.baseShares, 100);
+  assert.equal(state.strategy.maxEntryAsk, 0.30);
+  assert.equal(state.strategy.baseShares, 100);
+  assert.equal(state.strategy.maxReversalsPerWindow, 1);
 
   const html = await (await fetch(url)).text();
-  assert.match(html, /Rotating boxes/);
+  assert.match(html, /BTC wick-reclaim/);
   assert.match(html, /color-scheme:\s*dark/);
   assert.match(html, /viewport/);
-  assert.match(html, /UP box/);
-  assert.match(html, /DOWN box/);
-  assert.match(html, /profit transfers/i);
+  assert.match(html, /Bottom wick/);
+  assert.match(html, /Top wick/);
+  assert.match(html, /Binance.*5-minute/i);
+  assert.doesNotMatch(html, /Rotating boxes|profit transfers/i);
   assert.doesNotMatch(html, /Williams fractal|btcChart|synthetic \$1\/share/i);
 
   const nodes = new Map();
@@ -49,8 +52,7 @@ test('root serves the rotating-box state, health endpoint and mobile black dashb
   });
   vm.runInContext(html.match(/<script>([\s\S]*?)<\/script>/)[1], context);
   await new Promise(resolve => setImmediate(resolve));
-  assert.match(node('up-budget').textContent, /\$70\.00/);
-  assert.match(node('down-budget').textContent, /\$30\.00/);
+  assert.match(node('spot-price').textContent, /—/);
   assert.match(node('cash').textContent, /\$1,?500\.00/);
   assert.match(node('decision').innerHTML, /Discovering current market/);
 
