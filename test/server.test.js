@@ -54,6 +54,8 @@ test('dashboard serves the wick-reclaim paper strategy', async t => {
   assert.match(html, /BTC wick-reclaim/);
   assert.match(html, /Bottom wick/);
   assert.match(html, /Top wick/);
+  assert.match(html, /min\(open, close\) − low/);
+  assert.match(html, /high − max\(open, close\)/);
   assert.match(html, /strictly below \$0\.40/i);
   assert.match(html, /Binance.*5-minute/i);
   assert.match(html, /Entry price \/ time/);
