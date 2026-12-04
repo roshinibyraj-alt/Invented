@@ -15,7 +15,7 @@ function spot(overrides = {}) {
   return {
     status: 'CONNECTED', historyStatus: 'READY',
     tickAt: WINDOW + 60_000, price: 1175,
-    currentCandle: { start: WINDOW, open: 1200, high: 1220, low: 1160, close: 1175 },
+     currentCandle: { start: WINDOW, open: 1200, high: 1220, low: 1080, close: 1175 },
     candles: baseCandles(),
     ...overrides,
   };
@@ -27,7 +27,32 @@ test('measured bottom wick can signal UP before the live candle closes green', (
   assert.equal(signal.side, 'UP');
   assert.equal(signal.currentCandle.color, 'RED');
   assert.equal(signal.bias, 'UP');
-  assert.ok(signal.setup.wick > 0);
+  assert.equal(signal.setup.wick, 95);
+});
+
+test('measures upper and lower wicks from the candle body edges, not the open', () => {
+  const current = {
+    start: WINDOW, open: 1200, high: 1300, low: 1190, close: 1270,
+  };
+  const signal = evaluate({
+    spot: spot({ price: 1270, currentCandle: current }),
+    windowStart: WINDOW, now: WINDOW + 60_000,
+  });
+  assert.equal(signal.up.wick, 10);
+  assert.equal(signal.down.wick, 30);
+});
+
+test('a candle-body move with no wick cannot create a reversal signal', () => {
+  const current = {
+    start: WINDOW, open: 1200, high: 1200, low: 1100, close: 1100,
+  };
+  const signal = evaluate({
+    spot: spot({ price: 1100, currentCandle: current }),
+    windowStart: WINDOW, now: WINDOW + 60_000,
+  });
+  assert.equal(signal.up.wick, 0);
+  assert.equal(signal.down.wick, 0);
+  assert.equal(signal.ready, false);
 });
 
 test('countertrend wick requires a sweep and stronger reclaim', () => {

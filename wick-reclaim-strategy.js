@@ -3,19 +3,19 @@
 const WINDOW_MS = 5 * 60 * 1000;
 const STRATEGY = Object.freeze({
   id: 'invented-btc5m-wick-reclaim-v1',
-  version: 2,
+  version: 3,
   name: 'BTC 5m · Live wick reclaim',
   mode: 'PAPER',
   timeframes: ['5m'],
   source: 'Binance BTCUSDT live trades and 5m candles',
   baseShares: 100,
-  maxEntryAsk: 0.30,
+  maxEntryAsk: 0.40,
   maxEntriesPerWindow: 1,
   maxReversalsPerWindow: 0,
   submissionLatencyMs: 500,
   exits: 'Hold open positions to official market resolution. An opposite wick is informational only and never sells or reverses a position.',
-  entryRule: 'Measure the active 5m candle wick against the median true range of the prior three completed 5m candles. Require a live snapback; countertrend or range setups also require a sweep of the prior three-candle swing. No current-candle color gate.',
-  warning: 'Unproven paper-only strategy. Entry is capped at a $0.30 ask; fills use fresh visible depth, post-latency prices, and the market fee schedule.',
+  entryRule: 'Measure lower wick as min(open, close) minus low and upper wick as high minus max(open, close), against the median true range of the prior three completed 5m candles. Require a live snapback; countertrend or range setups also require a prior three-candle swing sweep. No current-candle color gate.',
+  warning: 'Unproven paper-only strategy. Entry requires an ask strictly below $0.40; fills use fresh visible depth, post-latency prices, and the market fee schedule.',
 });
 
 function median(values) {
@@ -77,8 +77,10 @@ function evaluate({ spot, windowStart, now }) {
   const swingLow = Math.min(...candles.map(c => c.low));
   const swingHigh = Math.max(...candles.map(c => c.high));
   const price = spot.price;
-  const upWick = Math.max(0, current.open - current.low);
-  const downWick = Math.max(0, current.high - current.open);
+  const bodyHigh = Math.max(current.open, current.close);
+  const bodyLow = Math.min(current.open, current.close);
+  const upWick = Math.max(0, bodyLow - current.low);
+  const downWick = Math.max(0, current.high - bodyHigh);
   const upReclaim = Math.max(0, price - current.low);
   const downReclaim = Math.max(0, current.high - price);
   const upSweep = current.low < swingLow;

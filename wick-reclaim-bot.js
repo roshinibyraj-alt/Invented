@@ -6,7 +6,7 @@ const BinanceTickFeed = require('./binance-tick-feed');
 const { STRATEGY, WINDOW_MS, evaluate } = require('./wick-reclaim-strategy');
 const SIDES = ['UP', 'DOWN'];
 const EPS = 1e-6;
-const RESET_REQUEST_ID = 'wick-reclaim-fresh-paper-20261204-v1';
+const RESET_REQUEST_ID = 'wick-reclaim-fresh-paper-20261205-v1';
 
 function validFeeSchedule(market) {
   if (market?.feesEnabled === false) return { rate: 0, exponent: 1 };
@@ -147,11 +147,11 @@ class WickReclaimBot extends CalibratedBot {
         });
         return;
       }
-      if (q.bestAsk > STRATEGY.maxEntryAsk + EPS) {
+      if (q.bestAsk >= STRATEGY.maxEntryAsk) {
         this.pendingEntry = null;
         state.status = 'WAITING';
         this.dirty = true;
-        this.setStatus(record, 'WAIT', `${pending.side} ask rose above $0.30 during latency; no fill.`, {
+        this.setStatus(record, 'WAIT', `${pending.side} ask reached $0.40 during latency; no fill because the gate is strictly below $0.40.`, {
           side: pending.side, bestAsk: q.bestAsk,
         });
         return;
@@ -179,8 +179,8 @@ class WickReclaimBot extends CalibratedBot {
       return;
     }
     const q = record.quotes[side];
-    if (q.bestAsk > STRATEGY.maxEntryAsk + EPS) {
-      this.setStatus(record, 'WAIT', `${side} wick setup detected, but ask is ${q.bestAsk.toFixed(3)}; waiting for $0.30 or lower.`, {
+    if (q.bestAsk >= STRATEGY.maxEntryAsk) {
+      this.setStatus(record, 'WAIT', `${side} wick setup detected, but ask is ${q.bestAsk.toFixed(3)}; waiting for an ask below $0.40.`, {
         side, bestAsk: q.bestAsk,
       });
       return;
@@ -193,7 +193,7 @@ class WickReclaimBot extends CalibratedBot {
     };
     state.status = 'ENTRY_PENDING';
     this.dirty = true;
-    this.setStatus(record, 'PENDING', `${side} wick setup and ≤ $0.30 ask; waiting 500 ms before entry.`, {
+    this.setStatus(record, 'PENDING', `${side} wick setup and ask below $0.40; waiting 500 ms before entry.`, {
       side, dueAt: this.pendingEntry.dueAt, isReversal: false,
     });
   }
@@ -208,13 +208,14 @@ class WickReclaimBot extends CalibratedBot {
       return;
     }
     const plan = planPurchase({
-      asks: q.asks, cash: account.cash, threshold: STRATEGY.maxEntryAsk,
+      asks: (q.asks || []).filter(level => Number.isFinite(level.price) && level.price < STRATEGY.maxEntryAsk),
+      cash: account.cash, threshold: STRATEGY.maxEntryAsk,
       baseShares: STRATEGY.baseShares, profitBudget: 0, fees,
     });
     if (!plan) {
       this.pendingEntry = null;
       state.status = 'NO_FILL';
-      this.setStatus(record, 'WAIT', 'No affordable visible shares at or below $0.30; no fill was assumed.', {
+    this.setStatus(record, 'WAIT', 'No affordable visible shares strictly below $0.40; no fill was assumed.', {
         side: pending.side,
       });
       this.dirty = true;
