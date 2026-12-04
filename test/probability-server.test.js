@@ -12,6 +12,20 @@ test('root serves the wick-reclaim state, health endpoint and mobile dashboard',
     spotFeed: { start() {}, stop() {}, snapshot: () => ({ status: 'WAITING', historyStatus: 'WAITING' }) },
   });
   bot.status = 'RUNNING';
+  bot.accounts['5m'].positions = [{
+    id: 'open-example', strategyId: Bot.STRATEGY.id, timeframe: '5m',
+    title: 'Open BTC 5m example', side: 'UP', shares: 100, initialShares: 100,
+    entryPrice: 0.25, openedAt: 1_699_999_990_000,
+    cost: 25, entryFees: 1, proceeds: 0,
+    windowEnd: 1_700_000_100_000,
+    mark: { at: 1_699_999_999_000, bid: 0.40, value: 40 },
+  }];
+  bot.accounts['5m'].history = [{
+    id: 'closed-example', strategyId: Bot.STRATEGY.id, timeframe: '5m',
+    side: 'DOWN', winner: 'DOWN', initialShares: 100, shares: 100,
+    entryPrice: 0.30, openedAt: 1_699_999_980_000,
+    exitPrice: 1, closedAt: 1_699_999_995_000, pnl: 68,
+  }];
   const server = startServer(bot, 0);
   await new Promise(resolve => server.once('listening', resolve));
   t.after(() => new Promise(resolve => server.close(resolve)));
@@ -24,7 +38,10 @@ test('root serves the wick-reclaim state, health endpoint and mobile dashboard',
   assert.equal(state.strategy.id, Bot.STRATEGY.id);
   assert.equal(state.strategy.maxEntryAsk, 0.30);
   assert.equal(state.strategy.baseShares, 100);
-  assert.equal(state.strategy.maxReversalsPerWindow, 1);
+  assert.equal(state.strategy.maxReversalsPerWindow, 0);
+  assert.equal(state.account.positions[0].openedAt, 1_699_999_990_000);
+  assert.equal(state.account.positions[0].mark.at, 1_699_999_999_000);
+  assert.equal(state.account.history[0].closedAt, 1_699_999_995_000);
 
   const html = await (await fetch(url)).text();
   assert.match(html, /BTC wick-reclaim/);
@@ -48,13 +65,18 @@ test('root serves the wick-reclaim state, health endpoint and mobile dashboard',
     document: { getElementById: node },
     fetch: async () => ({ ok: true, json: async () => state }),
     setInterval() {},
-    Date, console,
+    Date, Intl, console,
   });
   vm.runInContext(html.match(/<script>([\s\S]*?)<\/script>/)[1], context);
   await new Promise(resolve => setImmediate(resolve));
   assert.match(node('spot-price').textContent, /—/);
   assert.match(node('cash').textContent, /\$1,?500\.00/);
   assert.match(node('decision').innerHTML, /Discovering current market/);
+  assert.match(node('positions').innerHTML, /Entry price \/ time/);
+  assert.match(node('positions').innerHTML, /Latest bid \/ mark time/);
+  assert.match(node('positions').innerHTML, /Open · no exit fill yet/);
+  assert.match(node('trades').innerHTML, /Exit avg \/ time/);
+  assert.match(node('trades').innerHTML, /\$1\.000/);
 
   bot.status = 'ERROR';
   assert.equal((await fetch(`${url}/api/healthz`)).status, 503);

@@ -68,7 +68,10 @@ test('replaces price-only boxes with a fixed-size wick strategy and waits for po
   const { bot, market, setNow, setQuotes, getNow } = setup();
   assert.equal(WickReclaimBot.STRATEGY.baseShares, 100);
   assert.equal(WickReclaimBot.STRATEGY.maxEntryAsk, 0.30);
+  assert.equal(WickReclaimBot.STRATEGY.maxEntriesPerWindow, 1);
+  assert.equal(WickReclaimBot.STRATEGY.maxReversalsPerWindow, 0);
   assert.match(WickReclaimBot.STRATEGY.entryRule, /completed 5m candles/i);
+  assert.match(WickReclaimBot.STRATEGY.exits, /never sells or reverses/i);
 
   setQuotes(getNow(), { UP: 0.30, DOWN: 0.31 });
   bot.consider('5m', getNow());
@@ -85,6 +88,9 @@ test('replaces price-only boxes with a fixed-size wick strategy and waits for po
   assert.equal(position.shares, 100);
   assert.ok(position.entryFees > 0);
   assert.equal(position.fillModel, 'POST_LATENCY_TAKER_IOC_VISIBLE_DEPTH');
+  assert.equal(position.openedAt, afterLatency);
+  assert.equal(position.mark.at, afterLatency);
+  assert.equal(position.mark.bid, 0.25);
   assert.equal(bot.windowTrades[String(market.start)].entries, 1);
 });
 
@@ -97,7 +103,7 @@ test('waits for ask at or below $0.30 and never opens from price alone', () => {
   assert.match(bot.records['5m'].decision.reason, /waiting for \$0\.30 or lower/i);
 });
 
-test('opposite confirmed wick sells at visible bids and permits only one reversal', () => {
+test('opposite wick is informational and does not exit or reverse an open position', () => {
   const { bot, market, setNow, setSpot, setQuotes, getNow } = setup();
   setQuotes(getNow(), { UP: 0.30, DOWN: 0.30 }, { UP: 0.25 });
   bot.consider('5m', getNow());
@@ -117,80 +123,79 @@ test('opposite confirmed wick sells at visible bids and permits only one reversa
   now += 1000; setNow(now);
   setQuotes(now, { UP: 0.40, DOWN: 0.30 }, { UP: 0.35, UPSize: 100 });
   bot.consider('5m', now);
-  assert.equal(bot.pendingExit.heldSide, 'UP');
-
-  now += 501; setNow(now);
-  setSpot({ ...opposite, tickAt: now });
-  setQuotes(now, { UP: 0.40, DOWN: 0.30 }, { UP: 0.35, UPSize: 100 });
-  bot.consider('5m', now);
-  assert.equal(bot.accounts['5m'].positions.length, 0);
-  assert.equal(bot.accounts['5m'].history[0].status, 'CLOSED_BY_OPPOSITE_WICK');
-  assert.equal(bot.windowTrades[String(market.start)].reversals, 1);
-  assert.ok(bot.accounts['5m'].history[0].exitFees > 0);
-
-  now += 501; setNow(now);
-  setSpot({ ...opposite, tickAt: now });
-  setQuotes(now, { UP: 0.40, DOWN: 0.30 }, { UP: 0.35, UPSize: 100 });
-  bot.consider('5m', now);
-  assert.equal(bot.pendingEntry.side, 'DOWN');
-  now += 501; setNow(now);
-  setSpot({ ...opposite, tickAt: now });
-  setQuotes(now, { UP: 0.40, DOWN: 0.30 }, { UP: 0.35, UPSize: 100 });
-  bot.consider('5m', now);
-  assert.equal(bot.accounts['5m'].positions[0].side, 'DOWN');
-  assert.equal(bot.windowTrades[String(market.start)].entries, 2);
-
-  const anotherFlip = { ...opposite, price: 1175,
-    currentCandle: { start: START, open: 1130, high: 1200, low: 1000, close: 1175 } };
-  setSpot(anotherFlip);
-  now += 1000; setNow(now);
-  setQuotes(now, { UP: 0.30, DOWN: 0.40 }, { DOWN: 0.35 });
-  bot.consider('5m', now);
-  assert.equal(bot.pendingExit, null);
-  assert.equal(bot.accounts['5m'].positions[0].side, 'DOWN');
+  const state = bot.windowTrades[String(market.start)];
+  assert.equal(bot.pendingExit, undefined);
+  assert.equal(bot.accounts['5m'].positions.length, 1);
+  assert.equal(bot.accounts['5m'].positions[0].id, original.id);
+  assert.equal(bot.accounts['5m'].positions[0].side, 'UP');
+  assert.equal(bot.accounts['5m'].positions[0].sales.length, 0);
+  assert.equal(bot.accounts['5m'].history.length, 0);
+  assert.equal(state.entries, 1);
+  assert.equal(state.reversals, 0);
+  assert.equal(bot.pendingEntry, null);
+  assert.equal(bot.records['5m'].decision.action, 'HOLD');
+  assert.match(bot.records['5m'].decision.reason, /does not exit or reverse/i);
 });
 
-test('partial opposite-signal exits credit net proceeds once and do not reuse unchanged bid depth', () => {
-  const { bot, setNow, setSpot, setQuotes, getNow } = setup();
+test('closed trade records actual entry and resolution exit prices with timestamps', async () => {
+  const { bot, market, setNow, setQuotes, getNow } = setup();
   setQuotes(getNow(), { UP: 0.30, DOWN: 0.30 }, { UP: 0.25 });
   bot.consider('5m', getNow());
   let now = getNow() + 501;
   setNow(now);
   setQuotes(now, { UP: 0.30, DOWN: 0.30 }, { UP: 0.25 });
   bot.consider('5m', now);
-  const original = bot.accounts['5m'].positions[0];
-  const startingCash = bot.accounts['5m'].cash;
+  const position = bot.accounts['5m'].positions[0];
+  const entryAt = position.openedAt;
+  assert.equal(position.mark.at, entryAt);
+  assert.equal(bot.accounts['5m'].history.length, 0);
 
-  const opposite = {
-    status: 'CONNECTED', historyStatus: 'READY', tickAt: now + 1, price: 1120,
-    currentCandle: { start: START, open: 1130, high: 1200, low: 1100, close: 1120 },
-    candles: trendUpCandles(),
+  bot.data.resolvedWinner = () => 'UP';
+  now = market.end + 1000;
+  setNow(now);
+  await bot.settle(now);
+  const closed = bot.accounts['5m'].history[0];
+  assert.ok(closed);
+  assert.equal(closed.openedAt, entryAt);
+  assert.equal(closed.closedAt, now);
+  assert.equal(closed.exitPrice, 1);
+  assert.equal(bot.accounts['5m'].positions.length, 0);
+});
+
+test('same-strategy restart preserves open position and history without archiving or resetting', async () => {
+  const { bot } = setup();
+  let archiveCalls = 0;
+  let saved;
+  bot.ledgerStore = {
+    async archive() { archiveCalls += 1; return '/data/should-not-archive.json'; },
+    async save(payload) { saved = payload; },
   };
-  setSpot(opposite);
-  now += 1000; setNow(now);
-  setQuotes(now, { UP: 0.40, DOWN: 0.30 }, { UP: 0.35, UPSize: 40 });
-  bot.consider('5m', now);
-  now += 501; setNow(now);
-  setSpot({ ...opposite, tickAt: now });
-  setQuotes(now, { UP: 0.40, DOWN: 0.30 }, { UP: 0.35, UPSize: 40 });
-  bot.consider('5m', now);
+  const open = {
+    id: 'open-existing', strategyId: WickReclaimBot.STRATEGY.id,
+    side: 'UP', shares: 100, entryPrice: 0.27, openedAt: START + 12_345,
+  };
+  const closed = {
+    id: 'closed-existing', strategyId: WickReclaimBot.STRATEGY.id,
+    side: 'DOWN', entryPrice: 0.31, openedAt: START - 10_000,
+    exitPrice: 1, closedAt: START - 1_000, pnl: 60,
+  };
+  const priorLedger = {
+    strategyId: WickReclaimBot.STRATEGY.id,
+    historyResetRequestId: WICK_HISTORY_RESET_REQUEST_ID,
+    ledgerReset: { requestId: WICK_HISTORY_RESET_REQUEST_ID },
+    accounts: { '5m': {
+      initialCapital: 1500, cash: 1200, positions: [open], history: [closed],
+    } },
+    windowTrades: { [String(START)]: { windowStart: START, entries: 1, reversals: 0 } },
+  };
 
-  const afterPartial = bot.accounts['5m'].positions[0];
-  assert.equal(afterPartial.id, original.id);
-  assert.equal(afterPartial.shares, 60);
-  assert.equal(afterPartial.sales.length, 1);
-  const firstNetProceeds = 40 * 0.35
-    - Number((40 * 0.05 * (0.35 * 0.65)).toFixed(5));
-  assert.ok(Math.abs(bot.accounts['5m'].cash - (startingCash + firstNetProceeds)) < 1e-8);
-
-  const cashAfterPartial = bot.accounts['5m'].cash;
-  now += 501; setNow(now);
-  setSpot({ ...opposite, tickAt: now });
-  setQuotes(now, { UP: 0.40, DOWN: 0.30 }, { UP: 0.35, UPSize: 40 });
-  bot.consider('5m', now);
-  assert.equal(afterPartial.shares, 60);
-  assert.equal(afterPartial.sales.length, 1);
-  assert.equal(bot.accounts['5m'].cash, cashAfterPartial);
+  assert.equal(await restoreOrResetLedger(bot, priorLedger, WickReclaimBot.STRATEGY.id), 'restored');
+  assert.equal(archiveCalls, 0);
+  assert.equal(bot.accounts['5m'].cash, 1200);
+  assert.deepEqual(bot.accounts['5m'].positions, [open]);
+  assert.deepEqual(bot.accounts['5m'].history, [closed]);
+  assert.equal(bot.historyResetRequestId, WICK_HISTORY_RESET_REQUEST_ID);
+  assert.equal(saved.ledgerReset.requestId, WICK_HISTORY_RESET_REQUEST_ID);
 });
 
 test('startup archives the prior rotating-box ledger, resets to $1,500, then restores once', async () => {

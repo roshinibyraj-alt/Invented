@@ -76,13 +76,13 @@
           <li>Use the live Binance 5-minute candle. A lower wick plus an early snapback can signal UP; an upper wick plus a drop can signal DOWN. Current candle color is displayed, not used as a gate.</li>
           <li>The prior three completed candles set trend and swing context. With-bias setups need a smaller reclaim; countertrend/range setups also need a sweep of the prior swing and a stronger reclaim.</li>
           <li>Either Polymarket side must have an ask at or below $0.30. Each entry requests 100 shares; cash, fees, visible depth and 500 ms execution latency can reduce or prevent fills.</li>
-          <li>A confirmed opposite wick signal triggers an exit at visible bids; only one reversal is allowed per 5-minute window. Otherwise, positions settle at official market resolution.</li>
+          <li>Opposite wick signals are informational only: they never sell or reverse an open position. Positions remain open until official market resolution.</li>
         </ul>
       </article>
     </section>
 
     <section class="grid two section">
-      <article class="card"><div class="row"><h2>Recent trades</h2><span class="muted" id="trade-count">0 settled</span></div><div class="table-wrap" id="trades"><p class="empty">No trades yet.</p></div></article>
+      <article class="card"><div class="row"><h2>Recent closed trades</h2><span class="muted" id="trade-count">0 closed</span></div><div class="table-wrap" id="trades"><p class="empty">No closed trades yet.</p></div></article>
       <article class="card"><div class="row"><h2>Execution notes</h2><span class="muted">Paper only</span></div><div class="table-wrap" id="events"><p class="empty">No recent events.</p></div><p class="reset" id="reset-marker"></p></article>
     </section>
     <footer>Paper simulation only; no live orders. A wick-reclaim signal is a rule-based heuristic, not a forecast or guarantee. Fees and displayed depth are modeled, but paper fills cannot reproduce real queue position or market impact.</footer>
@@ -90,10 +90,12 @@
   <script>
     const $=id=>document.getElementById(id);
     const money=n=>Number.isFinite(Number(n))?(Number(n)<0?'-$':'$')+Math.abs(Number(n)).toFixed(2):'—';
-    const price=n=>Number.isFinite(Number(n))?'$'+Number(n).toFixed(3):'—';
+    const price=n=>n!=null&&Number.isFinite(Number(n))?'$'+Number(n).toFixed(3):'—';
     const usd=n=>Number.isFinite(Number(n))?'$'+Number(n).toLocaleString(undefined,{maximumFractionDigits:2}):'—';
     const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
     const sign=n=>`<span class="${Number(n)>=0?'good':'bad'}">${money(n)}</span>`;
+    const time=n=>n!=null&&Number.isFinite(Number(n))?new Intl.DateTimeFormat(undefined,{dateStyle:'medium',timeStyle:'medium'}).format(new Date(Number(n))):'—';
+    const priceTime=(n,at)=>`${price(n)}<br><span class="muted">${time(at)}</span>`;
     const table=(rows,headers,render,empty)=>!rows?.length?`<p class="empty">${empty}</p>`:`<table><thead><tr>${headers.map(h=>`<th>${h}</th>`).join('')}</tr></thead><tbody>${rows.map(render).join('')}</tbody></table>`;
     function render(s){
       const a=s.account||s.accounts?.['5m']||{},w=s.currentWindow,spot=s.spot||{},signal=w?.signal||spot.signal||null,m=signal||{};
@@ -112,8 +114,8 @@
       $('timer').textContent=w?`${Math.floor(w.secondsElapsed/60)}:${String(w.secondsElapsed%60).padStart(2,'0')} elapsed · ${Math.floor(w.secondsRemaining/60)}:${String(w.secondsRemaining%60).padStart(2,'0')} left`:'—';
       $('up-ask').textContent=price(w?.quotes?.UP?.bestAsk);$('down-ask').textContent=price(w?.quotes?.DOWN?.bestAsk);
       const d=w?.decision;$('decision').innerHTML=d?`<b>${esc(d.action||'STATUS')}:</b> ${esc(d.reason||'Waiting for a qualifying setup.')}`:esc(s.markets?.['5m']?.status||'Waiting for market data.');
-      $('positions').innerHTML=table((a.positions||[]).slice(0,10),['Side','Shares','Avg entry','Window','Mark / P&amp;L'],p=>`<tr><td class="${p.side==='UP'?'up':'down'}">${esc(p.side)}${p.isReversal?' · reversal':''}</td><td>${Number(p.shares||0).toFixed(2)}</td><td>${price(p.entryPrice)}</td><td>${esc(p.title||p.marketSlug||'BTC 5m')}</td><td>${p.unrealizedPnl==null?'—':sign(p.unrealizedPnl)}</td></tr>`,'No open positions.');
-      $('trades').innerHTML=table((a.history||[]).slice(0,10),['Side','Result','Shares','Entry','Net P&amp;L'],p=>`<tr><td class="${p.side==='UP'?'up':'down'}">${esc(p.side)}${p.isReversal?' · reversal':''}</td><td>${esc(p.winner||p.status||'—')}</td><td>${Number(p.initialShares||p.shares||0).toFixed(2)}</td><td>${price(p.entryPrice)}</td><td>${sign(p.pnl)}</td></tr>`,'No closed trades yet.');
+       $('positions').innerHTML=table((a.positions||[]).slice(0,10),['Side','Shares','Entry price / time','Latest bid / mark time','Exit'],p=>`<tr><td class="${p.side==='UP'?'up':'down'}">${esc(p.side)}</td><td>${Number(p.shares||0).toFixed(2)}</td><td>${priceTime(p.entryPrice,p.openedAt)}</td><td>${p.mark?`${price(p.mark.bid)} · ${p.unrealizedPnl==null?'P&amp;L unavailable':sign(p.unrealizedPnl)}<br><span class="muted">${time(p.mark.at)}</span>`:'No fresh mark'}</td><td>Open · no exit fill yet</td></tr>`,'No open positions.');
+       $('trades').innerHTML=table((a.history||[]).slice(0,10),['Side','Result','Shares','Entry price / time','Exit avg / time','Net P&amp;L'],p=>`<tr><td class="${p.side==='UP'?'up':'down'}">${esc(p.side)}</td><td>${esc(p.winner||p.status||'—')}</td><td>${Number(p.initialShares||p.shares||0).toFixed(2)}</td><td>${priceTime(p.entryPrice,p.openedAt)}</td><td>${priceTime(p.exitPrice,p.closedAt)}</td><td>${sign(p.pnl)}</td></tr>`,'No closed trades yet.');
       $('events').innerHTML=table((s.events||[]).slice(0,7),['Time','Note'],e=>`<tr><td>${new Date(e.at).toLocaleTimeString()}</td><td>${esc(e.message)}</td></tr>`,'No recent events.');
       const reset=s.ledgerReset;$('reset-marker').textContent=reset?`History reset: ${reset.requestId} · start ${money(reset.initialCapital)} · archived ${reset.archivedClosed||0} closed / ${reset.archivedOpen||0} open from ${reset.fromStrategyId||'fresh start'}.`:'Paper history reset marker pending.';
     }

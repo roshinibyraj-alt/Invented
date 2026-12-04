@@ -22,7 +22,6 @@ class WickReclaimBot extends CalibratedBot {
     this.spotFeed = options.spotFeed || new BinanceTickFeed({ now: this.now });
     this.windowTrades = {};
     this.pendingEntry = null;
-    this.pendingExit = null;
     this.ledgerReset = null;
     this.historyResetRequestId = null;
     this.lastSignal = null;
@@ -86,7 +85,6 @@ class WickReclaimBot extends CalibratedBot {
         record.status = 'Waiting for the current 5-minute market';
       }
       if (this.pendingEntry && this.pendingEntry.windowStart !== market?.start) this.pendingEntry = null;
-      if (this.pendingExit && this.pendingExit.windowStart !== market?.start) this.pendingExit = null;
       return;
     }
 
@@ -102,84 +100,23 @@ class WickReclaimBot extends CalibratedBot {
       return;
     }
 
-    if (this.pendingExit?.windowStart === market.start) this.pendingExit = null;
     this.manageEntry(record, market, state, signal, now);
   }
 
   manageHeldPosition(position, record, market, state, signal, now) {
-    const opposite = position.side === 'UP' ? 'DOWN' : 'UP';
-    if (!this.pendingExit && state.reversals < STRATEGY.maxReversalsPerWindow
-      && signal.ready && signal.side === opposite) {
-      const q = record.quotes[position.side];
-      if (!q || now - q.updatedAt > 3000 || q.tokenId !== position.tokenId) {
-        this.setStatus(record, 'WAIT', 'Opposite wick confirmed; waiting for a fresh sell-side book.', {
-          side: position.side, signalSide: opposite,
-        });
-        return;
-      }
-      this.pendingExit = {
-        windowStart: market.start, positionId: position.id, heldSide: position.side,
-        reverseSide: opposite, requestedAt: now,
-        dueAt: now + STRATEGY.submissionLatencyMs, bookAt: q.updatedAt,
-        signalId: signal.signalId, reason: 'Confirmed opposite BTC wick-reclaim signal',
-      };
-      state.status = 'EXIT_PENDING';
-      this.dirty = true;
-      this.setStatus(record, 'EXIT_PENDING', `${opposite} wick confirmed; waiting 500 ms before selling ${position.side} at visible bids.`, {
-        side: position.side, signalSide: opposite, dueAt: this.pendingExit.dueAt,
-      });
-      return;
-    }
-
-    if (this.pendingExit?.positionId === position.id) {
-      const pending = this.pendingExit;
-      const q = record.quotes[position.side];
-      if (now < pending.dueAt) {
-        this.setStatus(record, 'EXIT_PENDING', `Opposite signal triggered; post-latency exit is due in ${Math.max(0, pending.dueAt - now)} ms.`, {
-          side: position.side, signalSide: pending.reverseSide, dueAt: pending.dueAt,
-        });
-        return;
-      }
-      if (!q || now - q.updatedAt > 3000 || q.updatedAt <= pending.bookAt
-        || q.tokenId !== position.tokenId) {
-        if (now - pending.requestedAt <= 5000) {
-          this.setStatus(record, 'EXIT_PENDING', 'Waiting for a fresh post-latency bid book; no assumed sale.', {
-            side: position.side, signalSide: pending.reverseSide,
-          });
-          return;
-        }
-        this.pendingExit = null;
-        state.status = 'WAITING';
-        this.setStatus(record, 'HOLD', 'No fresh bid book arrived; position remains open and will be held unless a new opposite setup appears.', {
-          side: position.side,
-        });
-        return;
-      }
-      this.executeExit(position, record, market, state, q, now);
-      return;
-    }
-
-    const reason = state.reversals >= STRATEGY.maxReversalsPerWindow
-      ? 'One reversal was already used this window; holding the remaining position to official resolution.'
-      : 'Holding to official resolution unless the opposite wick-reclaim signal confirms.';
+    const oppositeSignal = signal.ready && signal.side !== position.side;
+    const reason = oppositeSignal
+      ? `Opposite ${signal.side} wick observed; it does not exit or reverse this position. Holding ${position.side} to official resolution.`
+      : `Holding ${position.side} to official market resolution; wick signals do not exit open positions.`;
     state.status = 'HOLDING';
-    this.setStatus(record, 'HOLD', reason, { side: position.side, positionId: position.id });
+    this.setStatus(record, 'HOLD', reason, {
+      side: position.side, signalSide: signal.side || null, positionId: position.id,
+    });
   }
 
   manageEntry(record, market, state, signal, now) {
     const pending = this.pendingEntry;
-    const reversal = state.reversals > 0 && state.entries === 1 && state.reversalReadyAt != null;
-    let side = signal.ready ? signal.side : null;
-    if (reversal) {
-      const expected = state.initialSide === 'UP' ? 'DOWN' : 'UP';
-      side = signal.ready && signal.side === expected ? expected : null;
-      if (now < state.reversalReadyAt) {
-        this.setStatus(record, 'WAIT', 'Previous side was sold; waiting briefly before the single allowed reversal.', {
-          signalSide: signal.side || null, side: expected,
-        });
-        return;
-      }
-    }
+    const side = signal.ready ? signal.side : null;
 
     if (pending && pending.windowStart === market.start) {
       const q = record.quotes[pending.side];
@@ -224,13 +161,7 @@ class WickReclaimBot extends CalibratedBot {
     }
 
     if (state.entries >= STRATEGY.maxEntriesPerWindow) {
-      this.setStatus(record, 'WAIT', 'The two-entry limit for this 5-minute window has been used.', {
-        side: signal.side || null,
-      });
-      return;
-    }
-    if (state.entries === 1 && !reversal) {
-      this.setStatus(record, 'WAIT', 'The first position has resolved or closed; no extra same-window entry is allowed.', {
+      this.setStatus(record, 'WAIT', 'One entry was already used this 5-minute window; no re-entry or reversal is allowed.', {
         side: signal.side || null,
       });
       return;
@@ -258,12 +189,12 @@ class WickReclaimBot extends CalibratedBot {
       windowStart: market.start, side, requestedAt: now,
       dueAt: now + STRATEGY.submissionLatencyMs,
       bookAt: q.updatedAt, signalId: signal.signalId,
-      isReversal: reversal,
+      isReversal: false,
     };
     state.status = 'ENTRY_PENDING';
     this.dirty = true;
     this.setStatus(record, 'PENDING', `${side} wick setup and ≤ $0.30 ask; waiting 500 ms before entry.`, {
-      side, dueAt: this.pendingEntry.dueAt, isReversal: reversal,
+      side, dueAt: this.pendingEntry.dueAt, isReversal: false,
     });
   }
 
@@ -309,8 +240,8 @@ class WickReclaimBot extends CalibratedBot {
     account.positions.unshift(position);
     state.entries += 1;
     state.lastEntryAt = now;
-    state.status = pending.isReversal ? 'REVERSED' : 'ENTERED';
-    if (!pending.isReversal) state.initialSide = pending.side;
+    state.status = 'ENTERED';
+    state.initialSide = pending.side;
     state.reversalReadyAt = null;
     this.pendingEntry = null;
     this.dirty = true;
@@ -319,75 +250,6 @@ class WickReclaimBot extends CalibratedBot {
       entryPrice: plan.entryPrice, isReversal: pending.isReversal,
     });
     this.log(`${pending.side} wick entry: ${plan.shares.toFixed(2)} shares at $${plan.entryPrice.toFixed(4)} plus $${plan.entryFees.toFixed(4)} fees.`);
-  }
-
-  executeExit(position, record, market, state, q, now) {
-    const pending = this.pendingExit;
-    const fills = [];
-    position.exitDepth = position.exitDepth || {};
-    for (const level of q.bids || []) {
-      const key = String(level.price);
-      const depth = position.exitDepth[key] || { seen: 0, available: 0 };
-      depth.available = Math.min(level.size,
-        depth.available + Math.max(0, level.size - depth.seen));
-      depth.seen = level.size;
-      position.exitDepth[key] = depth;
-      const shares = Math.min(position.shares, depth.available);
-      if (shares <= EPS) continue;
-      const fee = Number((shares * position.feeRate
-        * Math.pow(level.price * (1 - level.price), position.feeExponent)).toFixed(5));
-      const proceeds = shares * level.price - fee;
-      this.accounts['5m'].cash += proceeds;
-      position.shares -= shares;
-      depth.available -= shares;
-      position.proceeds += proceeds;
-      position.exitFees += fee;
-      position.fees += fee;
-      fills.push({ at: now, price: level.price, shares, fee, proceeds });
-    }
-    for (const [price, depth] of Object.entries(position.exitDepth)) {
-      if (!(q.bids || []).some(level => String(level.price) === price)) {
-        depth.seen = 0; depth.available = 0;
-      }
-    }
-    position.sales.push(...fills);
-    position.mark = this.mark(position, q, now);
-    if (fills.length) this.dirty = true;
-
-    if (position.shares <= EPS) {
-      position.shares = 0;
-      position.closedAt = now;
-      position.pnl = position.proceeds - position.cost - position.entryFees;
-      position.payout = position.proceeds;
-      position.exitPrice = (position.proceeds + position.exitFees) / position.initialShares;
-      position.closeReason = pending.reason;
-      position.status = 'CLOSED_BY_OPPOSITE_WICK';
-      position.remainingSharesAtClose = 0;
-      position.shares = position.initialShares;
-      const account = this.accounts['5m'];
-      account.positions = account.positions.filter(item => item.id !== position.id);
-      account.history.unshift(position);
-      account.history = account.history.slice(0, 5000);
-      state.reversals += 1;
-      state.reversalReadyAt = now + STRATEGY.submissionLatencyMs;
-      state.status = 'REVERSED';
-      this.pendingExit = null;
-      this.dirty = true;
-      this.log(`${position.side} exited after opposite wick signal: ${position.pnl >= 0 ? '+' : ''}$${position.pnl.toFixed(2)} net after fees; awaiting one ${pending.reverseSide} reversal.`);
-      this.setStatus(record, 'SOLD', `${position.side} position sold at visible bids after an opposite wick signal; net ${position.pnl >= 0 ? '+' : ''}$${position.pnl.toFixed(2)}.`, {
-        side: position.side, nextSide: pending.reverseSide, positionId: position.id,
-      });
-      return;
-    }
-
-    pending.bookAt = q.updatedAt;
-    pending.requestedAt = now;
-    pending.dueAt = now + STRATEGY.submissionLatencyMs;
-    this.setStatus(record, fills.length ? 'PARTIAL_EXIT' : 'EXIT_PENDING',
-      fills.length
-        ? `Sold ${fills.reduce((sum, fill) => sum + fill.shares, 0).toFixed(2)} shares; ${position.shares.toFixed(2)} remain. Continuing at fresh visible bids.`
-        : 'No new visible bid depth was available; position remains open.',
-      { side: position.side, signalSide: pending.reverseSide, positionId: position.id });
   }
 
   async settle(now) {
@@ -409,7 +271,6 @@ class WickReclaimBot extends CalibratedBot {
     this.events = [];
     this.windowTrades = {};
     this.pendingEntry = null;
-    this.pendingExit = null;
     this.historyResetRequestId = requestId;
     this.ledgerReset = {
       requestId, at: this.now(), fromStrategyId: savedLedger?.strategyId || savedLedger?.snapshot?.strategy?.id || null,
@@ -440,7 +301,6 @@ class WickReclaimBot extends CalibratedBot {
     this.ledgerReset = saved.ledgerReset || null;
     this.historyResetRequestId = saved.historyResetRequestId || null;
     this.pendingEntry = null;
-    this.pendingExit = null;
   }
 
   async flushLedger() {
@@ -478,7 +338,7 @@ class WickReclaimBot extends CalibratedBot {
       now, mode: 'PAPER', strategy: STRATEGY, status: this.status,
       lastError: this.lastError, account, accounts: { '5m': account },
       markets: this.records, currentWindow,
-      pendingEntry: this.pendingEntry, pendingExit: this.pendingExit,
+      pendingEntry: this.pendingEntry,
       windowTrades: this.windowTrades, spot: this.spotFeed.snapshot(),
       ledgerReset: this.ledgerReset, historyResetRequestId: this.historyResetRequestId,
       persistence: { enabled: !!this.ledgerStore, lastSavedAt: this.lastSavedAt, error: this.persistenceError },

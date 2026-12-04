@@ -8,7 +8,8 @@ The active production entrypoint is `WickReclaimBot`, with a live paper dashboar
 - A lower wick plus live snapback can signal UP; an upper wick plus live drop can signal DOWN. The current candle can still be red or green; its color is displayed but is not a gate.
 - With-bias setups use a smaller wick/reclaim threshold. Countertrend or range setups must sweep the prior three-candle swing and reclaim more of the wick. Stale, incomplete or misaligned data produces no signal.
 - Either Polymarket outcome must have a fresh ask at or below **$0.30**. Each entry requests **100 shares**; fills depend on available cash, fee schedule, visible depth, and 500 ms post-trigger latency.
-- A confirmed opposite wick signal starts an exit against visible bids. At most one reversal is allowed per five-minute window. Without an opposite signal, positions settle at the official market result.
+- An opposite wick is informational only; it never sells or reverses an open position. Positions settle at the official market result.
+- Open-position rows show entry price/time and the latest bid mark/time. Closed trades show entry price/time and the effective exit price/time.
 - The active fee schedule is charged on buys and sales. There is no profit rollover, compounding, or martingale sizing.
 - The previous rotating-box ledger is archived before the strategy switch; the new paper ledger starts at **$1,500** and persists its reset marker across restarts.
 

@@ -56,8 +56,12 @@ test('dashboard serves the wick-reclaim paper strategy', async t => {
   assert.match(html, /Top wick/);
   assert.match(html, /\$0\.30/);
   assert.match(html, /Binance.*5-minute/i);
-  assert.match(html, /one reversal/i);
+  assert.match(html, /Entry price \/ time/);
+  assert.match(html, /Latest bid \/ mark time/);
+  assert.match(html, /Exit avg \/ time/);
+  assert.match(html, /Opposite wick signals are informational only/);
   assert.match(html, /official market resolution/i);
+  assert.doesNotMatch(html, /opposite wick signal triggers an exit|one reversal is allowed/i);
   assert.match(html, /color-scheme:\s*dark/i);
   assert.match(html, /viewport/);
   assert.doesNotMatch(html, /Rotating boxes|profit transfers|one box per window/i);
