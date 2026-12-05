@@ -36,7 +36,7 @@ test('root serves the wick-reclaim state, health endpoint and mobile dashboard',
   assert.equal((await health.json()).mode, 'PAPER');
   const state = await (await fetch(`${url}/api/state`)).json();
   assert.equal(state.strategy.id, Bot.STRATEGY.id);
-  assert.equal(state.strategy.maxEntryAsk, 0.40);
+  assert.equal(state.strategy.maxEntryAsk, 0.70);
   assert.equal(state.strategy.baseShares, 100);
   assert.equal(state.strategy.maxReversalsPerWindow, 0);
   assert.equal(state.account.positions[0].openedAt, 1_699_999_990_000);

@@ -7,7 +7,7 @@ The active production entrypoint is `WickReclaimBot`, with a live paper dashboar
 - Binance BTCUSDT live trades form the current 5-minute candle; three completed, contiguous Binance 5-minute candles provide recent trend and swing context.
 - A lower wick is measured from the lower body edge to the candle low; an upper wick is measured from the high to the upper body edge. A measured wick plus a live snapback can signal a side; the candle can be red or green and color is not a gate.
 - With-bias setups use a smaller wick/reclaim threshold. Countertrend or range setups must sweep the prior three-candle swing and reclaim more of the wick. Stale, incomplete or misaligned data produces no signal.
-- Either Polymarket outcome must have a fresh ask strictly below **$0.40**. Each entry requests **100 shares**; fills depend on available cash, fee schedule, visible depth, and 500 ms post-trigger latency.
+- Either Polymarket outcome must have a fresh ask strictly below **$0.70**. Each entry requests **100 shares**; fills depend on available cash, fee schedule, visible depth, and 500 ms post-trigger latency.
 - An opposite wick is informational only; it never sells or reverses an open position. Positions settle at the official market result.
 - Open-position rows show entry price/time and the latest bid mark/time. Closed trades show entry price/time and the effective exit price/time.
 - The active fee schedule is charged on buys and sales. There is no profit rollover, compounding, or martingale sizing.

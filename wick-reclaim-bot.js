@@ -151,7 +151,7 @@ class WickReclaimBot extends CalibratedBot {
         this.pendingEntry = null;
         state.status = 'WAITING';
         this.dirty = true;
-        this.setStatus(record, 'WAIT', `${pending.side} ask reached $0.40 during latency; no fill because the gate is strictly below $0.40.`, {
+        this.setStatus(record, 'WAIT', `${pending.side} ask reached $0.70 during latency; no fill because the gate is strictly below $0.70.`, {
           side: pending.side, bestAsk: q.bestAsk,
         });
         return;
@@ -180,7 +180,7 @@ class WickReclaimBot extends CalibratedBot {
     }
     const q = record.quotes[side];
     if (q.bestAsk >= STRATEGY.maxEntryAsk) {
-      this.setStatus(record, 'WAIT', `${side} wick setup detected, but ask is ${q.bestAsk.toFixed(3)}; waiting for an ask below $0.40.`, {
+      this.setStatus(record, 'WAIT', `${side} wick setup detected, but ask is ${q.bestAsk.toFixed(3)}; waiting for an ask below $0.70.`, {
         side, bestAsk: q.bestAsk,
       });
       return;
@@ -193,7 +193,7 @@ class WickReclaimBot extends CalibratedBot {
     };
     state.status = 'ENTRY_PENDING';
     this.dirty = true;
-    this.setStatus(record, 'PENDING', `${side} wick setup and ask below $0.40; waiting 500 ms before entry.`, {
+    this.setStatus(record, 'PENDING', `${side} wick setup and ask below $0.70; waiting 500 ms before entry.`, {
       side, dueAt: this.pendingEntry.dueAt, isReversal: false,
     });
   }
@@ -215,7 +215,7 @@ class WickReclaimBot extends CalibratedBot {
     if (!plan) {
       this.pendingEntry = null;
       state.status = 'NO_FILL';
-    this.setStatus(record, 'WAIT', 'No affordable visible shares strictly below $0.40; no fill was assumed.', {
+      this.setStatus(record, 'WAIT', 'No affordable visible shares strictly below $0.70; no fill was assumed.', {
         side: pending.side,
       });
       this.dirty = true;

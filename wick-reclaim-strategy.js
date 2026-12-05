@@ -9,13 +9,13 @@ const STRATEGY = Object.freeze({
   timeframes: ['5m'],
   source: 'Binance BTCUSDT live trades and 5m candles',
   baseShares: 100,
-  maxEntryAsk: 0.40,
+  maxEntryAsk: 0.70,
   maxEntriesPerWindow: 1,
   maxReversalsPerWindow: 0,
   submissionLatencyMs: 500,
   exits: 'Hold open positions to official market resolution. An opposite wick is informational only and never sells or reverses a position.',
   entryRule: 'Measure lower wick as min(open, close) minus low and upper wick as high minus max(open, close), against the median true range of the prior three completed 5m candles. Require a live snapback; countertrend or range setups also require a prior three-candle swing sweep. No current-candle color gate.',
-  warning: 'Unproven paper-only strategy. Entry requires an ask strictly below $0.40; fills use fresh visible depth, post-latency prices, and the market fee schedule.',
+  warning: 'Unproven paper-only strategy. Entry requires an ask strictly below $0.70; fills use fresh visible depth, post-latency prices, and the market fee schedule.',
 });
 
 function median(values) {

@@ -67,7 +67,7 @@ function setup() {
 test('replaces price-only boxes with a fixed-size wick strategy and waits for post-latency books', () => {
   const { bot, market, setNow, setQuotes, getNow } = setup();
   assert.equal(WickReclaimBot.STRATEGY.baseShares, 100);
-  assert.equal(WickReclaimBot.STRATEGY.maxEntryAsk, 0.40);
+  assert.equal(WickReclaimBot.STRATEGY.maxEntryAsk, 0.70);
   assert.equal(WickReclaimBot.STRATEGY.maxEntriesPerWindow, 1);
   assert.equal(WickReclaimBot.STRATEGY.maxReversalsPerWindow, 0);
   assert.match(WickReclaimBot.STRATEGY.entryRule, /completed 5m candles/i);
@@ -94,35 +94,35 @@ test('replaces price-only boxes with a fixed-size wick strategy and waits for po
   assert.equal(bot.windowTrades[String(market.start)].entries, 1);
 });
 
-test('requires the ask to be strictly below $0.40 and never opens from price alone', () => {
+test('requires the ask to be strictly below $0.70 and never opens from price alone', () => {
   const { bot, setQuotes, getNow } = setup();
-  setQuotes(getNow(), { UP: 0.40, DOWN: 0.40 });
+  setQuotes(getNow(), { UP: 0.70, DOWN: 0.70 });
   bot.consider('5m', getNow());
   assert.equal(bot.pendingEntry, null);
   assert.equal(bot.accounts['5m'].positions.length, 0);
-  assert.match(bot.records['5m'].decision.reason, /waiting for an ask below \$0\.40/i);
+  assert.match(bot.records['5m'].decision.reason, /waiting for an ask below \$0\.70/i);
 });
 
-test('strict $0.40 gate excludes the boundary level but can fill cheaper visible depth', () => {
+test('strict $0.70 gate excludes the boundary level but can fill cheaper visible depth', () => {
   const { bot, market, setNow, setQuotes, getNow } = setup();
-  setQuotes(getNow(), { UP: 0.39, DOWN: 0.41 }, { UP: 0.25, UPSize: 50 });
+  setQuotes(getNow(), { UP: 0.69, DOWN: 0.71 }, { UP: 0.25, UPSize: 50 });
   bot.records['5m'].quotes.UP.asks = [
-    { price: 0.39, size: 50 },
-    { price: 0.40, size: 1000 },
+    { price: 0.69, size: 50 },
+    { price: 0.70, size: 1000 },
   ];
   bot.consider('5m', getNow());
   const afterLatency = getNow() + 501;
   setNow(afterLatency);
-  setQuotes(afterLatency, { UP: 0.39, DOWN: 0.41 }, { UP: 0.25, UPSize: 50 });
+  setQuotes(afterLatency, { UP: 0.69, DOWN: 0.71 }, { UP: 0.25, UPSize: 50 });
   bot.records['5m'].quotes.UP.asks = [
-    { price: 0.39, size: 50 },
-    { price: 0.40, size: 1000 },
+    { price: 0.69, size: 50 },
+    { price: 0.70, size: 1000 },
   ];
   bot.consider('5m', afterLatency);
   const position = bot.accounts['5m'].positions[0];
   assert.equal(position.shares, 50);
-  assert.equal(position.entryPrice, 0.39);
-  assert.equal(position.cost, 19.5);
+  assert.equal(position.entryPrice, 0.69);
+  assert.equal(position.cost, 34.5);
   assert.equal(bot.windowTrades[String(market.start)].entries, 1);
 });
 
