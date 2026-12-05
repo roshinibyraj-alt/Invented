@@ -1,6 +1,10 @@
 'use strict';
 
 const WINDOW_MS = 5 * 60 * 1000;
+const DEFAULT_WICK_THRESHOLDS = Object.freeze({
+  alignedWickR: 0.25,
+  countertrendWickR: 0.30,
+});
 const STRATEGY = Object.freeze({
   id: 'invented-btc5m-wick-reclaim-v1',
   version: 3,
@@ -35,7 +39,7 @@ function validCandle(candle) {
     && candle.high >= Math.max(candle.open, candle.close);
 }
 
-function evaluate({ spot, windowStart, now }) {
+function evaluate({ spot, windowStart, now, thresholds = DEFAULT_WICK_THRESHOLDS }) {
   const skip = (reason, details = {}) => ({
     ready: false, side: null, reason, at: now, ...details,
   });
@@ -91,19 +95,31 @@ function evaluate({ spot, windowStart, now }) {
     const reclaim = side === 'UP' ? upReclaim : downReclaim;
     const swept = side === 'UP' ? upSweep : downSweep;
     const aligned = bias === side;
-    const minWick = referenceRange * (aligned ? 0.25 : 0.30);
+    const alignedWickR = Number.isFinite(thresholds?.alignedWickR)
+      ? thresholds.alignedWickR : DEFAULT_WICK_THRESHOLDS.alignedWickR;
+    const countertrendWickR = Number.isFinite(thresholds?.countertrendWickR)
+      ? thresholds.countertrendWickR : DEFAULT_WICK_THRESHOLDS.countertrendWickR;
+    const minWick = referenceRange * (aligned ? alignedWickR : countertrendWickR);
     const minReclaim = aligned
       ? Math.max(referenceRange * 0.10, wick * 0.20)
       : Math.max(referenceRange * 0.20, wick * 0.35);
-    const qualifies = wick >= minWick && reclaim >= minReclaim && (aligned || swept);
+    const scoreWickMinimum = referenceRange * (aligned
+      ? DEFAULT_WICK_THRESHOLDS.alignedWickR
+      : DEFAULT_WICK_THRESHOLDS.countertrendWickR);
+    const wickPass = wick >= minWick;
+    const reclaimPass = reclaim >= minReclaim;
+    const sweepPass = aligned || swept;
+    const qualifies = wickPass && reclaimPass && sweepPass;
     return {
       side, aligned, swept, wick, reclaim, minWick, minReclaim,
-      score: wick / minWick + reclaim / minReclaim,
+      wickPass, reclaimPass, sweepPass,
+      score: wick / scoreWickMinimum + reclaim / minReclaim,
       qualifies,
     };
   }
 
-  const candidates = [candidate('UP'), candidate('DOWN')].filter(item => item.qualifies);
+  const candidateChecks = [candidate('UP'), candidate('DOWN')];
+  const candidates = candidateChecks.filter(item => item.qualifies);
   const metrics = {
     source: 'BINANCE_BTCUSDT',
     spotPrice: price,
@@ -116,6 +132,7 @@ function evaluate({ spot, windowStart, now }) {
     bias, trendMove, referenceRange, swingLow, swingHigh,
     up: { wick: upWick, reclaim: upReclaim, swept: upSweep },
     down: { wick: downWick, reclaim: downReclaim, swept: downSweep },
+    candidateChecks: Object.fromEntries(candidateChecks.map(item => [item.side, item])),
   };
 
   if (!candidates.length) {
@@ -142,4 +159,6 @@ function evaluate({ spot, windowStart, now }) {
   };
 }
 
-module.exports = { STRATEGY, WINDOW_MS, median, validCandle, evaluate };
+module.exports = {
+  STRATEGY, WINDOW_MS, DEFAULT_WICK_THRESHOLDS, median, validCandle, evaluate,
+};

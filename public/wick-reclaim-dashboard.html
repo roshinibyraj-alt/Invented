@@ -16,9 +16,11 @@
     .kv{display:grid;grid-template-columns:1fr auto;gap:8px 12px;margin-top:13px;padding-top:12px;border-top:1px solid var(--line);font-size:12px}.kv span{color:var(--muted)}.kv strong{text-align:right;font-variant-numeric:tabular-nums}
     .section{margin-top:12px}.window-head{align-items:flex-start}.timer{color:var(--amber);font-size:12px;font-weight:750;white-space:nowrap}.quotes{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px;margin-top:13px}.quote{background:var(--panel2);border-radius:12px;padding:12px}.quote .value{display:block;font-size:21px;font-weight:780;margin-top:3px;font-variant-numeric:tabular-nums}.decision{padding:13px;border:1px solid #303a47;border-radius:12px;background:#0c1016;color:var(--muted);margin-top:12px}.decision b{color:var(--text)}
     .bars{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.bar{padding:12px;border-radius:12px;background:var(--panel2)}.bar-title{font-size:11px;color:var(--muted)}.bar-value{font-size:17px;font-weight:760;margin-top:4px}
+     .compare-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:9px;margin-top:12px}.compare-box{padding:12px;border-radius:12px;background:var(--panel2);min-width:0}.compare-label{font-size:10px;color:var(--muted);text-transform:uppercase;letter-spacing:.07em}.compare-value{font-size:17px;font-weight:760;margin-top:4px;font-variant-numeric:tabular-nums}.compare-table{margin-top:12px}.compare-note{font-size:11px;color:var(--muted);margin-top:9px}
     .table-wrap{overflow-x:auto}table{width:100%;border-collapse:collapse;font-size:12px;white-space:nowrap}td,th{text-align:left;padding:9px 7px;border-bottom:1px solid var(--line)}th{color:var(--muted);font-size:9px;text-transform:uppercase;letter-spacing:.08em;font-weight:700}tr:last-child td{border-bottom:0}.empty{color:var(--muted);padding:12px 0}
     .rules ul{margin:10px 0 0;padding-left:18px;color:var(--muted);font-size:12px}.rules li+li{margin-top:7px}.reset{color:#7f8b99;font-size:10px;overflow-wrap:anywhere;margin-top:12px}footer{color:#788491;font-size:10px;padding:16px 2px 0}
     @media(max-width:700px){.shell{padding:16px 11px 32px}.metrics{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.three{grid-template-columns:1fr}.two{grid-template-columns:1fr}.card{padding:13px;border-radius:14px}.signal{font-size:20px}.timer{font-size:10px}}
+     @media(max-width:700px){.compare-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
   </style>
 </head>
 <body>
@@ -63,6 +65,12 @@
         </div>
         <div class="decision" id="decision">Connecting to the paper bot…</div>
       </article>
+    </section>
+
+    <section class="card section">
+      <div class="row"><h2>Wick threshold comparison · shadow only</h2><span class="muted" id="comparison-start">—</span></div>
+      <p class="sub">Current rules stay in control. The second column simulates only lower minimum-wick thresholds; it cannot place or exit active paper trades.</p>
+      <div id="comparison"><p class="empty">Waiting for the first live evaluation.</p></div>
     </section>
 
     <section class="grid two section">
@@ -118,6 +126,38 @@
        $('trades').innerHTML=table((a.history||[]).slice(0,10),['Side','Result','Shares','Entry price / time','Exit avg / time','Net P&amp;L'],p=>`<tr><td class="${p.side==='UP'?'up':'down'}">${esc(p.side)}</td><td>${esc(p.winner||p.status||'—')}</td><td>${Number(p.initialShares||p.shares||0).toFixed(2)}</td><td>${priceTime(p.entryPrice,p.openedAt)}</td><td>${priceTime(p.exitPrice,p.closedAt)}</td><td>${sign(p.pnl)}</td></tr>`,'No closed trades yet.');
       $('events').innerHTML=table((s.events||[]).slice(0,7),['Time','Note'],e=>`<tr><td>${new Date(e.at).toLocaleTimeString()}</td><td>${esc(e.message)}</td></tr>`,'No recent events.');
       const reset=s.ledgerReset;$('reset-marker').textContent=reset?`History reset: ${reset.requestId} · start ${money(reset.initialCapital)} · archived ${reset.archivedClosed||0} closed / ${reset.archivedOpen||0} open from ${reset.fromStrategyId||'fresh start'}.`:'Paper history reset marker pending.';
+       renderComparison(s.thresholdComparison);
+    }
+    function renderComparison(c){
+      if(!c){$('comparison').innerHTML='<p class="empty">Threshold comparison data unavailable.</p>';return}
+      $('comparison-start').textContent=c.startedAt?`Since ${time(c.startedAt)}`:'Starting on first live evaluation';
+      if(!c.startedAt){$('comparison').innerHTML=`<p class="empty">${esc(c.status||'Waiting for comparison to start.')}</p>`;return}
+      const counts=c.counters||{},base=c.baseline||{},shadow=c.shadow||{},window=c.currentWindow||{};
+      const cards=[
+        ['Completed windows',counts.comparedWindows||0],
+        ['Active-rule signal windows',counts.baselineSignalWindows||0],
+        ['Looser-rule signal windows',counts.shadowSignalWindows||0],
+        ['Looser-only windows',counts.shadowOnlySignalWindows||0],
+      ];
+      const cardHtml=cards.map(([label,value])=>`<div class="compare-box"><div class="compare-label">${esc(label)}</div><div class="compare-value">${Number(value).toLocaleString()}</div></div>`).join('');
+      const pct=value=>Number.isFinite(value)?`${(value*100).toFixed(1)}%`:'—';
+      const rows=[
+        ['Closed trades',base.closedTrades||0,shadow.closedTrades||0],
+        ['Realized net P&amp;L',money(base.realizedPnl||0),money(shadow.realizedPnl||0)],
+        ['Win rate',pct(base.winRate),pct(shadow.winRate)],
+        ['Fees paid',money(base.fees||0),money(shadow.fees||0)],
+        ['Closed-equity max drawdown',money(base.maxClosedDrawdown||0),money(shadow.maxClosedDrawdown||0)],
+        ['Open trades',base.openTrades||0,shadow.openTrades||0],
+      ];
+      const baseline=esc(window.baselineSignal?.ready?`${window.baselineSignal.side} signal`:'No signal now');
+      const candidate=esc(window.shadowSignal?.ready?`${window.shadowSignal.side} candidate`:'No candidate now');
+      const decision=esc(window.reason||c.status||'');
+      $('comparison').innerHTML=`<div class="compare-grid">${cardHtml}</div>
+        <div class="table-wrap compare-table"><table><thead><tr><th>Since comparison start</th><th>Active · 0.25R / 0.30R</th><th>Shadow · 0.20R / 0.25R</th></tr></thead><tbody>
+        ${rows.map(r=>`<tr><td>${r[0]}</td><td>${r[1]}</td><td>${r[2]}</td></tr>`).join('')}
+        </tbody></table></div>
+        <div class="compare-note"><b>Current window:</b> ${baseline} · ${candidate} · ${decision}<br>
+        Starting cash: ${money(base.startingCash)} each. Same snapback and swing-sweep rules, 100-share size, strict &lt;$0.40 gate, 500 ms latency, visible-depth fees and resolution settlement. Baseline excludes positions already open when comparison began. Drawdown uses closed trades only.</div>`;
     }
     async function poll(){try{const r=await fetch('/api/state',{cache:'no-store'});if(!r.ok)throw Error(`API ${r.status}`);render(await r.json())}catch(e){$('status').textContent='API RETRY';$('decision').textContent=`Waiting for bot state: ${e.message}`}}
     poll();setInterval(poll,2000);

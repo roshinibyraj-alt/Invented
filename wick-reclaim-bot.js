@@ -4,6 +4,7 @@ const { CalibratedBot, quote } = require('./calibrated-bot');
 const { planPurchase } = require('./rotating-box-bot');
 const BinanceTickFeed = require('./binance-tick-feed');
 const { STRATEGY, WINDOW_MS, evaluate } = require('./wick-reclaim-strategy');
+const { WickThresholdShadow } = require('./wick-threshold-shadow');
 const SIDES = ['UP', 'DOWN'];
 const EPS = 1e-6;
 const RESET_REQUEST_ID = 'wick-reclaim-fresh-paper-20261205-v1';
@@ -25,6 +26,7 @@ class WickReclaimBot extends CalibratedBot {
     this.ledgerReset = null;
     this.historyResetRequestId = null;
     this.lastSignal = null;
+    this.thresholdShadow = new WickThresholdShadow({ now: this.now });
   }
 
   start() {
@@ -89,9 +91,13 @@ class WickReclaimBot extends CalibratedBot {
     }
 
     const state = this.windowState(market.start);
-    const signal = this.currentSignal(market, now);
+    const spot = this.spotFeed.snapshot();
+    const signal = evaluate({ spot, windowStart: market.start, now });
     this.lastSignal = signal;
     record.wickSignal = signal;
+    if (this.thresholdShadow.consider({
+      spot, market, record, baselineSignal: signal, baseAccount: account, now,
+    })) this.dirty = true;
     const held = account.positions.find(position => position.windowStart === market.start);
 
     if (held) {
@@ -257,6 +263,7 @@ class WickReclaimBot extends CalibratedBot {
     const history = this.accounts['5m'].history;
     const before = new Set(history.map(position => position.id));
     await super.settle(now);
+    if (await this.thresholdShadow.settle(now, this.data, this.now)) this.dirty = true;
     const newlyResolved = history.filter(position => !before.has(position.id)
       && position.strategyId === STRATEGY.id);
     for (const position of newlyResolved) {
@@ -272,6 +279,7 @@ class WickReclaimBot extends CalibratedBot {
     this.events = [];
     this.windowTrades = {};
     this.pendingEntry = null;
+    this.thresholdShadow = new WickThresholdShadow({ now: this.now });
     this.historyResetRequestId = requestId;
     this.ledgerReset = {
       requestId, at: this.now(), fromStrategyId: savedLedger?.strategyId || savedLedger?.snapshot?.strategy?.id || null,
@@ -302,6 +310,7 @@ class WickReclaimBot extends CalibratedBot {
     this.ledgerReset = saved.ledgerReset || null;
     this.historyResetRequestId = saved.historyResetRequestId || null;
     this.pendingEntry = null;
+    this.thresholdShadow.restore(saved.thresholdShadow || null);
   }
 
   async flushLedger() {
@@ -309,7 +318,9 @@ class WickReclaimBot extends CalibratedBot {
     const payload = structuredClone({
       strategyId: STRATEGY.id, accounts: this.accounts, events: this.events,
       windowTrades: this.windowTrades, ledgerReset: this.ledgerReset,
-      historyResetRequestId: this.historyResetRequestId, savedAt: this.now(),
+      historyResetRequestId: this.historyResetRequestId,
+      thresholdShadow: this.thresholdShadow.serialize(),
+      savedAt: this.now(),
     });
     const write = this.saveChain.catch(() => {}).then(() => this.ledgerStore.save(payload));
     this.saveChain = write;
@@ -341,6 +352,7 @@ class WickReclaimBot extends CalibratedBot {
       markets: this.records, currentWindow,
       pendingEntry: this.pendingEntry,
       windowTrades: this.windowTrades, spot: this.spotFeed.snapshot(),
+      thresholdComparison: this.thresholdShadow.snapshot(this.accounts['5m'], now),
       ledgerReset: this.ledgerReset, historyResetRequestId: this.historyResetRequestId,
       persistence: { enabled: !!this.ledgerStore, lastSavedAt: this.lastSavedAt, error: this.persistenceError },
       events: this.events,
