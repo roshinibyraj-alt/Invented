@@ -2,20 +2,20 @@
 
 const WINDOW_MS = 5 * 60 * 1000;
 const STRATEGY = Object.freeze({
-  id: 'invented-btc5m-wick-reclaim-v1',
-  version: 3,
-  name: 'BTC 5m · Live wick reclaim',
+  id: 'invented-btc5m-wick-reclaim-opposite-v2',
+  version: 4,
+  name: 'BTC 5m · Opposite-side wick entry',
   mode: 'PAPER',
   timeframes: ['5m'],
   source: 'Binance BTCUSDT live trades and 5m candles',
   baseShares: 100,
-  maxEntryAsk: 0.70,
+  maxEntryAsk: 0.50,
   maxEntriesPerWindow: 1,
   maxReversalsPerWindow: 0,
   submissionLatencyMs: 500,
   exits: 'Hold open positions to official market resolution. An opposite wick is informational only and never sells or reverses a position.',
-  entryRule: 'Measure lower wick as min(open, close) minus low and upper wick as high minus max(open, close), against the median true range of the prior three completed 5m candles. Require a live snapback; countertrend or range setups also require a prior three-candle swing sweep. No current-candle color gate.',
-  warning: 'Unproven paper-only strategy. Entry requires an ask strictly below $0.70; fills use fresh visible depth, post-latency prices, and the market fee schedule.',
+  entryRule: 'Measure wick reclaim setups using the prior three completed 5m candles. Capture the first confirmed signal for the window, then target the opposite outcome side. Keep that signal pending until the opposite-side ask is strictly below $0.50 or the window closes; later signal changes do not replace it.',
+  warning: 'Unproven paper-only strategy. Only enter the opposite outcome side at an executable ask strictly below $0.50; fills use fresh visible depth, post-latency prices, cash limits, and the market fee schedule.',
 });
 
 function median(values) {

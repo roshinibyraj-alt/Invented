@@ -36,7 +36,7 @@ test('root serves the wick-reclaim state, health endpoint and mobile dashboard',
   assert.equal((await health.json()).mode, 'PAPER');
   const state = await (await fetch(`${url}/api/state`)).json();
   assert.equal(state.strategy.id, Bot.STRATEGY.id);
-  assert.equal(state.strategy.maxEntryAsk, 0.70);
+  assert.equal(state.strategy.maxEntryAsk, 0.50);
   assert.equal(state.strategy.baseShares, 100);
   assert.equal(state.strategy.maxReversalsPerWindow, 0);
   assert.equal(state.account.positions[0].openedAt, 1_699_999_990_000);
@@ -44,7 +44,9 @@ test('root serves the wick-reclaim state, health endpoint and mobile dashboard',
   assert.equal(state.account.history[0].closedAt, 1_699_999_995_000);
 
   const html = await (await fetch(url)).text();
-  assert.match(html, /BTC wick-reclaim/);
+  assert.match(html, /BTC wick.*opposite side/i);
+  assert.match(html, /Captured signal/);
+  assert.match(html, /strictly below \$0\.50/i);
   assert.match(html, /color-scheme:\s*dark/);
   assert.match(html, /viewport/);
   assert.match(html, /Bottom wick/);

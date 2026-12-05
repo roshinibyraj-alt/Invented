@@ -20,6 +20,7 @@ async function restoreOrResetLedger(bot, savedLedger, strategyId) {
       BOX_STRATEGY_ID,
       'invented-btc5m-dual-box-taker-adaptive-v10',
       'invented-btc5m-fractal1m-v11',
+      'invented-btc5m-wick-reclaim-v1',
     ].includes(savedStrategyId)) {
       throw new Error('Unexpected ledger identity; refusing to archive or reset a different bot.');
     }
@@ -149,7 +150,7 @@ async function main() {
   bot.start();
   const server = startServer(bot, process.env.PORT || 3000);
 
-  console.log('MODE: PAPER ONLY -- Binance 5m BTC wick-reclaim entries. Flat 100-share base, $0.30 maximum ask on either side, three completed candles for context, 500 ms post-latency visible-book fills, and at most one signal-confirmed reversal per window. Fees and cash limits apply; no live execution.');
+  console.log('MODE: PAPER ONLY -- Binance 5m BTC wick signals target the opposite Polymarket side. Flat 100-share base, strict <$0.50 ask gate, saved signal waits through the current window, three completed candles for context, 500 ms post-latency visible-book fills, and at most one entry per window. Fees and cash limits apply; no live execution.');
 
   let stopping = false;
   const shutdown = async () => {

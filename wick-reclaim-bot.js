@@ -6,7 +6,7 @@ const BinanceTickFeed = require('./binance-tick-feed');
 const { STRATEGY, WINDOW_MS, evaluate } = require('./wick-reclaim-strategy');
 const SIDES = ['UP', 'DOWN'];
 const EPS = 1e-6;
-const RESET_REQUEST_ID = 'wick-reclaim-fresh-paper-20261205-v1';
+const RESET_REQUEST_ID = 'wick-opposite-side-fresh-paper-20261206-v1';
 
 function validFeeSchedule(market) {
   if (market?.feesEnabled === false) return { rate: 0, exponent: 1 };
@@ -49,6 +49,7 @@ class WickReclaimBot extends CalibratedBot {
       this.windowTrades[key] = {
         windowStart: start, entries: 0, reversals: 0, initialSide: null,
         status: 'WAITING', lastEntryAt: null, reversalReadyAt: null,
+        capturedSignal: null,
       };
     }
     const keys = Object.keys(this.windowTrades).sort((a, b) => Number(a) - Number(b));
@@ -115,86 +116,116 @@ class WickReclaimBot extends CalibratedBot {
   }
 
   manageEntry(record, market, state, signal, now) {
-    const pending = this.pendingEntry;
-    const side = signal.ready ? signal.side : null;
-
-    if (pending && pending.windowStart === market.start) {
-      const q = record.quotes[pending.side];
-      if (!signal.ready || signal.side !== pending.side) {
-        this.pendingEntry = null;
-        state.status = 'WAITING';
-        this.dirty = true;
-        this.setStatus(record, 'WAIT', 'Wick setup faded during execution latency; entry cancelled.', {
-          side: pending.side,
-        });
-        return;
-      }
-      if (!this.freshQuote(record, market, pending.side, now) || !q || q.updatedAt <= pending.bookAt) {
-        if (now - pending.requestedAt <= 5000) {
-          this.setStatus(record, 'PENDING', 'Wick setup is valid; waiting for a fresh post-latency Polymarket book.', {
-            side: pending.side, dueAt: pending.dueAt,
-          });
-          return;
-        }
-        this.pendingEntry = null;
-        state.status = 'WAITING';
-        this.setStatus(record, 'WAIT', 'No fresh post-latency book; no entry was assumed.', { side: pending.side });
-        return;
-      }
-      if (now < pending.dueAt) {
-        this.setStatus(record, 'PENDING', 'Wick setup reached; waiting 500 ms before entry.', {
-          side: pending.side, dueAt: pending.dueAt,
-        });
-        return;
-      }
-      if (q.bestAsk >= STRATEGY.maxEntryAsk) {
-        this.pendingEntry = null;
-        state.status = 'WAITING';
-        this.dirty = true;
-        this.setStatus(record, 'WAIT', `${pending.side} ask reached $0.70 during latency; no fill because the gate is strictly below $0.70.`, {
-          side: pending.side, bestAsk: q.bestAsk,
-        });
-        return;
-      }
-      this.executeEntry(record, market, state, pending, q, now);
-      return;
-    }
-
     if (state.entries >= STRATEGY.maxEntriesPerWindow) {
+      this.pendingEntry = null;
       this.setStatus(record, 'WAIT', 'One entry was already used this 5-minute window; no re-entry or reversal is allowed.', {
-        side: signal.side || null,
+        side: state.capturedSignal?.entrySide || signal.side || null,
+        signalSide: state.capturedSignal?.signalSide || signal.side || null,
       });
       return;
     }
-    if (!side) {
+
+    let captured = state.capturedSignal;
+    if (captured && (captured.windowStart !== market.start
+      || !SIDES.includes(captured.signalSide)
+      || !SIDES.includes(captured.entrySide)
+      || captured.entrySide === captured.signalSide)) {
+      state.capturedSignal = null;
+      this.pendingEntry = null;
+      captured = null;
+      this.dirty = true;
+    }
+    if (!captured && signal.ready && SIDES.includes(signal.side)) {
+      captured = {
+        windowStart: market.start,
+        signalSide: signal.side,
+        entrySide: signal.side === 'UP' ? 'DOWN' : 'UP',
+        signalId: signal.signalId,
+        signalReason: signal.reason,
+        capturedAt: now,
+        status: 'WAITING_FOR_PRICE',
+      };
+      state.capturedSignal = captured;
+      this.dirty = true;
+    }
+    if (!captured) {
       this.setStatus(record, 'WAIT', signal.reason || 'Waiting for a measured BTC wick and snapback.', {
         signalSide: signal.side || null,
       });
       return;
     }
+
+    const side = captured.entrySide;
+    const pending = this.pendingEntry;
+    const q = record.quotes[side];
+    if (pending && (pending.windowStart !== market.start
+      || pending.side !== side || pending.signalId !== captured.signalId)) {
+      this.pendingEntry = null;
+    }
+    if (this.pendingEntry) {
+      const active = this.pendingEntry;
+      if (!this.freshQuote(record, market, side, now) || !q || q.updatedAt <= active.bookAt) {
+        if (now - active.requestedAt <= 5000) {
+          this.setStatus(record, 'PENDING', `Saved ${captured.signalSide} signal; waiting for a fresh post-latency ${side} book.`, {
+            side, signalSide: captured.signalSide, dueAt: active.dueAt,
+          });
+          return;
+        }
+        this.pendingEntry = null;
+        captured.status = 'WAITING_FOR_PRICE';
+        state.status = 'WAITING';
+        this.setStatus(record, 'WAIT', `No fresh post-latency ${side} book; saved signal retained while waiting below $0.50.`, {
+          side, signalSide: captured.signalSide,
+        });
+        return;
+      }
+      if (now < active.dueAt) {
+        this.setStatus(record, 'PENDING', `Saved ${captured.signalSide} signal; waiting 500 ms before entering ${side}.`, {
+          side, signalSide: captured.signalSide, dueAt: active.dueAt,
+        });
+        return;
+      }
+      if (q.bestAsk == null || q.bestAsk >= STRATEGY.maxEntryAsk) {
+        this.pendingEntry = null;
+        captured.status = 'WAITING_FOR_PRICE';
+        state.status = 'WAITING';
+        this.dirty = true;
+        this.setStatus(record, 'WAIT', `${side} ask is ${q.bestAsk == null ? 'unavailable' : `$${q.bestAsk.toFixed(3)}`}; saved ${captured.signalSide} signal remains pending until the ask is strictly below $0.50.`, {
+          side, signalSide: captured.signalSide, bestAsk: q.bestAsk,
+        });
+        return;
+      }
+      this.executeEntry(record, market, state, active, q, now);
+      return;
+    }
+
     if (!this.freshQuote(record, market, side, now)) {
-      this.setStatus(record, 'WAIT', `${side} wick setup detected; waiting for a fresh matching Polymarket book.`, {
-        side,
+      captured.status = 'WAITING_FOR_BOOK';
+      this.setStatus(record, 'WAIT', `Saved ${captured.signalSide} signal; waiting for a fresh ${side} book before checking the <$0.50 gate.`, {
+        side, signalSide: captured.signalSide,
       });
       return;
     }
-    const q = record.quotes[side];
-    if (q.bestAsk >= STRATEGY.maxEntryAsk) {
-      this.setStatus(record, 'WAIT', `${side} wick setup detected, but ask is ${q.bestAsk.toFixed(3)}; waiting for an ask below $0.70.`, {
-        side, bestAsk: q.bestAsk,
+    if (q.bestAsk == null || q.bestAsk >= STRATEGY.maxEntryAsk) {
+      captured.status = 'WAITING_FOR_PRICE';
+      this.setStatus(record, 'WAIT', `${side} ask is ${q.bestAsk == null ? 'unavailable' : `$${q.bestAsk.toFixed(3)}`}; saved ${captured.signalSide} signal is waiting for an ask strictly below $0.50.`, {
+        side, signalSide: captured.signalSide, bestAsk: q.bestAsk,
       });
       return;
     }
     this.pendingEntry = {
-      windowStart: market.start, side, requestedAt: now,
+      windowStart: market.start, side, signalSide: captured.signalSide,
+      requestedAt: now,
       dueAt: now + STRATEGY.submissionLatencyMs,
-      bookAt: q.updatedAt, signalId: signal.signalId,
+      bookAt: q.updatedAt, signalId: captured.signalId,
+      signalReason: captured.signalReason,
       isReversal: false,
     };
+    captured.status = 'ENTRY_PENDING';
     state.status = 'ENTRY_PENDING';
     this.dirty = true;
-    this.setStatus(record, 'PENDING', `${side} wick setup and ask below $0.70; waiting 500 ms before entry.`, {
-      side, dueAt: this.pendingEntry.dueAt, isReversal: false,
+    this.setStatus(record, 'PENDING', `Saved ${captured.signalSide} signal; opposite ${side} ask is below $0.50, waiting 500 ms before entry.`, {
+      side, signalSide: captured.signalSide, dueAt: this.pendingEntry.dueAt, isReversal: false,
     });
   }
 
@@ -204,7 +235,10 @@ class WickReclaimBot extends CalibratedBot {
     if (!fees) {
       this.pendingEntry = null;
       state.status = 'WAITING';
-      this.setStatus(record, 'WAIT', 'Official Polymarket fee schedule unavailable; no entry.', { side: pending.side });
+      if (state.capturedSignal) state.capturedSignal.status = 'WAITING_FOR_PRICE';
+      this.setStatus(record, 'WAIT', 'Official Polymarket fee schedule unavailable; saved signal retained and no entry assumed.', {
+        side: pending.side, signalSide: pending.signalSide,
+      });
       return;
     }
     const plan = planPurchase({
@@ -214,9 +248,10 @@ class WickReclaimBot extends CalibratedBot {
     });
     if (!plan) {
       this.pendingEntry = null;
-      state.status = 'NO_FILL';
-      this.setStatus(record, 'WAIT', 'No affordable visible shares strictly below $0.70; no fill was assumed.', {
-        side: pending.side,
+      state.status = 'WAITING';
+      if (state.capturedSignal) state.capturedSignal.status = 'WAITING_FOR_PRICE';
+      this.setStatus(record, 'WAIT', `No affordable visible ${pending.side} shares strictly below $0.50; saved signal retained for another eligible book.`, {
+        side: pending.side, signalSide: pending.signalSide,
       });
       this.dirty = true;
       return;
@@ -233,7 +268,8 @@ class WickReclaimBot extends CalibratedBot {
       openedAt: now, mark: null, status: 'OPEN',
       isReversal: pending.isReversal,
       entrySignalId: pending.signalId,
-      entryReason: this.lastSignal?.reason || `${pending.side} wick reclaim.`,
+      signalSide: pending.signalSide,
+      entryReason: `Opposite ${pending.signalSide} signal; entered ${pending.side} strictly below $0.50. ${pending.signalReason || ''}`.trim(),
       fillModel: 'POST_LATENCY_TAKER_IOC_VISIBLE_DEPTH',
     };
     account.cash -= plan.cost + plan.entryFees;
@@ -244,13 +280,17 @@ class WickReclaimBot extends CalibratedBot {
     state.status = 'ENTERED';
     state.initialSide = pending.side;
     state.reversalReadyAt = null;
+    if (state.capturedSignal) {
+      state.capturedSignal.status = 'ENTERED';
+      state.capturedSignal.enteredAt = now;
+    }
     this.pendingEntry = null;
     this.dirty = true;
-    this.setStatus(record, 'BOUGHT', `${pending.side} filled ${plan.shares.toFixed(2)} shares at an average $${plan.entryPrice.toFixed(4)}; fees $${plan.entryFees.toFixed(4)}.`, {
-      side: pending.side, positionId: position.id, shares: plan.shares,
+    this.setStatus(record, 'BOUGHT', `${pending.side}, opposite the saved ${pending.signalSide} signal, filled ${plan.shares.toFixed(2)} shares at an average $${plan.entryPrice.toFixed(4)}; fees $${plan.entryFees.toFixed(4)}.`, {
+      side: pending.side, signalSide: pending.signalSide, positionId: position.id, shares: plan.shares,
       entryPrice: plan.entryPrice, isReversal: pending.isReversal,
     });
-    this.log(`${pending.side} wick entry: ${plan.shares.toFixed(2)} shares at $${plan.entryPrice.toFixed(4)} plus $${plan.entryFees.toFixed(4)} fees.`);
+    this.log(`${pending.side} opposite ${pending.signalSide} wick entry: ${plan.shares.toFixed(2)} shares at $${plan.entryPrice.toFixed(4)} plus $${plan.entryFees.toFixed(4)} fees.`);
   }
 
   async settle(now) {
@@ -329,6 +369,7 @@ class WickReclaimBot extends CalibratedBot {
       decision: record.decision || null,
       signal: record.wickSignal || null,
       trades: this.windowTrades[String(market.start)] || null,
+      capturedSignal: this.windowTrades[String(market.start)]?.capturedSignal || null,
       quotes: Object.fromEntries(SIDES.map(side => {
         const q = record.quotes[side];
         return [side, q ? { bestBid: q.bestBid, bestAsk: q.bestAsk,

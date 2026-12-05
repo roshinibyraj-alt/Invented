@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#090b0f">
-  <title>Wick Reclaim · BTC 5m Paper Bot</title>
+  <title>Opposite-Side Wick Entry · BTC 5m Paper Bot</title>
   <style>
     :root{color-scheme:dark;--bg:#090b0f;--panel:#12161d;--panel2:#181e27;--line:#27303b;--text:#f2f5f8;--muted:#9ba7b4;--green:#50d6a0;--red:#ff7180;--blue:#80b8ff;--amber:#f4c96e;--radius:16px}
     *{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 20% -15%,#182331 0,transparent 38%),var(--bg);color:var(--text);font:14px/1.45 ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif}
@@ -24,7 +24,7 @@
 <body>
   <main class="shell">
     <header>
-      <div><h1>BTC wick-reclaim</h1><p class="sub">5-minute paper strategy · Binance spot context · Polymarket visible-book fills</p></div>
+      <div><h1>BTC wick → opposite side</h1><p class="sub">5-minute paper strategy · Binance spot context · Polymarket visible-book fills</p></div>
       <span class="badge" id="status">CONNECTING</span>
     </header>
 
@@ -61,6 +61,11 @@
           <div class="quote"><span class="muted">UP ask</span><span class="value up" id="up-ask">—</span></div>
           <div class="quote"><span class="muted">DOWN ask</span><span class="value down" id="down-ask">—</span></div>
         </div>
+        <div class="kv" style="margin-top:8px;padding-top:8px">
+          <span>Captured signal</span><strong id="saved-signal">—</strong>
+          <span>Opposite entry</span><strong id="target-entry">—</strong>
+          <span>Entry gate</span><strong>Ask &lt; $0.50</strong>
+        </div>
         <div class="decision" id="decision">Connecting to the paper bot…</div>
       </article>
     </section>
@@ -75,7 +80,8 @@
         <ul>
           <li>Use body-edge wick math on the live Binance 5-minute candle: bottom wick = min(open, close) − low (UP); top wick = high − max(open, close) (DOWN). A live snapback is also required; current candle color is displayed, not used as a gate.</li>
           <li>The prior three completed candles set trend and swing context. With-bias setups need a smaller reclaim; countertrend/range setups also need a sweep of the prior swing and a stronger reclaim.</li>
-          <li>Either Polymarket side must have an ask strictly below $0.70. Each entry requests 100 shares; cash, fees, visible depth and 500 ms execution latency can reduce or prevent fills.</li>
+          <li>Capture the first confirmed signal in each 5-minute window, then target the opposite outcome side. Later signal changes do not replace the saved signal.</li>
+          <li>Wait until that opposite side's executable ask is strictly below $0.50. At $0.50 or higher, keep waiting; the saved signal expires when its window closes. Entries use fresh post-latency depth, fees and available cash.</li>
           <li>Opposite wick signals are informational only: they never sell or reverse an open position. Positions remain open until official market resolution.</li>
         </ul>
       </article>
@@ -113,6 +119,10 @@
       $('market-title').textContent=w?.title||'Waiting for current market';
       $('timer').textContent=w?`${Math.floor(w.secondsElapsed/60)}:${String(w.secondsElapsed%60).padStart(2,'0')} elapsed · ${Math.floor(w.secondsRemaining/60)}:${String(w.secondsRemaining%60).padStart(2,'0')} left`:'—';
       $('up-ask').textContent=price(w?.quotes?.UP?.bestAsk);$('down-ask').textContent=price(w?.quotes?.DOWN?.bestAsk);
+      const saved=w?.capturedSignal||w?.trades?.capturedSignal||null;
+      $('saved-signal').textContent=saved?`${saved.signalSide} · ${saved.status||'SAVED'}`:'No signal captured';
+      const targetAsk=saved?w?.quotes?.[saved.entrySide]?.bestAsk:null;
+      $('target-entry').textContent=saved?`${saved.entrySide} · ask ${price(targetAsk)}`:'—';
       const d=w?.decision;$('decision').innerHTML=d?`<b>${esc(d.action||'STATUS')}:</b> ${esc(d.reason||'Waiting for a qualifying setup.')}`:esc(s.markets?.['5m']?.status||'Waiting for market data.');
        $('positions').innerHTML=table((a.positions||[]).slice(0,10),['Side','Shares','Entry price / time','Latest bid / mark time','Exit'],p=>`<tr><td class="${p.side==='UP'?'up':'down'}">${esc(p.side)}</td><td>${Number(p.shares||0).toFixed(2)}</td><td>${priceTime(p.entryPrice,p.openedAt)}</td><td>${p.mark?`${price(p.mark.bid)} · ${p.unrealizedPnl==null?'P&amp;L unavailable':sign(p.unrealizedPnl)}<br><span class="muted">${time(p.mark.at)}</span>`:'No fresh mark'}</td><td>Open · no exit fill yet</td></tr>`,'No open positions.');
        $('trades').innerHTML=table((a.history||[]).slice(0,10),['Side','Result','Shares','Entry price / time','Exit avg / time','Net P&amp;L'],p=>`<tr><td class="${p.side==='UP'?'up':'down'}">${esc(p.side)}</td><td>${esc(p.winner||p.status||'—')}</td><td>${Number(p.initialShares||p.shares||0).toFixed(2)}</td><td>${priceTime(p.entryPrice,p.openedAt)}</td><td>${priceTime(p.exitPrice,p.closedAt)}</td><td>${sign(p.pnl)}</td></tr>`,'No closed trades yet.');

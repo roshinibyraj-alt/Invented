@@ -51,12 +51,13 @@ test('dashboard serves the wick-reclaim paper strategy', async t => {
   const response = await fetch(`http://127.0.0.1:${server.address().port}/`);
   const html = await response.text();
   assert.equal(response.status, 200);
-  assert.match(html, /BTC wick-reclaim/);
+  assert.match(html, /BTC wick.*opposite side/i);
   assert.match(html, /Bottom wick/);
   assert.match(html, /Top wick/);
   assert.match(html, /min\(open, close\) − low/);
   assert.match(html, /high − max\(open, close\)/);
-  assert.match(html, /strictly below \$0\.70/i);
+  assert.match(html, /strictly below \$0\.50/i);
+  assert.match(html, /Capture the first confirmed signal/i);
   assert.match(html, /Binance.*5-minute/i);
   assert.match(html, /Entry price \/ time/);
   assert.match(html, /Latest bid \/ mark time/);
