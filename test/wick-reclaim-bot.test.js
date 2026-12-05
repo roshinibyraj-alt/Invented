@@ -221,6 +221,28 @@ test('same-strategy restart preserves open position and history without archivin
   assert.equal(saved.ledgerReset.requestId, WICK_HISTORY_RESET_REQUEST_ID);
 });
 
+test('threshold comparison persists beside the active ledger without changing its reset marker', async () => {
+  const { bot, getNow } = setup();
+  const resetMarker = { requestId: 'preserve-existing-reset-marker', initialCapital: 1500 };
+  let saved;
+  bot.ledgerReset = resetMarker;
+  bot.historyResetRequestId = resetMarker.requestId;
+  bot.ledgerStore = { async save(payload) { saved = payload; } };
+  bot.thresholdShadow.ensureState(bot.accounts['5m'], getNow());
+  await bot.flushLedger();
+
+  const restored = new WickReclaimBot({
+    spotFeed: { start() {}, stop() {}, snapshot: () => ({}) },
+  });
+  restored.restoreLedger(saved);
+  assert.equal(restored.historyResetRequestId, resetMarker.requestId);
+  assert.equal(restored.ledgerReset.requestId, resetMarker.requestId);
+  assert.equal(restored.thresholdShadow.state.startedAt, getNow());
+  assert.equal(restored.accounts['5m'].cash, 1500);
+  assert.equal(restored.accounts['5m'].history.length, 0);
+  assert.equal(restored.accounts['5m'].positions.length, 0);
+});
+
 test('startup archives the prior rotating-box ledger, resets to $1,500, then restores once', async () => {
   const { bot } = setup();
   let archived = 0, saved;

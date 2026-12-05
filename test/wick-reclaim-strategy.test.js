@@ -30,6 +30,30 @@ test('measured bottom wick can signal UP before the live candle closes green', (
   assert.equal(signal.setup.wick, 95);
 });
 
+test('optional threshold profile changes only the wick minimum while the default stays fixed', () => {
+  const input = {
+    spot: spot({
+      price: 1175,
+      currentCandle: { start: WINDOW, open: 1200, high: 1220, low: 1150, close: 1175 },
+    }),
+    windowStart: WINDOW,
+    now: WINDOW + 60_000,
+  };
+  const baseline = evaluate(input);
+  const looser = evaluate({
+    ...input,
+    thresholds: { alignedWickR: 0.20, countertrendWickR: 0.25 },
+  });
+
+  assert.equal(baseline.ready, false);
+  assert.equal(baseline.candidateChecks.UP.wickPass, false);
+  assert.equal(looser.ready, true);
+  assert.equal(looser.side, 'UP');
+  assert.equal(looser.candidateChecks.UP.wickPass, true);
+  assert.equal(looser.candidateChecks.UP.score, baseline.candidateChecks.UP.score);
+  assert.equal(looser.setup.minReclaim, baseline.candidateChecks.UP.minReclaim);
+});
+
 test('measures upper and lower wicks from the candle body edges, not the open', () => {
   const current = {
     start: WINDOW, open: 1200, high: 1300, low: 1190, close: 1270,
