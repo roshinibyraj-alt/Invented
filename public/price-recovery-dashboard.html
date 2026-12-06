@@ -38,7 +38,7 @@
       <article class="card plan-card">
         <div class="plan-label">Entry</div>
         <div class="plan-main">200 shares · all-or-none sweep · UP/DOWN independent</div>
-        <p class="plan-detail">Dip below $0.40 → ≥ $0.48; below $0.30 → ≥ $0.40; below $0.20 → ≥ $0.35. Sweep visible asks at any valid price; 150-second cutoff.</p>
+        <p class="plan-detail">Dip below $0.40 → ≥ $0.48; below $0.30 → ≥ $0.40; below $0.20 → ≥ $0.35. Entries stay open until the 5-minute market closes.</p>
       </article>
       <article class="card plan-card exit">
         <div class="plan-label">Exit</div>
@@ -58,7 +58,7 @@
     <section class="card section">
       <div class="head">
         <div><h2>Current 5-minute window</h2><p class="sub" id="marketTitle">Waiting for market data</p></div>
-        <div class="timer" id="cutoff">Entry cutoff —</div>
+        <div class="timer" id="windowTimer">Window close —</div>
       </div>
       <div class="quote-grid">
         <div class="quote"><span class="side">UP best ask</span><span class="value up" id="upAsk">—</span><div class="meta" id="upMeta">No fresh book</div></div>
@@ -95,7 +95,7 @@
         <li>Each side has three levels: below $0.40 → recover to ≥ $0.48; below $0.30 → ≥ $0.40; below $0.20 → ≥ $0.35.</li>
         <li>Each level buys 200 shares at most once per side per window. A level must dip strictly below its first price before it can arm.</li>
         <li>After the 500 ms fresh-book check, the bot sweeps visible ask levels at any valid price. It opens a position only if the full 200 shares are visible and fee-inclusive cash covers them; otherwise zero shares fill.</li>
-        <li>New fills stop at the 150-second cutoff (2:30) after the window starts. Pending entries are cancelled at the cutoff; open positions remain through official market resolution.</li>
+        <li>Entry signals remain eligible throughout the full 5-minute market window. A pending 500 ms book check is cancelled at market close; open positions remain through official market resolution.</li>
         <li>There is no extra entry-price ceiling. High asks can consume more paper cash; cash and visible depth still limit fills.</li>
       </ul>
       <div class="decision"><b>One entry per level, per side, per window.</b> This is a paper experiment, not a claim that a recovery predicts the winning outcome.</div>
@@ -136,10 +136,10 @@
       $('positionCount').textContent = `${account.positions?.length ?? 0} open`;
       const w = state.currentWindow;
       $('marketTitle').textContent = w?.title || 'Waiting for current 5-minute market';
-      const elapsed = w ? Math.min(w.secondsElapsed ?? 0, w.entryCutoffSeconds) : 0;
-      $('cutoff').textContent = !w ? 'Entry cutoff —' : w.cutoffReached
-        ? 'NEW ENTRIES CLOSED'
-        : `Cutoff in ${Math.floor((w.secondsUntilCutoff ?? 0)/60)}:${String((w.secondsUntilCutoff ?? 0)%60).padStart(2,'0')} · ${elapsed}s elapsed`;
+      const elapsed = w ? Math.min(w.secondsElapsed ?? 0, 300) : 0;
+      $('windowTimer').textContent = !w ? 'Window close —' : !w.entriesOpen
+        ? 'WINDOW CLOSED'
+        : `Window closes in ${Math.floor((w.secondsRemaining ?? 0)/60)}:${String((w.secondsRemaining ?? 0)%60).padStart(2,'0')} · ${elapsed}s elapsed`;
       const up = w?.quotes?.UP, down = w?.quotes?.DOWN;
       $('upAsk').textContent = priceFmt(up?.bestAsk);
       $('downAsk').textContent = priceFmt(down?.bestAsk);

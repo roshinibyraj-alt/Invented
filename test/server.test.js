@@ -56,7 +56,7 @@ test('dashboard serves the independent price-recovery paper strategy', async t =
   assert.match(html, /below \$0\.30.*\$0\.40/i);
   assert.match(html, /below \$0\.20.*\$0\.35/i);
   assert.match(html, /200 shares/i);
-  assert.match(html, /150-second cutoff/i);
+  assert.match(html, /Entries stay open until the 5-minute market closes/i);
   assert.match(html, /best ask/i);
   assert.match(html, /One entry per level, per side, per window/i);
   assert.match(html, /sweeps visible ask levels/i);

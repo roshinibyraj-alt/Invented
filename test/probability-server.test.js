@@ -57,7 +57,8 @@ test('root serves the independent price-recovery state, health endpoint and mobi
   assert.equal(state.strategy.id, Bot.STRATEGY.id);
   assert.equal(state.strategy.rungs.length, 3);
   assert.equal(state.strategy.sharesPerEntry, 200);
-  assert.equal(state.strategy.entryCutoffSeconds, 150);
+  assert.equal(state.strategy.entryCutoffSeconds, undefined);
+  assert.equal(state.currentWindow.entriesOpen, true);
   assert.equal(state.strategy.fillPolicy, 'ALL_OR_NONE');
   assert.match(state.strategy.executionRule, /fill-or-kill/i);
   assert.equal(state.account.positions[0].openedAt, 1_699_999_990_000);
@@ -67,7 +68,9 @@ test('root serves the independent price-recovery state, health endpoint and mobi
   const html = await (await fetch(url)).text();
   assert.match(html, /Independent UP\/DOWN recovery ladder/i);
   assert.match(html, /dip strictly below/);
-  assert.match(html, /150-second cutoff/i);
+  assert.match(html, /Entries stay open until the 5-minute market closes/);
+  assert.match(html, /Window closes in/);
+  assert.doesNotMatch(html, /150-second cutoff|Entry cutoff|Cutoff in/i);
   assert.match(html, /color-scheme:\s*dark/);
   assert.match(html, /viewport/);
   assert.match(html, /UP ladder/);

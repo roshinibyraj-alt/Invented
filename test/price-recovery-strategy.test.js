@@ -2,12 +2,13 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { STRATEGY, RUNGS, WINDOW_MS, ENTRY_CUTOFF_MS } = require('../price-recovery-strategy');
+const { STRATEGY, RUNGS, WINDOW_MS } = require('../price-recovery-strategy');
 
-test('strategy exposes the three independent 200-share recovery levels and cutoff', () => {
+test('strategy exposes three independent 200-share recovery levels with no mid-window cutoff', () => {
   assert.equal(STRATEGY.mode, 'PAPER');
   assert.equal(WINDOW_MS, 300_000);
-  assert.equal(ENTRY_CUTOFF_MS, 150_000);
+  assert.equal(STRATEGY.entryCutoffSeconds, undefined);
+  assert.equal(STRATEGY.entryCutoffMs, undefined);
   assert.deepEqual(RUNGS.map(({ dipBelow, triggerAtOrAbove, shares }) => ({
     dipBelow, triggerAtOrAbove, shares,
   })), [
@@ -22,5 +23,6 @@ test('strategy exposes the three independent 200-share recovery levels and cutof
   assert.match(STRATEGY.executionRule, /any valid price/i);
   assert.match(STRATEGY.entryRule, /strictly below/);
   assert.match(STRATEGY.entryRule, /at or above/);
+  assert.match(STRATEGY.entryRule, /until the 5-minute market window ends/);
   assert.match(STRATEGY.warning, /no maximum entry-price cap/i);
 });

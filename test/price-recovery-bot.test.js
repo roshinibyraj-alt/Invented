@@ -3,7 +3,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const Bot = require('../independent-price-recovery-bot');
-const { RUNGS, ENTRY_CUTOFF_MS } = require('../price-recovery-strategy');
+const { RUNGS } = require('../price-recovery-strategy');
 
 function setup() {
   let now = 1_800_000_000_000;
@@ -174,9 +174,9 @@ test('all-or-none sweep crosses ask levels without a price cap for the full 200 
   assert.equal(position.fillModel, 'POST_LATENCY_TAKER_IOC_VISIBLE_DEPTH_ALL_OR_NONE');
 });
 
-test('no entry can fill at or after the 150-second cutoff, including a pending entry', () => {
+test('entries remain eligible after the former 150-second mark until the window closes', () => {
   const t = setup();
-  let now = t.start + ENTRY_CUTOFF_MS - 2_000;
+  let now = t.start + 150_000;
   t.setNow(now);
   t.setQuotes(0.39, 0.70, now);
   t.consider();
@@ -186,14 +186,62 @@ test('no entry can fill at or after the 150-second cutoff, including a pending e
   t.consider();
   assert.equal(t.bot.pendingEntries.size, 1);
 
-  now = t.start + ENTRY_CUTOFF_MS;
+  now += 501;
+  t.setNow(now);
+  t.setQuotes(0.49, 0.70, now);
+  t.consider();
+  assert.equal(t.bot.pendingEntries.size, 0);
+  assert.equal(t.bot.accounts['5m'].positions.length, 1);
+  assert.equal(t.bot.windowState(t.start).entries, 1);
+  assert.equal(t.bot.windowState(t.start).sides.UP.rungs[RUNGS[0].key].status, 'FILLED');
+  assert.equal(Object.hasOwn(t.bot.windowState(t.start), 'cutoffReached'), false);
+});
+
+test('an upgraded current window clears old cutoff markers and resumes armed rungs', () => {
+  const t = setup();
+  const state = t.bot.windowState(t.start);
+  const rung = state.sides.UP.rungs[RUNGS[0].key];
+  state.cutoffAt = t.start + 150_000;
+  state.cutoffReached = true;
+  state.status = 'ENTRY_CUTOFF';
+  Object.assign(rung, {
+    armed: true,
+    status: 'CANCELLED_AT_CUTOFF',
+    lastAsk: 0.39,
+    lowestAsk: 0.39,
+  });
+  const now = t.start + 200_000;
+  t.setNow(now);
+  t.setQuotes(0.48, 0.70, now);
+  t.consider();
+
+  assert.equal(Object.hasOwn(state, 'cutoffAt'), false);
+  assert.equal(Object.hasOwn(state, 'cutoffReached'), false);
+  assert.notEqual(state.status, 'ENTRY_CUTOFF');
+  assert.equal(rung.status, 'PENDING_LATENCY');
+  assert.equal(t.bot.pendingEntries.size, 1);
+});
+
+test('pending entry is cancelled at the 5-minute window end and cannot fill after close', () => {
+  const t = setup();
+  let now = t.market.end - 1_000;
+  t.setNow(now);
+  t.setQuotes(0.39, 0.70, now);
+  t.consider();
+  now += 1;
+  t.setNow(now);
+  t.setQuotes(0.48, 0.70, now);
+  t.consider();
+  assert.equal(t.bot.pendingEntries.size, 1);
+
+  now = t.market.end;
   t.setNow(now);
   t.setQuotes(0.49, 0.70, now);
   t.consider();
   assert.equal(t.bot.pendingEntries.size, 0);
   assert.equal(t.bot.accounts['5m'].positions.length, 0);
-  assert.equal(t.bot.windowState(t.start).cutoffReached, true);
-  assert.equal(t.bot.windowState(t.start).sides.UP.rungs[RUNGS[0].key].status, 'CANCELLED_AT_CUTOFF');
+  assert.equal(t.bot.windowState(t.start).status, 'WINDOW_ENDED');
+  assert.equal(t.bot.windowState(t.start).sides.UP.rungs[RUNGS[0].key].status, 'CANCELLED_AT_WINDOW_END');
 });
 
 test('WebSocket book and price-change messages drive arm and recovery states', () => {

@@ -3,7 +3,7 @@
 const { CalibratedBot, quote } = require('./calibrated-bot');
 const defaultMarketData = require('./wick-market-data');
 const RotatingBoxBot = require('./rotating-box-bot');
-const { STRATEGY, RUNGS, WINDOW_MS, ENTRY_CUTOFF_MS } = require('./price-recovery-strategy');
+const { STRATEGY, RUNGS, WINDOW_MS } = require('./price-recovery-strategy');
 
 const SIDES = ['UP', 'DOWN'];
 const EPSILON = 1e-8;
@@ -56,11 +56,9 @@ function newRungState() {
 function newWindowState(windowStart) {
   return {
     windowStart,
-    cutoffAt: windowStart + ENTRY_CUTOFF_MS,
     entries: 0,
     entriesBySide: { UP: 0, DOWN: 0 },
     status: 'WATCHING',
-    cutoffReached: false,
     lastEntryAt: null,
     sides: Object.fromEntries(SIDES.map((side) => [side, {
       side,
@@ -116,6 +114,26 @@ class IndependentPriceRecoveryBot extends CalibratedBot {
   windowState(windowStart) {
     const key = String(windowStart);
     if (!this.windowTrades[key]) this.windowTrades[key] = newWindowState(windowStart);
+    const state = this.windowTrades[key];
+    if (this.records['5m']?.market?.start === windowStart) {
+      let migrated = false;
+      if (Object.hasOwn(state, 'cutoffAt') || Object.hasOwn(state, 'cutoffReached')
+        || state.status === 'ENTRY_CUTOFF') {
+        delete state.cutoffAt;
+        delete state.cutoffReached;
+        state.status = state.entries ? 'ACTIVE' : 'WATCHING';
+        migrated = true;
+      }
+      for (const side of SIDES) {
+        for (const rungState of Object.values(state.sides?.[side]?.rungs || {})) {
+          if (rungState.status !== 'CANCELLED_AT_CUTOFF' || rungState.fired) continue;
+          rungState.status = rungState.armed ? 'ARMED' : 'WAITING_FOR_DIP';
+          rungState.reason = 'The mid-window cutoff was removed; this rung remains eligible until market close.';
+          migrated = true;
+        }
+      }
+      if (migrated) this.dirty = true;
+    }
     const keys = Object.keys(this.windowTrades).sort((a, b) => Number(a) - Number(b));
     for (const old of keys.slice(0, Math.max(0, keys.length - 40))) {
       delete this.windowTrades[old];
@@ -123,7 +141,7 @@ class IndependentPriceRecoveryBot extends CalibratedBot {
         if (pendingKey.startsWith(`${old}:`)) this.pendingEntries.delete(pendingKey);
       }
     }
-    return this.windowTrades[key];
+    return state;
   }
 
   pendingKey(windowStart, side, rungKey) {
@@ -151,14 +169,31 @@ class IndependentPriceRecoveryBot extends CalibratedBot {
       reason,
       ...details,
     };
-    if (state) state.status = action === 'CUTOFF' ? 'ENTRY_CUTOFF' : reason;
+    if (state) state.status = reason;
+  }
+
+  expirePendingEntries(now) {
+    for (const [key, pending] of [...this.pendingEntries.entries()]) {
+      const windowEnd = Number(pending.windowEnd) || pending.windowStart + WINDOW_MS;
+      if (now < windowEnd) continue;
+      this.pendingEntries.delete(key);
+      const state = this.windowTrades[String(pending.windowStart)];
+      const rungState = state?.sides?.[pending.side]?.rungs?.[pending.rungKey];
+      if (rungState && !rungState.fired) {
+        rungState.status = 'CANCELLED_AT_WINDOW_END';
+        rungState.reason = 'Pending entry was cancelled at the 5-minute market close.';
+      }
+      if (state) state.status = 'WINDOW_ENDED';
+      this.dirty = true;
+    }
   }
 
   consider(timeframe, now) {
+    this.expirePendingEntries(now);
     const record = this.records[timeframe];
     const market = record?.market;
     if (timeframe !== '5m' || !record || !market || !this.accounts['5m']
-      || now < market.start || now >= market.end) {
+      || now < market.start) {
       if (record) {
         record.decision = null;
         record.status = 'Waiting for the current 5-minute market';
@@ -167,27 +202,11 @@ class IndependentPriceRecoveryBot extends CalibratedBot {
     }
 
     const state = this.windowState(market.start);
-    const cutoffAt = market.start + ENTRY_CUTOFF_MS;
-    if (now >= cutoffAt) {
-      let cancelled = false;
-      for (const pendingKey of [...this.pendingEntries.keys()]) {
-        if (!pendingKey.startsWith(`${market.start}:`)) continue;
-        const pending = this.pendingEntries.get(pendingKey);
-        this.pendingEntries.delete(pendingKey);
-        const sideState = state.sides[pending.side];
-        const rungState = sideState?.rungs?.[pending.rungKey];
-        if (rungState && !rungState.fired) {
-          rungState.status = 'CANCELLED_AT_CUTOFF';
-          rungState.reason = 'Pending entry was cancelled at the 150-second cutoff.';
-        }
-        cancelled = true;
-      }
-      if (!state.cutoffReached || cancelled) this.dirty = true;
-      state.cutoffReached = true;
-      state.status = 'ENTRY_CUTOFF';
-      this.setDecision(record, state, 'CUTOFF',
-        'New entries stopped at 150 seconds. Existing positions remain open to official resolution.',
-        { cutoffAt, entries: state.entries });
+    if (now >= market.end) {
+      this.setDecision(record, state, 'WINDOW_END',
+        'The 5-minute market has ended. Pending entries are cancelled; open positions remain for official resolution.',
+        { windowEnd: market.end, entries: state.entries });
+      state.status = 'WINDOW_ENDED';
       return;
     }
 
@@ -282,6 +301,7 @@ class IndependentPriceRecoveryBot extends CalibratedBot {
         dueAt: now + STRATEGY.submissionLatencyMs,
         bookAt: q.updatedAt,
         triggerAsk: q.bestAsk,
+      windowEnd: market.end,
       };
       this.pendingEntries.set(key, entry);
       rungState.triggeredAt = now;
@@ -640,9 +660,7 @@ class IndependentPriceRecoveryBot extends CalibratedBot {
       title: market.title,
       secondsElapsed: Math.max(0, Math.floor((now - market.start) / 1000)),
       secondsRemaining: Math.max(0, Math.ceil((market.end - now) / 1000)),
-      entryCutoffSeconds: STRATEGY.entryCutoffSeconds,
-      secondsUntilCutoff: Math.max(0, Math.ceil((market.start + ENTRY_CUTOFF_MS - now) / 1000)),
-      cutoffReached: now >= market.start + ENTRY_CUTOFF_MS,
+      entriesOpen: now >= market.start && now < market.end,
       quotes: Object.fromEntries(SIDES.map((side) => {
         const q = record.quotes?.[side];
         return [side, q ? {
