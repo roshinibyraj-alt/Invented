@@ -7,6 +7,7 @@
   <title>BTC Price-Recovery Ladder · Paper Bot</title>
   <style>
     :root{color-scheme:dark;--bg:#091019;--panel:#111c2a;--panel2:#172438;--line:#263750;--text:#f4f7fb;--muted:#9aabc0;--green:#5fe1ad;--red:#ff8493;--blue:#8cc7ff;--amber:#ffd279;--purple:#c6a5ff;--radius:18px}
+    .plan-card{border-top:2px solid var(--green)}.plan-card.exit{border-top-color:var(--blue)}.plan-label{font-size:10px;text-transform:uppercase;letter-spacing:.12em;color:var(--muted)}.plan-main{font-size:16px;font-weight:850;margin:8px 0 5px}.plan-detail{font-size:12px;color:var(--muted);margin:0}
     *{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 8% -12%,#1a3850 0,transparent 40%),radial-gradient(ellipse at 100% 15%,#2b2049 0,transparent 34%),var(--bg);color:var(--text);font:14px/1.45 ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif}
     .shell{width:min(1180px,100%);margin:auto;padding:22px 16px 44px}header,.row,.head{display:flex;justify-content:space-between;align-items:center;gap:12px}header{align-items:flex-start;margin-bottom:16px}h1{font-size:clamp(23px,5vw,36px);letter-spacing:-.045em;margin:0}h2{font-size:16px;margin:0;letter-spacing:-.02em}p{margin:4px 0 0}.sub,.muted{color:var(--muted)}.sub{font-size:12px}
     .badge{border:1px solid #28654d;border-radius:999px;padding:6px 10px;color:var(--green);background:#10271e;font-size:10px;font-weight:850;letter-spacing:.08em;white-space:nowrap}.badge.warn{color:var(--amber);border-color:#71562b;background:#302511}.badge.err{color:var(--red);border-color:#73343c;background:#30191e}
@@ -28,6 +29,19 @@
       <span class="badge" id="status">CONNECTING</span>
     </header>
 
+    <section class="grid two section" aria-label="Entry and exit summary">
+      <article class="card plan-card">
+        <div class="plan-label">Entry</div>
+        <div class="plan-main">200 shares per trigger · UP and DOWN independently</div>
+        <p class="plan-detail">Dip below $0.40 → recover to ≥ $0.48; below $0.30 → ≥ $0.40; below $0.20 → ≥ $0.35. Entries stop after 150 seconds.</p>
+      </article>
+      <article class="card plan-card exit">
+        <div class="plan-label">Exit</div>
+        <div class="plan-main">Hold each fill to market resolution</div>
+        <p class="plan-detail">No in-window take-profit or stop-loss. Each position settles against its market’s official UP/DOWN result.</p>
+      </article>
+    </section>
+
     <section class="grid metrics" aria-label="Paper account">
       <article class="card metric"><div class="label">Paper equity</div><div class="value" id="equity">—</div></article>
       <article class="card metric"><div class="label">Available cash</div><div class="value" id="cash">—</div></article>
@@ -36,30 +50,16 @@
       <article class="card metric"><div class="label">Fees paid</div><div class="value" id="fees">—</div></article>
     </section>
 
-    <section class="grid two section">
-      <article class="card">
-        <div class="head">
-          <div><h2>Current 5-minute window</h2><p class="sub" id="marketTitle">Waiting for market data</p></div>
-          <div class="timer" id="cutoff">Entry cutoff —</div>
-        </div>
-        <div class="quote-grid">
-          <div class="quote"><span class="side">UP best ask</span><span class="value up" id="upAsk">—</span><div class="meta" id="upMeta">No fresh book</div></div>
-          <div class="quote down-card"><span class="side">DOWN best ask</span><span class="value down" id="downAsk">—</span><div class="meta" id="downMeta">No fresh book</div></div>
-        </div>
-        <div class="decision" id="decision"><b>Waiting.</b> The bot needs a fresh ask quote and a dip observed inside this window.</div>
-      </article>
-      <article class="card rules">
-        <h2>How it trades</h2>
-        <ul>
-          <li>UP and DOWN are tracked independently. A dip on one side does not cancel or replace the other.</li>
-          <li>Each side has three levels: below $0.40 → recover to ≥ $0.48; below $0.30 → ≥ $0.40; below $0.20 → ≥ $0.35.</li>
-          <li>Each level buys 200 shares at most once per side per window. A level must dip strictly below its first price before it can arm.</li>
-          <li>Entries use fresh visible ask depth after a 500 ms check, and include the market fee schedule. Partial fills are recorded as filled.</li>
-          <li>New fills stop at the 150-second cutoff (2:30) after the window starts. Pending entries are cancelled at the cutoff; open positions remain through official market resolution.</li>
-          <li>There is no extra entry-price ceiling. High asks can consume more paper cash; cash and visible depth still limit fills.</li>
-        </ul>
-        <div class="decision"><b>One entry per level, per side, per window.</b> This is a paper experiment, not a claim that a recovery predicts the winning outcome.</div>
-      </article>
+    <section class="card section">
+      <div class="head">
+        <div><h2>Current 5-minute window</h2><p class="sub" id="marketTitle">Waiting for market data</p></div>
+        <div class="timer" id="cutoff">Entry cutoff —</div>
+      </div>
+      <div class="quote-grid">
+        <div class="quote"><span class="side">UP best ask</span><span class="value up" id="upAsk">—</span><div class="meta" id="upMeta">No fresh book</div></div>
+        <div class="quote down-card"><span class="side">DOWN best ask</span><span class="value down" id="downAsk">—</span><div class="meta" id="downMeta">No fresh book</div></div>
+      </div>
+      <div class="decision" id="decision"><b>Waiting.</b> The bot needs a fresh ask quote and a dip observed inside this window.</div>
     </section>
 
     <section class="grid two section" aria-label="Independent side ladders">
@@ -88,6 +88,18 @@
       <article class="card"><h2>Ledger reset</h2><div class="reset" id="reset">Waiting for reset marker.</div></article>
     </section>
     <section class="card section"><h2>Bot events</h2><div class="feed" id="events"><div class="empty">No events yet.</div></div></section>
+    <section class="card rules section">
+      <h2>How it trades</h2>
+      <ul>
+        <li>UP and DOWN are tracked independently. A dip on one side does not cancel or replace the other.</li>
+        <li>Each side has three levels: below $0.40 → recover to ≥ $0.48; below $0.30 → ≥ $0.40; below $0.20 → ≥ $0.35.</li>
+        <li>Each level buys 200 shares at most once per side per window. A level must dip strictly below its first price before it can arm.</li>
+        <li>Entries use fresh visible ask depth after a 500 ms check, and include the market fee schedule. Partial fills are recorded as filled.</li>
+        <li>New fills stop at the 150-second cutoff (2:30) after the window starts. Pending entries are cancelled at the cutoff; open positions remain through official market resolution.</li>
+        <li>There is no extra entry-price ceiling. High asks can consume more paper cash; cash and visible depth still limit fills.</li>
+      </ul>
+      <div class="decision"><b>One entry per level, per side, per window.</b> This is a paper experiment, not a claim that a recovery predicts the winning outcome.</div>
+    </section>
     <footer>Paper only. This simulation uses visible order-book depth and reported market fees; fills, costs, and outcome-resolution timing may differ from real execution.</footer>
   </main>
   <script>
