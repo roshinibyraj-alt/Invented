@@ -58,6 +58,8 @@ test('root serves the independent price-recovery state, health endpoint and mobi
   assert.equal(state.strategy.rungs.length, 3);
   assert.equal(state.strategy.sharesPerEntry, 200);
   assert.equal(state.strategy.entryCutoffSeconds, 150);
+  assert.equal(state.strategy.fillPolicy, 'ALL_OR_NONE');
+  assert.match(state.strategy.executionRule, /fill-or-kill/i);
   assert.equal(state.account.positions[0].openedAt, 1_699_999_990_000);
   assert.equal(state.account.positions[0].mark.at, 1_700_000_000_000);
   assert.equal(state.account.history[0].closedAt, 1_699_999_995_000);

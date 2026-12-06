@@ -16,6 +16,10 @@ test('strategy exposes the three independent 200-share recovery levels and cutof
     { dipBelow: 0.20, triggerAtOrAbove: 0.35, shares: 200 },
   ]);
   assert.equal(STRATEGY.maxEntriesPerWindow, 6);
+  assert.equal(STRATEGY.fillPolicy, 'ALL_OR_NONE');
+  assert.match(STRATEGY.executionRule, /fill-or-kill/i);
+  assert.match(STRATEGY.executionRule, /all 200 shares/i);
+  assert.match(STRATEGY.executionRule, /any valid price/i);
   assert.match(STRATEGY.entryRule, /strictly below/);
   assert.match(STRATEGY.entryRule, /at or above/);
   assert.match(STRATEGY.warning, /no maximum entry-price cap/i);

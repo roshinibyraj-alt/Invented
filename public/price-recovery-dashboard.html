@@ -37,8 +37,8 @@
     <section class="grid two section" aria-label="Entry and exit summary">
       <article class="card plan-card">
         <div class="plan-label">Entry</div>
-        <div class="plan-main">200 shares per trigger · UP and DOWN independently</div>
-        <p class="plan-detail">Dip below $0.40 → recover to ≥ $0.48; below $0.30 → ≥ $0.40; below $0.20 → ≥ $0.35. Entries stop after 150 seconds.</p>
+        <div class="plan-main">200 shares · all-or-none sweep · UP/DOWN independent</div>
+        <p class="plan-detail">Dip below $0.40 → ≥ $0.48; below $0.30 → ≥ $0.40; below $0.20 → ≥ $0.35. Sweep visible asks at any valid price; 150-second cutoff.</p>
       </article>
       <article class="card plan-card exit">
         <div class="plan-label">Exit</div>
@@ -94,7 +94,7 @@
         <li>UP and DOWN are tracked independently. A dip on one side does not cancel or replace the other.</li>
         <li>Each side has three levels: below $0.40 → recover to ≥ $0.48; below $0.30 → ≥ $0.40; below $0.20 → ≥ $0.35.</li>
         <li>Each level buys 200 shares at most once per side per window. A level must dip strictly below its first price before it can arm.</li>
-        <li>Entries use fresh visible ask depth after a 500 ms check, and include the market fee schedule. Partial fills are recorded as filled.</li>
+        <li>After the 500 ms fresh-book check, the bot sweeps visible ask levels at any valid price. It opens a position only if the full 200 shares are visible and fee-inclusive cash covers them; otherwise zero shares fill.</li>
         <li>New fills stop at the 150-second cutoff (2:30) after the window starts. Pending entries are cancelled at the cutoff; open positions remain through official market resolution.</li>
         <li>There is no extra entry-price ceiling. High asks can consume more paper cash; cash and visible depth still limit fills.</li>
       </ul>

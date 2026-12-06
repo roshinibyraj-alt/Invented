@@ -318,9 +318,12 @@ class IndependentPriceRecoveryBot extends CalibratedBot {
       fees,
     });
     this.pendingEntries.delete(key);
-    if (!plan) {
+    if (!plan || plan.shares + EPSILON < rung.shares) {
+      const availableShares = plan?.shares || 0;
       rungState.status = 'BLOCKED';
-      rungState.reason = `No affordable visible asks for ${rung.shares} shares; waiting for a new recovery crossing.`;
+      rungState.reason = availableShares > 0
+        ? `All-or-none rejection: only ${availableShares.toFixed(2)} of ${rung.shares} shares were visible and affordable; zero shares filled. Waiting for a new recovery crossing.`
+        : `All-or-none rejection: visible asks and fee-inclusive cash could not cover all ${rung.shares} shares; zero shares filled. Waiting for a new recovery crossing.`;
       rungState.lastAsk = q.bestAsk;
       this.setDecision(record, state, 'BLOCKED', rungState.reason, { side, rungKey: rung.key });
       this.dirty = true;
@@ -356,8 +359,8 @@ class IndependentPriceRecoveryBot extends CalibratedBot {
       openedAt: now,
       mark: null,
       status: 'OPEN',
-      entryReason: `${side} ask dipped below $${rung.dipBelow.toFixed(2)} then recovered to $${pending.triggerAsk.toFixed(3)} (trigger ≥ $${rung.triggerAtOrAbove.toFixed(2)}); filled visible ask depth after ${STRATEGY.submissionLatencyMs} ms.`,
-      fillModel: 'POST_LATENCY_TAKER_IOC_VISIBLE_DEPTH',
+      entryReason: `${side} ask dipped below $${rung.dipBelow.toFixed(2)} then recovered to $${pending.triggerAsk.toFixed(3)} (trigger ≥ $${rung.triggerAtOrAbove.toFixed(2)}); all ${rung.shares} shares swept across visible asks after ${STRATEGY.submissionLatencyMs} ms.`,
+      fillModel: 'POST_LATENCY_TAKER_IOC_VISIBLE_DEPTH_ALL_OR_NONE',
     };
     account.cash -= plan.cost + plan.entryFees;
     position.mark = this.mark(position, q, now);
@@ -365,8 +368,8 @@ class IndependentPriceRecoveryBot extends CalibratedBot {
 
     rungState.fired = true;
     rungState.armed = false;
-    rungState.status = plan.shares + EPSILON >= rung.shares ? 'FILLED' : 'PARTIAL';
-    rungState.reason = `${plan.shares.toFixed(2)} of ${rung.shares} requested shares filled at $${plan.entryPrice.toFixed(3)} average; fees $${plan.entryFees.toFixed(2)}.`;
+    rungState.status = 'FILLED';
+    rungState.reason = `All ${rung.shares} shares filled at $${plan.entryPrice.toFixed(3)} average across visible asks; fees $${plan.entryFees.toFixed(2)}.`;
     rungState.filledShares = plan.shares;
     rungState.positionIds = [position.id];
     rungState.lastAsk = q.bestAsk;

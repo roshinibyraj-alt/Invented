@@ -118,7 +118,7 @@ test('strict dip boundaries do not arm, and recovery thresholds are inclusive', 
   assert.equal(t.bot.pendingEntries.has(`${t.start}:UP:${RUNGS[0].key}`), true);
 });
 
-test('partial visible depth is recorded as a partial fill, with no invented shares', () => {
+test('insufficient visible depth rejects the entire 200-share entry with no cash debit', () => {
   const t = setup();
   let now = t.start + 5_000;
   t.setNow(now);
@@ -132,10 +132,46 @@ test('partial visible depth is recorded as a partial fill, with no invented shar
   t.setNow(now);
   t.setQuotes(0.49, 0.70, now, 25);
   t.consider();
+  const account = t.bot.accounts['5m'];
+  const rung = t.bot.windowState(t.start).sides.UP.rungs[RUNGS[0].key];
+  assert.equal(account.positions.length, 0);
+  assert.equal(account.cash, 1500);
+  assert.equal(rung.fired, false);
+  assert.equal(rung.armed, true);
+  assert.equal(rung.filledShares, 0);
+  assert.equal(rung.status, 'BLOCKED');
+  assert.match(rung.reason, /all-or-none rejection/i);
+  assert.match(rung.reason, /zero shares filled/i);
+});
+
+test('all-or-none sweep crosses ask levels without a price cap for the full 200 shares', () => {
+  const t = setup();
+  let now = t.start + 5_000;
+  t.setNow(now);
+  t.setQuotes(0.39, 0.70, now);
+  t.consider();
+  now += 1_000;
+  t.setNow(now);
+  t.setQuotes(0.48, 0.70, now);
+  t.consider();
+  now += 501;
+  t.setNow(now);
+  t.setQuotes(0.50, 0.70, now, 100);
+  t.bot.records['5m'].quotes.UP.asks = [
+    { price: 0.50, size: 100 },
+    { price: 0.90, size: 100 },
+  ];
+  t.consider();
+
   const position = t.bot.accounts['5m'].positions[0];
-  assert.equal(position.shares, 25);
-  assert.equal(position.initialShares, 25);
-  assert.equal(t.bot.windowState(t.start).sides.UP.rungs[RUNGS[0].key].status, 'PARTIAL');
+  assert.equal(position.shares, 200);
+  assert.equal(position.initialShares, 200);
+  assert.equal(position.entryPrice, 0.70);
+  assert.deepEqual(position.fills.map(({ price, shares }) => ({ price, shares })), [
+    { price: 0.50, shares: 100 },
+    { price: 0.90, shares: 100 },
+  ]);
+  assert.equal(position.fillModel, 'POST_LATENCY_TAKER_IOC_VISIBLE_DEPTH_ALL_OR_NONE');
 });
 
 test('no entry can fill at or after the 150-second cutoff, including a pending entry', () => {
