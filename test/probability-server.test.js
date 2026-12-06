@@ -71,6 +71,8 @@ test('root serves the independent price-recovery state, health endpoint and mobi
   assert.match(html, /UP ladder/);
   assert.match(html, /DOWN ladder/);
   assert.match(html, /One entry per level, per side, per window/i);
+  assert.ok(html.indexOf('<h2>Open positions</h2>') < html.indexOf('<div class="plan-label">Entry</div>'));
+  assert.ok(html.indexOf('<h2>Open positions</h2>') < html.indexOf('aria-label="Paper account"'));
   assert.ok(html.indexOf('<div class="plan-label">Entry</div>') < html.indexOf('<h2>Current 5-minute window</h2>'));
   assert.ok(html.indexOf('<div class="plan-label">Exit</div>') < html.indexOf('<h2>Current 5-minute window</h2>'));
   assert.ok(html.indexOf('<h2>How it trades</h2>') > html.indexOf('<h2>Bot events</h2>'));
