@@ -2,12 +2,12 @@
 
 const { CalibratedBot, quote } = require('./calibrated-bot');
 const defaultMarketData = require('./wick-market-data');
-const RotatingBoxBot = require('./rotating-box-bot');
 const { STRATEGY, RUNGS, WINDOW_MS } = require('./price-recovery-strategy');
 
 const SIDES = ['UP', 'DOWN'];
 const EPSILON = 1e-8;
-const planPurchase = RotatingBoxBot.planPurchase;
+const SHARE_SCALE = 1_000_000;
+const SHARE_SCALE_EPSILON = 1e-8;
 const RESET_REQUEST_ID = 'btc5m-independent-price-recovery-reset-20261206-v1';
 const MAX_EVENT_AGE_MS = 5000;
 
@@ -37,6 +37,102 @@ function validFeeSchedule(market) {
     : null;
 }
 
+function planAllOrNonePurchase({ asks, cash, maxPrice, requestedShares, fees }) {
+  const requestedUnits = Math.round(Number(requestedShares) * SHARE_SCALE);
+  const cashAvailable = Number(cash);
+  const priceCeiling = Number(maxPrice);
+  if (!(requestedUnits > 0) || !Number.isFinite(cashAvailable) || cashAvailable < 0
+    || !Number.isFinite(priceCeiling) || priceCeiling <= 0
+    || !fees || !Number.isFinite(fees.rate) || fees.rate < 0
+    || !Number.isFinite(fees.exponent) || fees.exponent < 0) {
+    const requested = requestedUnits > 0 ? requestedUnits / SHARE_SCALE : 0;
+    return {
+      requestedShares: requested,
+      shares: 0,
+      cost: 0,
+      entryFees: 0,
+      fees: 0,
+      fills: [],
+      entryPrice: null,
+      visibleShares: 0,
+      visibleLevels: 0,
+      worstVisibleAsk: null,
+      filled: false,
+      shortfallShares: requested,
+      priceCeiling: Number.isFinite(priceCeiling) ? priceCeiling : null,
+      cashAvailable: Number.isFinite(cashAvailable) ? cashAvailable : 0,
+      worstFillPrice: null,
+    };
+  }
+
+  const eligible = (Array.isArray(asks) ? asks : [])
+    .map((level) => ({ price: Number(level.price), size: Number(level.size) }))
+    .filter((level) => Number.isFinite(level.price) && level.price > 0
+      && level.price <= priceCeiling + 1e-12
+      && Number.isFinite(level.size) && level.size > 0)
+    .sort((a, b) => a.price - b.price);
+  const visibleUnits = eligible.reduce((sum, level) => (
+    sum + Math.max(0, Math.floor(level.size * SHARE_SCALE + SHARE_SCALE_EPSILON))
+  ), 0);
+  let remainingUnits = requestedUnits;
+  let cost = 0;
+  let entryFees = 0;
+  const fills = [];
+
+  for (const level of eligible) {
+    if (remainingUnits <= 0) break;
+    let availableUnits = Math.max(0,
+      Math.floor(level.size * SHARE_SCALE + SHARE_SCALE_EPSILON));
+    if (!availableUnits) continue;
+
+    const perShareFee = fees.rate * Math.pow(
+      level.price * (1 - level.price), fees.exponent,
+    );
+    const cashBeforeFill = Math.max(0, cashAvailable - cost - entryFees - 0.00001);
+    const affordableUnits = Math.max(0, Math.floor(
+      (cashBeforeFill / (level.price + perShareFee)) * SHARE_SCALE + SHARE_SCALE_EPSILON,
+    ));
+    let units = Math.min(remainingUnits, availableUnits, affordableUnits);
+    if (!units) continue;
+
+    const priorCost = cost;
+    const priorFees = entryFees;
+    let quantity = units / SHARE_SCALE;
+    let fee = Number((quantity * perShareFee).toFixed(5));
+    while (units > 0 && priorCost + quantity * level.price + priorFees + fee > cashAvailable + 1e-8) {
+      units -= 1;
+      quantity = units / SHARE_SCALE;
+      fee = Number((quantity * perShareFee).toFixed(5));
+    }
+    if (!units) continue;
+
+    fills.push({ price: level.price, shares: quantity, fee, allocation: 'BASE' });
+    cost += quantity * level.price;
+    entryFees += fee;
+    remainingUnits -= units;
+    availableUnits -= units;
+  }
+
+  const shares = (requestedUnits - remainingUnits) / SHARE_SCALE;
+  return {
+    requestedShares: requestedUnits / SHARE_SCALE,
+    shares,
+    cost,
+    entryFees,
+    fees: entryFees,
+    fills,
+    entryPrice: shares > 0 ? cost / shares : null,
+    visibleShares: visibleUnits / SHARE_SCALE,
+    visibleLevels: eligible.length,
+    worstVisibleAsk: eligible.at(-1)?.price ?? null,
+    filled: remainingUnits === 0,
+    shortfallShares: remainingUnits / SHARE_SCALE,
+    priceCeiling,
+    cashAvailable,
+    worstFillPrice: fills.at(-1)?.price ?? null,
+  };
+}
+
 function newRungState() {
   return {
     armed: false,
@@ -48,6 +144,7 @@ function newRungState() {
     triggeredAt: null,
     triggerAsk: null,
     filledShares: 0,
+    lastSweep: null,
     positionIds: [],
     reason: 'Waiting for the ask to dip below its arming level.',
   };
@@ -329,23 +426,44 @@ class IndependentPriceRecoveryBot extends CalibratedBot {
       return;
     }
 
-    const plan = planPurchase({
+    const plan = planAllOrNonePurchase({
       asks: q.asks,
       cash: account.cash,
-      threshold: 1,
-      baseShares: rung.shares,
-      profitBudget: 0,
+      maxPrice: STRATEGY.maxEntryPrice,
+      requestedShares: rung.shares,
       fees,
     });
     this.pendingEntries.delete(key);
-    if (!plan || plan.shares + EPSILON < rung.shares) {
-      const availableShares = plan?.shares || 0;
+    const bookAgeMs = Number.isFinite(Number(q.exchangeAt))
+      ? Math.max(0, now - Number(q.exchangeAt)) : null;
+    const sweep = {
+      requestedShares: plan.requestedShares,
+      visibleShares: plan.visibleShares,
+      affordableShares: plan.shares,
+      shortfallShares: plan.shortfallShares,
+      maxPrice: STRATEGY.maxEntryPrice,
+      visibleLevels: plan.visibleLevels,
+      worstVisibleAsk: plan.worstVisibleAsk,
+      cashAvailable: Number(account.cash),
+      plannedCost: plan.cost,
+      estimatedFees: plan.entryFees,
+      worstFillPrice: plan.worstFillPrice,
+      bookAgeMs,
+      bookExchangeAt: q.exchangeAt,
+      bookUpdatedAt: q.updatedAt,
+    };
+    rungState.lastSweep = sweep;
+    if (!plan.filled) {
+      const visibleShares = plan.visibleShares.toFixed(6);
+      const affordableShares = plan.shares.toFixed(6);
+      const worstVisibleAsk = plan.worstVisibleAsk == null
+        ? 'none' : `$${plan.worstVisibleAsk.toFixed(3)}`;
       rungState.status = 'BLOCKED';
-      rungState.reason = availableShares > 0
-        ? `All-or-none rejection: only ${availableShares.toFixed(2)} of ${rung.shares} shares were visible and affordable; zero shares filled. Waiting for a new recovery crossing.`
-        : `All-or-none rejection: visible asks and fee-inclusive cash could not cover all ${rung.shares} shares; zero shares filled. Waiting for a new recovery crossing.`;
+      rungState.reason = `All-or-none rejection: requested ${rung.shares} shares; ${visibleShares} visible across ${plan.visibleLevels} asks at or below $${STRATEGY.maxEntryPrice.toFixed(2)}, ${affordableShares} affordable from $${Number(account.cash).toFixed(2)} cash. Worst visible ask ${worstVisibleAsk}; book age ${bookAgeMs ?? 'unknown'} ms. Zero shares filled; waiting for another recovery crossing.`;
       rungState.lastAsk = q.bestAsk;
-      this.setDecision(record, state, 'BLOCKED', rungState.reason, { side, rungKey: rung.key });
+      this.setDecision(record, state, 'BLOCKED', rungState.reason,
+        { side, rungKey: rung.key, sweep });
+      this.log(`${side} ${rung.key} sweep blocked: ${visibleShares} visible, ${affordableShares} affordable of ${rung.shares}; $${STRATEGY.maxEntryPrice.toFixed(2)} ceiling.`);
       this.dirty = true;
       return;
     }
@@ -379,8 +497,8 @@ class IndependentPriceRecoveryBot extends CalibratedBot {
       openedAt: now,
       mark: null,
       status: 'OPEN',
-      entryReason: `${side} ask dipped below $${rung.dipBelow.toFixed(2)} then recovered to $${pending.triggerAsk.toFixed(3)} (trigger ≥ $${rung.triggerAtOrAbove.toFixed(2)}); all ${rung.shares} shares swept across visible asks after ${STRATEGY.submissionLatencyMs} ms.`,
-      fillModel: 'POST_LATENCY_TAKER_IOC_VISIBLE_DEPTH_ALL_OR_NONE',
+      entryReason: `${side} ask dipped below $${rung.dipBelow.toFixed(2)} then recovered to $${pending.triggerAsk.toFixed(3)} (trigger ≥ $${rung.triggerAtOrAbove.toFixed(2)}); all ${rung.shares} shares swept across visible asks up to $${STRATEGY.maxEntryPrice.toFixed(2)} after ${STRATEGY.submissionLatencyMs} ms.`,
+      fillModel: 'POST_LATENCY_TAKER_IOC_VISIBLE_DEPTH_ALL_OR_NONE_MAX_099',
     };
     account.cash -= plan.cost + plan.entryFees;
     position.mark = this.mark(position, q, now);
@@ -389,7 +507,7 @@ class IndependentPriceRecoveryBot extends CalibratedBot {
     rungState.fired = true;
     rungState.armed = false;
     rungState.status = 'FILLED';
-    rungState.reason = `All ${rung.shares} shares filled at $${plan.entryPrice.toFixed(3)} average across visible asks; fees $${plan.entryFees.toFixed(2)}.`;
+    rungState.reason = `All ${rung.shares} shares filled at $${plan.entryPrice.toFixed(3)} average across ${plan.fills.length} asks up to $${STRATEGY.maxEntryPrice.toFixed(2)}; fees $${plan.entryFees.toFixed(2)}.`;
     rungState.filledShares = plan.shares;
     rungState.positionIds = [position.id];
     rungState.lastAsk = q.bestAsk;
@@ -404,7 +522,7 @@ class IndependentPriceRecoveryBot extends CalibratedBot {
     };
     this.setDecision(record, state, rungState.status,
       `${side} ${rung.key}: filled ${plan.shares.toFixed(2)} shares at $${plan.entryPrice.toFixed(3)} average; fees $${plan.entryFees.toFixed(2)}.`,
-      { side, rungKey: rung.key, positionId: position.id, shares: plan.shares, entryPrice: plan.entryPrice });
+      { side, rungKey: rung.key, positionId: position.id, shares: plan.shares, entryPrice: plan.entryPrice, sweep });
     this.log(`${side} ${rung.key} recovery entry: ${plan.shares.toFixed(2)} shares at $${plan.entryPrice.toFixed(4)} plus $${plan.entryFees.toFixed(4)} fees.`);
     this.dirty = true;
   }
@@ -703,4 +821,5 @@ IndependentPriceRecoveryBot.STRATEGY = STRATEGY;
 IndependentPriceRecoveryBot.RUNGS = RUNGS;
 IndependentPriceRecoveryBot.RESET_REQUEST_ID = RESET_REQUEST_ID;
 IndependentPriceRecoveryBot.normalizeTimestamp = normalizeTimestamp;
+IndependentPriceRecoveryBot.planAllOrNonePurchase = planAllOrNonePurchase;
 module.exports = IndependentPriceRecoveryBot;
