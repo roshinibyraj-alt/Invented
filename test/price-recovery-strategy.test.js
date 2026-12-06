@@ -17,12 +17,14 @@ test('strategy exposes three independent 200-share recovery levels with no mid-w
     { dipBelow: 0.20, triggerAtOrAbove: 0.35, shares: 200 },
   ]);
   assert.equal(STRATEGY.maxEntriesPerWindow, 6);
+  assert.equal(STRATEGY.maxEntryPrice, 0.99);
   assert.equal(STRATEGY.fillPolicy, 'ALL_OR_NONE');
   assert.match(STRATEGY.executionRule, /fill-or-kill/i);
   assert.match(STRATEGY.executionRule, /all 200 shares/i);
-  assert.match(STRATEGY.executionRule, /any valid price/i);
+  assert.match(STRATEGY.executionRule, /capped at \$0\.99 per share/i);
   assert.match(STRATEGY.entryRule, /strictly below/);
   assert.match(STRATEGY.entryRule, /at or above/);
+  assert.match(STRATEGY.entryRule, /up to and including \$0\.99/i);
   assert.match(STRATEGY.entryRule, /until the 5-minute market window ends/);
-  assert.match(STRATEGY.warning, /no maximum entry-price cap/i);
+  assert.match(STRATEGY.warning, /maximum entry price is \$0\.99/i);
 });

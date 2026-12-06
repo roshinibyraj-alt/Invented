@@ -142,9 +142,12 @@ test('insufficient visible depth rejects the entire 200-share entry with no cash
   assert.equal(rung.status, 'BLOCKED');
   assert.match(rung.reason, /all-or-none rejection/i);
   assert.match(rung.reason, /zero shares filled/i);
+  assert.equal(rung.lastSweep.visibleShares, 25);
+  assert.equal(rung.lastSweep.affordableShares, 25);
+  assert.equal(rung.lastSweep.maxPrice, 0.99);
 });
 
-test('all-or-none sweep crosses ask levels without a price cap for the full 200 shares', () => {
+test('all-or-none sweep crosses ask levels up to $0.99 for the full 200 shares', () => {
   const t = setup();
   let now = t.start + 5_000;
   t.setNow(now);
@@ -160,6 +163,7 @@ test('all-or-none sweep crosses ask levels without a price cap for the full 200 
   t.bot.records['5m'].quotes.UP.asks = [
     { price: 0.50, size: 100 },
     { price: 0.90, size: 100 },
+    { price: 0.995, size: 1000 },
   ];
   t.consider();
 
@@ -171,7 +175,70 @@ test('all-or-none sweep crosses ask levels without a price cap for the full 200 
     { price: 0.50, shares: 100 },
     { price: 0.90, shares: 100 },
   ]);
-  assert.equal(position.fillModel, 'POST_LATENCY_TAKER_IOC_VISIBLE_DEPTH_ALL_OR_NONE');
+  const rung = t.bot.windowState(t.start).sides.UP.rungs[RUNGS[0].key];
+  assert.equal(rung.lastSweep.maxPrice, 0.99);
+  assert.equal(rung.lastSweep.visibleShares, 200);
+  assert.equal(rung.lastSweep.visibleLevels, 2);
+  assert.equal(position.fillModel, 'POST_LATENCY_TAKER_IOC_VISIBLE_DEPTH_ALL_OR_NONE_MAX_099');
+});
+
+test('integer micro-share accounting fills full size despite distributed fractional book depth', () => {
+  const t = setup();
+  let now = t.start + 5_000;
+  t.setNow(now);
+  t.setQuotes(0.39, 0.70, now);
+  t.consider();
+  now += 1_000;
+  t.setNow(now);
+  t.setQuotes(0.48, 0.70, now);
+  t.consider();
+  now += 501;
+  t.setNow(now);
+  t.setQuotes(0.48, 0.70, now);
+  t.bot.records['5m'].quotes.UP.asks = Array.from({ length: 52 }, (_, i) => ({
+    price: Number((0.48 + i * 0.01).toFixed(2)),
+    size: 3.846154,
+  }));
+  t.consider();
+
+  const account = t.bot.accounts['5m'];
+  const rung = t.bot.windowState(t.start).sides.UP.rungs[RUNGS[0].key];
+  assert.equal(account.positions.length, 1);
+  assert.equal(account.positions[0].shares, 200);
+  assert.equal(account.positions[0].initialShares, 200);
+  assert.equal(rung.status, 'FILLED');
+  assert.equal(rung.lastSweep.visibleShares, 200.000008);
+  assert.equal(rung.lastSweep.affordableShares, 200);
+});
+
+test('asks above the $0.99 ceiling cannot make up for insufficient eligible depth', () => {
+  const t = setup();
+  let now = t.start + 5_000;
+  t.setNow(now);
+  t.setQuotes(0.39, 0.70, now);
+  t.consider();
+  now += 1_000;
+  t.setNow(now);
+  t.setQuotes(0.48, 0.70, now);
+  t.consider();
+  now += 501;
+  t.setNow(now);
+  t.setQuotes(0.48, 0.70, now);
+  t.bot.records['5m'].quotes.UP.asks = [
+    { price: 0.99, size: 199 },
+    { price: 0.995, size: 1000 },
+  ];
+  t.consider();
+
+  const account = t.bot.accounts['5m'];
+  const rung = t.bot.windowState(t.start).sides.UP.rungs[RUNGS[0].key];
+  assert.equal(account.positions.length, 0);
+  assert.equal(account.cash, 1500);
+  assert.equal(rung.status, 'BLOCKED');
+  assert.equal(rung.lastSweep.visibleShares, 199);
+  assert.equal(rung.lastSweep.visibleLevels, 1);
+  assert.match(rung.reason, /at or below \$0\.99/);
+  assert.match(rung.reason, /199\.000000 visible/);
 });
 
 test('entries remain eligible after the former 150-second mark until the window closes', () => {
