@@ -1,0 +1,22 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { STRATEGY, RUNGS, WINDOW_MS, ENTRY_CUTOFF_MS } = require('../price-recovery-strategy');
+
+test('strategy exposes the three independent 200-share recovery levels and cutoff', () => {
+  assert.equal(STRATEGY.mode, 'PAPER');
+  assert.equal(WINDOW_MS, 300_000);
+  assert.equal(ENTRY_CUTOFF_MS, 150_000);
+  assert.deepEqual(RUNGS.map(({ dipBelow, triggerAtOrAbove, shares }) => ({
+    dipBelow, triggerAtOrAbove, shares,
+  })), [
+    { dipBelow: 0.40, triggerAtOrAbove: 0.48, shares: 200 },
+    { dipBelow: 0.30, triggerAtOrAbove: 0.40, shares: 200 },
+    { dipBelow: 0.20, triggerAtOrAbove: 0.35, shares: 200 },
+  ]);
+  assert.equal(STRATEGY.maxEntriesPerWindow, 6);
+  assert.match(STRATEGY.entryRule, /strictly below/);
+  assert.match(STRATEGY.entryRule, /at or above/);
+  assert.match(STRATEGY.warning, /no maximum entry-price cap/i);
+});

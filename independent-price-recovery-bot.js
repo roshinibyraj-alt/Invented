@@ -1,0 +1,685 @@
+'use strict';
+
+const { CalibratedBot, quote } = require('./calibrated-bot');
+const defaultMarketData = require('./wick-market-data');
+const RotatingBoxBot = require('./rotating-box-bot');
+const { STRATEGY, RUNGS, WINDOW_MS, ENTRY_CUTOFF_MS } = require('./price-recovery-strategy');
+
+const SIDES = ['UP', 'DOWN'];
+const EPSILON = 1e-8;
+const planPurchase = RotatingBoxBot.planPurchase;
+const RESET_REQUEST_ID = 'btc5m-independent-price-recovery-reset-20261206-v1';
+const MAX_EVENT_AGE_MS = 5000;
+
+function normalizeTimestamp(value, fallback = null) {
+  if (value == null || value === '') return fallback;
+  const numeric = Number(value);
+  if (Number.isFinite(numeric)) return numeric > 0 && numeric < 1e12 ? numeric * 1000 : numeric;
+  const parsed = Date.parse(value);
+  return Number.isFinite(parsed) ? parsed : fallback;
+}
+
+function normalizeLevels(rows, descending = false) {
+  return (Array.isArray(rows) ? rows : [])
+    .map((row) => ({ price: Number(row.price), size: Number(row.size) }))
+    .filter((row) => Number.isFinite(row.price) && row.price > 0 && row.price < 1
+      && Number.isFinite(row.size) && row.size > 0)
+    .sort((a, b) => descending ? b.price - a.price : a.price - b.price);
+}
+
+function validFeeSchedule(market) {
+  if (market?.feesEnabled === false) return { rate: 0, exponent: 1 };
+  const rate = Number(market?.feeSchedule?.rate);
+  const exponent = Number(market?.feeSchedule?.exponent);
+  return Number.isFinite(rate) && rate >= 0 && rate <= 1
+    && Number.isFinite(exponent) && exponent >= 0
+    ? { rate, exponent }
+    : null;
+}
+
+function newRungState() {
+  return {
+    armed: false,
+    fired: false,
+    status: 'WAITING_FOR_DIP',
+    lastAsk: null,
+    lowestAsk: null,
+    dippedAt: null,
+    triggeredAt: null,
+    triggerAsk: null,
+    filledShares: 0,
+    positionIds: [],
+    reason: 'Waiting for the ask to dip below its arming level.',
+  };
+}
+
+function newWindowState(windowStart) {
+  return {
+    windowStart,
+    cutoffAt: windowStart + ENTRY_CUTOFF_MS,
+    entries: 0,
+    entriesBySide: { UP: 0, DOWN: 0 },
+    status: 'WATCHING',
+    cutoffReached: false,
+    lastEntryAt: null,
+    sides: Object.fromEntries(SIDES.map((side) => [side, {
+      side,
+      entries: 0,
+      rungs: Object.fromEntries(RUNGS.map((rung) => [rung.key, newRungState()])),
+    }])),
+  };
+}
+
+class IndependentPriceRecoveryBot extends CalibratedBot {
+  constructor(options = {}) {
+    const marketData = options.marketData || defaultMarketData;
+    super({ ...options, marketData });
+    this.marketData = marketData;
+    this.WebSocketImpl = options.WebSocketImpl || globalThis.WebSocket;
+    this.windowTrades = {};
+    this.pendingEntries = new Map();
+    this.ledgerReset = null;
+    this.historyResetRequestId = null;
+    this.tokenRefs = new Map();
+    this.streamBooks = Object.fromEntries(SIDES.map((side) => [side, { bids: [], asks: [] }]));
+    this.bookSnapshotTokens = new Set();
+    this.marketStream = null;
+    this.streamSignature = '';
+    this.streamGeneration = 0;
+    this.websocket = {
+      status: 'WAITING',
+      connectedAt: null,
+      lastMessageAt: null,
+      reconnectCount: 0,
+      error: null,
+    };
+    for (const record of Object.values(this.records)) record.decision = null;
+  }
+
+  start() {
+    super.start();
+  }
+
+  stop() {
+    super.stop();
+    this.closeMarketStream();
+  }
+
+  async refresh(timeframe, now) {
+    await super.refresh(timeframe, now);
+    if (timeframe !== '5m') return;
+    const market = this.records['5m']?.market;
+    if (market) this.syncMarketStream(market);
+    else this.closeMarketStream();
+  }
+
+  windowState(windowStart) {
+    const key = String(windowStart);
+    if (!this.windowTrades[key]) this.windowTrades[key] = newWindowState(windowStart);
+    const keys = Object.keys(this.windowTrades).sort((a, b) => Number(a) - Number(b));
+    for (const old of keys.slice(0, Math.max(0, keys.length - 40))) {
+      delete this.windowTrades[old];
+      for (const pendingKey of this.pendingEntries.keys()) {
+        if (pendingKey.startsWith(`${old}:`)) this.pendingEntries.delete(pendingKey);
+      }
+    }
+    return this.windowTrades[key];
+  }
+
+  pendingKey(windowStart, side, rungKey) {
+    return `${windowStart}:${side}:${rungKey}`;
+  }
+
+  freshQuote(record, market, side, now) {
+    const q = record?.quotes?.[side];
+    return !!q
+      && q.tokenId === market.tokens?.[side]
+      && Number.isFinite(q.bestAsk)
+      && q.bestAsk > 0 && q.bestAsk < 1
+      && Number.isFinite(q.updatedAt)
+      && q.updatedAt <= now && now - q.updatedAt <= 3000
+      && Number.isFinite(q.exchangeAt)
+      && q.exchangeAt <= now + 1000 && now - q.exchangeAt <= MAX_EVENT_AGE_MS;
+  }
+
+  setDecision(record, state, action, reason, details = {}) {
+    record.status = reason;
+    record.decision = {
+      at: this.now(),
+      windowStart: record.market?.start ?? null,
+      action,
+      reason,
+      ...details,
+    };
+    if (state) state.status = action === 'CUTOFF' ? 'ENTRY_CUTOFF' : reason;
+  }
+
+  consider(timeframe, now) {
+    const record = this.records[timeframe];
+    const market = record?.market;
+    if (timeframe !== '5m' || !record || !market || !this.accounts['5m']
+      || now < market.start || now >= market.end) {
+      if (record) {
+        record.decision = null;
+        record.status = 'Waiting for the current 5-minute market';
+      }
+      return;
+    }
+
+    const state = this.windowState(market.start);
+    const cutoffAt = market.start + ENTRY_CUTOFF_MS;
+    if (now >= cutoffAt) {
+      let cancelled = false;
+      for (const pendingKey of [...this.pendingEntries.keys()]) {
+        if (!pendingKey.startsWith(`${market.start}:`)) continue;
+        const pending = this.pendingEntries.get(pendingKey);
+        this.pendingEntries.delete(pendingKey);
+        const sideState = state.sides[pending.side];
+        const rungState = sideState?.rungs?.[pending.rungKey];
+        if (rungState && !rungState.fired) {
+          rungState.status = 'CANCELLED_AT_CUTOFF';
+          rungState.reason = 'Pending entry was cancelled at the 150-second cutoff.';
+        }
+        cancelled = true;
+      }
+      if (!state.cutoffReached || cancelled) this.dirty = true;
+      state.cutoffReached = true;
+      state.status = 'ENTRY_CUTOFF';
+      this.setDecision(record, state, 'CUTOFF',
+        'New entries stopped at 150 seconds. Existing positions remain open to official resolution.',
+        { cutoffAt, entries: state.entries });
+      return;
+    }
+
+    for (const side of SIDES) this.manageSide(record, market, state, side, now);
+
+    const pendingCount = [...this.pendingEntries.keys()]
+      .filter((key) => key.startsWith(`${market.start}:`)).length;
+    if (pendingCount) {
+      state.status = 'ENTRY_PENDING';
+      if (record.decision?.action !== 'PENDING') {
+        this.setDecision(record, state, 'PENDING',
+          `${pendingCount} recovery entry${pendingCount === 1 ? '' : 'ies'} waiting for the 500 ms fresh-book check.`,
+          { pendingCount });
+      }
+    } else if (state.entries) {
+      state.status = 'ACTIVE';
+      if (!record.decision || !['FILLED', 'PARTIAL', 'BLOCKED', 'WAIT'].includes(record.decision.action)) {
+        this.setDecision(record, state, 'WAIT',
+          'Monitoring both sides independently for any unused recovery levels.',
+          { entries: state.entries });
+      }
+    } else if (!record.decision || !['WAIT', 'PENDING'].includes(record.decision.action)) {
+      this.setDecision(record, state, 'WAIT',
+        'Monitoring both outcome asks for a qualifying dip and recovery.',
+        { entries: 0 });
+    }
+  }
+
+  manageSide(record, market, state, side, now) {
+    const sideState = state.sides[side];
+    const q = record.quotes?.[side];
+    if (!this.freshQuote(record, market, side, now)) {
+      for (const rung of RUNGS) {
+        const rungState = sideState.rungs[rung.key];
+        if (rungState.fired) continue;
+        const pending = this.pendingEntries.get(this.pendingKey(market.start, side, rung.key));
+        if (pending && now - pending.requestedAt > 5000) {
+          this.pendingEntries.delete(this.pendingKey(market.start, side, rung.key));
+          rungState.status = rungState.armed ? 'ARMED' : 'WAITING_FOR_DIP';
+          rungState.reason = 'No fresh post-latency ask book; waiting for another recovery crossing.';
+          this.dirty = true;
+        }
+      }
+      return;
+    }
+
+    for (const rung of RUNGS) {
+      const rungState = sideState.rungs[rung.key];
+      if (rungState.fired) continue;
+      const key = this.pendingKey(market.start, side, rung.key);
+      const pending = this.pendingEntries.get(key);
+
+      if (pending) {
+        if (now < pending.dueAt) continue;
+        if (q.updatedAt <= pending.bookAt) continue;
+        if (q.bestAsk < rung.triggerAtOrAbove) {
+          this.pendingEntries.delete(key);
+          rungState.lastAsk = q.bestAsk;
+          rungState.status = rungState.armed ? 'ARMED' : 'WAITING_FOR_DIP';
+          rungState.reason = `The ask fell below $${rung.triggerAtOrAbove.toFixed(2)} during the 500 ms delay; no buy was assumed.`;
+          this.dirty = true;
+          continue;
+        }
+        this.executeEntry(record, market, state, side, rung, rungState, pending, q, now);
+        continue;
+      }
+
+      const previousAsk = rungState.lastAsk;
+      if (q.bestAsk < rung.dipBelow) {
+        if (!rungState.armed) {
+          rungState.armed = true;
+          rungState.dippedAt = now;
+        }
+        rungState.lowestAsk = rungState.lowestAsk == null
+          ? q.bestAsk
+          : Math.min(rungState.lowestAsk, q.bestAsk);
+        rungState.status = 'ARMED';
+        rungState.reason = `Ask dipped below $${rung.dipBelow.toFixed(2)}; waiting for $${rung.triggerAtOrAbove.toFixed(2)} or higher.`;
+      }
+
+      const recovered = rungState.armed
+        && q.bestAsk >= rung.triggerAtOrAbove
+        && (previousAsk == null || previousAsk < rung.triggerAtOrAbove);
+      rungState.lastAsk = q.bestAsk;
+      if (!recovered) continue;
+
+      const entry = {
+        windowStart: market.start,
+        side,
+        rungKey: rung.key,
+        requestedAt: now,
+        dueAt: now + STRATEGY.submissionLatencyMs,
+        bookAt: q.updatedAt,
+        triggerAsk: q.bestAsk,
+      };
+      this.pendingEntries.set(key, entry);
+      rungState.triggeredAt = now;
+      rungState.triggerAsk = q.bestAsk;
+      rungState.status = 'PENDING_LATENCY';
+      rungState.reason = `Recovery reached $${rung.triggerAtOrAbove.toFixed(2)}; checking a fresh visible ask book after ${STRATEGY.submissionLatencyMs} ms.`;
+      this.setDecision(record, state, 'PENDING',
+        `${side} recovered to $${q.bestAsk.toFixed(3)} after dipping below $${rung.dipBelow.toFixed(2)}; pending ${rung.shares} shares at the $${rung.triggerAtOrAbove.toFixed(2)} trigger.`,
+        { side, rungKey: rung.key, triggerAsk: q.bestAsk, dueAt: entry.dueAt });
+      this.dirty = true;
+    }
+  }
+
+  executeEntry(record, market, state, side, rung, rungState, pending, q, now) {
+    const key = this.pendingKey(market.start, side, rung.key);
+    const account = this.accounts['5m'];
+    const fees = validFeeSchedule(market);
+    if (!fees) {
+      this.pendingEntries.delete(key);
+      rungState.status = 'BLOCKED';
+      rungState.reason = 'Official market fee schedule is unavailable; no fill was assumed.';
+      rungState.lastAsk = q.bestAsk;
+      this.setDecision(record, state, 'BLOCKED', rungState.reason, { side, rungKey: rung.key });
+      this.dirty = true;
+      return;
+    }
+
+    const plan = planPurchase({
+      asks: q.asks,
+      cash: account.cash,
+      threshold: 1,
+      baseShares: rung.shares,
+      profitBudget: 0,
+      fees,
+    });
+    this.pendingEntries.delete(key);
+    if (!plan) {
+      rungState.status = 'BLOCKED';
+      rungState.reason = `No affordable visible asks for ${rung.shares} shares; waiting for a new recovery crossing.`;
+      rungState.lastAsk = q.bestAsk;
+      this.setDecision(record, state, 'BLOCKED', rungState.reason, { side, rungKey: rung.key });
+      this.dirty = true;
+      return;
+    }
+
+    const position = {
+      id: `recovery-${market.start}-${side}-${rung.key}`,
+      strategyId: STRATEGY.id,
+      timeframe: '5m',
+      marketId: market.id,
+      marketSlug: market.slug,
+      title: market.title,
+      tokenId: market.tokens[side],
+      side,
+      windowStart: market.start,
+      windowEnd: market.end,
+      rungKey: rung.key,
+      dipBelow: rung.dipBelow,
+      triggerAtOrAbove: rung.triggerAtOrAbove,
+      triggerAsk: pending.triggerAsk,
+      ...plan,
+      initialShares: plan.shares,
+      initialCost: plan.cost,
+      entryFees: plan.entryFees,
+      fees: plan.entryFees,
+      exitFees: 0,
+      proceeds: 0,
+      payout: 0,
+      sales: [],
+      feeRate: fees.rate,
+      feeExponent: fees.exponent,
+      openedAt: now,
+      mark: null,
+      status: 'OPEN',
+      entryReason: `${side} ask dipped below $${rung.dipBelow.toFixed(2)} then recovered to $${pending.triggerAsk.toFixed(3)} (trigger ≥ $${rung.triggerAtOrAbove.toFixed(2)}); filled visible ask depth after ${STRATEGY.submissionLatencyMs} ms.`,
+      fillModel: 'POST_LATENCY_TAKER_IOC_VISIBLE_DEPTH',
+    };
+    account.cash -= plan.cost + plan.entryFees;
+    position.mark = this.mark(position, q, now);
+    account.positions.unshift(position);
+
+    rungState.fired = true;
+    rungState.armed = false;
+    rungState.status = plan.shares + EPSILON >= rung.shares ? 'FILLED' : 'PARTIAL';
+    rungState.reason = `${plan.shares.toFixed(2)} of ${rung.shares} requested shares filled at $${plan.entryPrice.toFixed(3)} average; fees $${plan.entryFees.toFixed(2)}.`;
+    rungState.filledShares = plan.shares;
+    rungState.positionIds = [position.id];
+    rungState.lastAsk = q.bestAsk;
+    state.entries += 1;
+    state.entriesBySide[side] += 1;
+    state.sides[side].entries += 1;
+    state.lastEntryAt = now;
+    state.status = 'ACTIVE';
+    this.lastDecision = {
+      at: now, side, rungKey: rung.key, positionId: position.id,
+      shares: plan.shares, entryPrice: plan.entryPrice,
+    };
+    this.setDecision(record, state, rungState.status,
+      `${side} ${rung.key}: filled ${plan.shares.toFixed(2)} shares at $${plan.entryPrice.toFixed(3)} average; fees $${plan.entryFees.toFixed(2)}.`,
+      { side, rungKey: rung.key, positionId: position.id, shares: plan.shares, entryPrice: plan.entryPrice });
+    this.log(`${side} ${rung.key} recovery entry: ${plan.shares.toFixed(2)} shares at $${plan.entryPrice.toFixed(4)} plus $${plan.entryFees.toFixed(4)} fees.`);
+    this.dirty = true;
+  }
+
+  syncMarketStream(market) {
+    const tokens = SIDES.map((side) => String(market.tokens?.[side] || '')).filter(Boolean);
+    const signature = `${market.start}|${tokens.slice().sort().join('|')}`;
+    if (signature === this.streamSignature) return;
+
+    this.closeMarketStream();
+    this.streamSignature = signature;
+    this.streamBooks = Object.fromEntries(SIDES.map((side) => [side, { bids: [], asks: [] }]));
+    this.bookSnapshotTokens.clear();
+    this.tokenRefs.clear();
+    for (const side of SIDES) {
+      const tokenId = String(market.tokens?.[side] || '');
+      if (tokenId) this.tokenRefs.set(tokenId, side);
+    }
+
+    if (!tokens.length || typeof this.marketData.connectMarketStream !== 'function') {
+      this.websocket = {
+        ...this.websocket,
+        status: tokens.length ? 'ERROR' : 'WAITING',
+        error: tokens.length ? 'Polymarket CLOB WebSocket support is unavailable; using REST books only.' : null,
+      };
+      return;
+    }
+
+    const generation = this.streamGeneration;
+    this.websocket = { ...this.websocket, status: 'CONNECTING', error: null };
+    try {
+      this.marketStream = this.marketData.connectMarketStream(tokens, {
+        WebSocketImpl: this.WebSocketImpl,
+        heartbeatMs: 10_000,
+        reconnectMinMs: 1_000,
+        reconnectMaxMs: 15_000,
+        onStatus: (update) => {
+          if (generation !== this.streamGeneration) return;
+          if (update.status === 'CONNECTED') this.bookSnapshotTokens.clear();
+          this.websocket = {
+            ...this.websocket,
+            ...update,
+            connectedAt: update.status === 'CONNECTED' ? this.now() : this.websocket.connectedAt,
+            lastMessageAt: update.heartbeat ? this.now() : this.websocket.lastMessageAt,
+            error: update.error || null,
+          };
+        },
+        onMessage: (message) => {
+          if (generation === this.streamGeneration) this.handleMarketMessage(message);
+        },
+      });
+    } catch (error) {
+      this.websocket = {
+        ...this.websocket,
+        status: 'ERROR',
+        error: error?.message || 'Could not start the Polymarket market stream.',
+      };
+    }
+  }
+
+  closeMarketStream() {
+    this.streamGeneration += 1;
+    try { this.marketStream?.close?.(); } catch (_) {}
+    this.marketStream = null;
+    this.streamSignature = '';
+    this.bookSnapshotTokens.clear();
+    this.tokenRefs.clear();
+  }
+
+  handleMarketMessage(message) {
+    if (Array.isArray(message)) {
+      for (const item of message) this.handleMarketMessage(item);
+      return;
+    }
+    if (!message || typeof message !== 'object') return;
+
+    const now = this.now();
+    const market = this.records['5m']?.market;
+    if (!market) return;
+    const eventAt = normalizeTimestamp(message.timestamp);
+    if (!Number.isFinite(eventAt) || eventAt < market.start
+      || eventAt >= market.end || eventAt > now + 1000 || now - eventAt > MAX_EVENT_AGE_MS) return;
+    const type = String(message.event_type || message.eventType || '').toLowerCase();
+
+    const applyBook = (tokenId, eventTime) => {
+      const side = this.tokenRefs.get(String(tokenId));
+      if (!side || String(market.tokens?.[side]) !== String(tokenId)) return;
+      const previous = this.records['5m'].quotes?.[side];
+      if (Number.isFinite(previous?.exchangeAt) && eventTime < previous.exchangeAt) return;
+      const book = this.streamBooks[side];
+      try {
+        const next = quote({
+          asset_id: tokenId,
+          timestamp: eventTime,
+          bids: book.bids,
+          asks: book.asks,
+        }, market, side, now);
+        this.records['5m'].quotes[side] = next;
+        this.records['5m'].status = 'Live Polymarket book updates';
+        for (const position of this.accounts['5m'].positions) {
+          if (position.marketId === market.id && position.side === side) {
+            position.mark = this.mark(position, next, now);
+          }
+        }
+        this.websocket.lastMessageAt = now;
+        this.consider('5m', now);
+        this.dirty = true;
+      } catch (error) {
+        this.records['5m'].status = error.message;
+      }
+    };
+
+    if (type === 'book') {
+      const tokenId = String(message.asset_id || message.assetId || '');
+      const side = this.tokenRefs.get(tokenId);
+      if (!side) return;
+      this.streamBooks[side] = {
+        bids: normalizeLevels(message.bids, true),
+        asks: normalizeLevels(message.asks),
+      };
+      this.bookSnapshotTokens.add(tokenId);
+      applyBook(tokenId, eventAt);
+    } else if (type === 'price_change' || type === 'price_changes') {
+      const changes = Array.isArray(message.price_changes) ? message.price_changes : [message];
+      for (const change of changes) {
+        const tokenId = String(change?.asset_id || change?.assetId || message.asset_id || message.assetId || '');
+        const side = this.tokenRefs.get(tokenId);
+        if (!side || !this.bookSnapshotTokens.has(tokenId)) continue;
+        const book = this.streamBooks[side];
+        const sideName = String(change?.side || '').toUpperCase();
+        const levels = sideName === 'BUY' ? book.bids : sideName === 'SELL' ? book.asks : null;
+        const price = Number(change?.price);
+        const size = Number(change?.size);
+        if (!levels || !(price > 0 && price < 1) || !Number.isFinite(size) || size < 0) continue;
+        const existing = levels.find((level) => Math.abs(level.price - price) < EPSILON);
+        if (size <= EPSILON) {
+          if (existing) levels.splice(levels.indexOf(existing), 1);
+        } else if (existing) {
+          existing.size = size;
+        } else {
+          levels.push({ price, size });
+        }
+        levels.sort((a, b) => sideName === 'BUY' ? b.price - a.price : a.price - b.price);
+        applyBook(tokenId, eventAt);
+      }
+    }
+  }
+
+  async settle(now) {
+    const history = this.accounts['5m'].history;
+    const before = new Set(history.map((position) => position.id));
+    await super.settle(now);
+    const newlyResolved = history.filter((position) => !before.has(position.id)
+      && position.strategyId === STRATEGY.id);
+    for (const position of newlyResolved) {
+      const state = this.windowTrades[String(position.windowStart)];
+      if (state) {
+        state.lastResolvedAt = position.closedAt;
+        if (!this.accounts['5m'].positions.some((open) => open.windowStart === position.windowStart)) {
+          state.status = 'RESOLVED';
+        }
+        this.dirty = true;
+      }
+    }
+  }
+
+  resetPaperHistory(savedLedger, archiveFile, requestId = RESET_REQUEST_ID) {
+    const previous = savedLedger?.accounts?.['5m'];
+    this.accounts = {
+      '5m': { initialCapital: 1500, cash: 1500, positions: [], history: [], equityCurve: [] },
+    };
+    this.events = [];
+    this.windowTrades = {};
+    this.pendingEntries.clear();
+    this.historyResetRequestId = requestId;
+    this.ledgerReset = {
+      requestId,
+      at: this.now(),
+      fromStrategyId: savedLedger?.strategyId || savedLedger?.snapshot?.strategy?.id || null,
+      toStrategyId: STRATEGY.id,
+      initialCapital: 1500,
+      archiveFile: archiveFile ? require('node:path').basename(archiveFile) : null,
+      archivedClosed: previous?.history?.length || 0,
+      archivedOpen: previous?.positions?.length || 0,
+      previousCash: previous?.cash ?? null,
+      reason: 'User requested a new independent UP/DOWN recovery strategy and reset paper history.',
+    };
+    this.log('Archived the prior paper history and started a fresh $1,500 independent price-recovery ledger.');
+    this.dirty = true;
+  }
+
+  restoreLedger(saved) {
+    if (saved?.strategyId !== STRATEGY.id || !saved.accounts?.['5m']) {
+      throw new Error('Wrong paper ledger for the independent price-recovery strategy');
+    }
+    const account = saved.accounts['5m'];
+    if (!Number.isFinite(account.cash) || !Array.isArray(account.positions) || !Array.isArray(account.history)
+      || account.positions.some((position) => position.strategyId !== STRATEGY.id)
+      || account.history.some((position) => position.strategyId !== STRATEGY.id)) {
+      throw new Error('Invalid or mixed price-recovery paper ledger');
+    }
+    this.accounts = saved.accounts;
+    this.events = saved.events || [];
+    this.windowTrades = saved.windowTrades || {};
+    this.ledgerReset = saved.ledgerReset || null;
+    this.historyResetRequestId = saved.historyResetRequestId || null;
+    this.pendingEntries.clear();
+    for (const state of Object.values(this.windowTrades)) {
+      for (const side of SIDES) {
+        for (const rungState of Object.values(state.sides?.[side]?.rungs || {})) {
+          if (rungState.status === 'PENDING_LATENCY') {
+            rungState.status = rungState.armed ? 'ARMED' : 'WAITING_FOR_DIP';
+            rungState.lastAsk = null;
+            rungState.reason = 'Restored after restart; waiting for a fresh ask before rechecking the recovery.';
+          }
+        }
+      }
+    }
+  }
+
+  async flushLedger() {
+    if (!this.ledgerStore) return;
+    const payload = structuredClone({
+      strategyId: STRATEGY.id,
+      accounts: this.accounts,
+      events: this.events,
+      windowTrades: this.windowTrades,
+      ledgerReset: this.ledgerReset,
+      historyResetRequestId: this.historyResetRequestId,
+      savedAt: this.now(),
+    });
+    const write = this.saveChain.catch(() => {}).then(() => this.ledgerStore.save(payload));
+    this.saveChain = write;
+    try {
+      await write;
+      this.lastSavedAt = this.now();
+      this.persistenceError = null;
+    } catch (error) {
+      this.persistenceError = error.message;
+      throw error;
+    }
+  }
+
+  snapshot() {
+    const now = this.now();
+    const account = this.account('5m', now);
+    const record = this.records['5m'];
+    const market = record?.market;
+    const state = market ? this.windowTrades[String(market.start)] || null : null;
+    const currentWindow = market ? {
+      start: market.start,
+      end: market.end,
+      title: market.title,
+      secondsElapsed: Math.max(0, Math.floor((now - market.start) / 1000)),
+      secondsRemaining: Math.max(0, Math.ceil((market.end - now) / 1000)),
+      entryCutoffSeconds: STRATEGY.entryCutoffSeconds,
+      secondsUntilCutoff: Math.max(0, Math.ceil((market.start + ENTRY_CUTOFF_MS - now) / 1000)),
+      cutoffReached: now >= market.start + ENTRY_CUTOFF_MS,
+      quotes: Object.fromEntries(SIDES.map((side) => {
+        const q = record.quotes?.[side];
+        return [side, q ? {
+          bestBid: q.bestBid,
+          bestAsk: q.bestAsk,
+          updatedAt: q.updatedAt,
+          exchangeAt: q.exchangeAt,
+          tokenId: q.tokenId,
+        } : null];
+      })),
+      trades: state,
+      decision: record.decision || null,
+    } : null;
+    return {
+      now,
+      mode: 'PAPER',
+      strategy: STRATEGY,
+      status: this.status,
+      lastError: this.lastError,
+      account,
+      accounts: { '5m': account },
+      markets: this.records,
+      currentWindow,
+      pendingEntries: [...this.pendingEntries.values()],
+      windowTrades: this.windowTrades,
+      websocket: this.websocket,
+      ledgerReset: this.ledgerReset,
+      historyResetRequestId: this.historyResetRequestId,
+      persistence: {
+        enabled: !!this.ledgerStore,
+        lastSavedAt: this.lastSavedAt,
+        error: this.persistenceError,
+      },
+      events: this.events,
+    };
+  }
+}
+
+IndependentPriceRecoveryBot.STRATEGY = STRATEGY;
+IndependentPriceRecoveryBot.RUNGS = RUNGS;
+IndependentPriceRecoveryBot.RESET_REQUEST_ID = RESET_REQUEST_ID;
+IndependentPriceRecoveryBot.normalizeTimestamp = normalizeTimestamp;
+module.exports = IndependentPriceRecoveryBot;

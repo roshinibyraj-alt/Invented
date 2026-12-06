@@ -91,3 +91,46 @@ test('recovery strategy resets the old history once and restores future restarts
   assert.equal(await restoreOrResetLedger(copy,bot.exportLedger(),Bot.STRATEGY.id),'restored');
   assert.equal(copy.cash,bot.cash);
 });
+
+test('price-recovery deployment archives the old wick ledger and resets to $1,500 only once', async () => {
+  const Bot = require('../independent-price-recovery-bot');
+  let archived = 0;
+  let saved = null;
+  const store = {
+    async archive(ledger) {
+      archived += 1;
+      assert.equal(ledger.strategyId, 'invented-btc5m-wick-reclaim-opposite-v2');
+      return '/data/paper-ledger.json.archive-old-wick.json';
+    },
+    async save(ledger) { saved = structuredClone(ledger); },
+  };
+  const bot = new Bot({ now: () => 1_800_000_000_000, marketData: {} });
+  bot.ledgerStore = store;
+  const oldLedger = {
+    strategyId: 'invented-btc5m-wick-reclaim-opposite-v2',
+    accounts: {
+      '5m': {
+        initialCapital: 1500,
+        cash: 1200,
+        positions: [],
+        history: [{ id: 'old-1' }, { id: 'old-2' }],
+        equityCurve: [],
+      },
+    },
+  };
+  assert.equal(await restoreOrResetLedger(bot, oldLedger, Bot.STRATEGY.id), 'reset');
+  assert.equal(archived, 1);
+  assert.equal(saved.accounts['5m'].cash, 1500);
+  assert.equal(saved.accounts['5m'].positions.length, 0);
+  assert.equal(saved.accounts['5m'].history.length, 0);
+  assert.equal(saved.ledgerReset.archivedClosed, 2);
+  assert.equal(saved.ledgerReset.archivedOpen, 0);
+  assert.equal(saved.historyResetRequestId, Bot.RESET_REQUEST_ID);
+
+  const restarted = new Bot({ now: () => 1_800_000_000_001, marketData: {} });
+  restarted.ledgerStore = store;
+  assert.equal(await restoreOrResetLedger(restarted, saved, Bot.STRATEGY.id), 'restored');
+  assert.equal(archived, 1);
+  assert.equal(restarted.accounts['5m'].cash, 1500);
+  assert.equal(restarted.ledgerReset.requestId, Bot.RESET_REQUEST_ID);
+});

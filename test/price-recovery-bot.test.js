@@ -1,0 +1,188 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const Bot = require('../independent-price-recovery-bot');
+const { RUNGS, ENTRY_CUTOFF_MS } = require('../price-recovery-strategy');
+
+function setup() {
+  let now = 1_800_000_000_000;
+  const start = now;
+  const market = {
+    id: 'test-market',
+    slug: 'btc-updown-5m-test',
+    title: 'BTC Up or Down · test',
+    start,
+    end: start + 300_000,
+    tokens: { UP: 'up-token', DOWN: 'down-token' },
+    feeSchedule: { rate: 0.02, exponent: 1 },
+    feesEnabled: true,
+    raw: { acceptingOrders: true },
+  };
+  const bot = new Bot({ now: () => now, marketData: {} });
+  bot.records['5m'].market = market;
+  bot.records['5m'].targetStart = start;
+  const setQuotes = (upAsk, downAsk, at = now, size = 1000) => {
+    for (const [side, ask] of [['UP', upAsk], ['DOWN', downAsk]]) {
+      if (ask == null) {
+        delete bot.records['5m'].quotes[side];
+        continue;
+      }
+      bot.records['5m'].quotes[side] = {
+        tokenId: market.tokens[side],
+        bestAsk: ask,
+        bestBid: Math.max(0.01, ask - 0.01),
+        asks: [{ price: ask, size }],
+        bids: [{ price: Math.max(0.01, ask - 0.01), size }],
+        updatedAt: at,
+        exchangeAt: at,
+      };
+    }
+  };
+  return {
+    bot,
+    market,
+    start,
+    now: () => now,
+    setNow: (value) => { now = value; },
+    setQuotes,
+    consider: () => bot.consider('5m', now),
+  };
+}
+
+test('UP and DOWN arm and enter independently, once per rung, after fresh recovery quotes', () => {
+  const t = setup();
+  let now = t.start + 5_000;
+  t.setNow(now);
+  t.setQuotes(0.19, 0.19, now);
+  t.consider();
+  const state = t.bot.windowState(t.start);
+  for (const side of ['UP', 'DOWN']) {
+    assert.equal(state.sides[side].rungs[RUNGS[0].key].armed, true);
+    assert.equal(state.sides[side].rungs[RUNGS[1].key].armed, true);
+    assert.equal(state.sides[side].rungs[RUNGS[2].key].armed, true);
+  }
+
+  now += 1_000;
+  t.setNow(now);
+  t.setQuotes(0.48, 0.48, now);
+  t.consider();
+  assert.equal(t.bot.accounts['5m'].positions.length, 0);
+  assert.equal(t.bot.pendingEntries.size, 6);
+
+  now += 501;
+  t.setNow(now);
+  t.setQuotes(0.50, 0.50, now);
+  t.consider();
+  assert.equal(t.bot.accounts['5m'].positions.length, 6);
+  assert.equal(state.entries, 6);
+  assert.equal(state.entriesBySide.UP, 3);
+  assert.equal(state.entriesBySide.DOWN, 3);
+  assert.equal(t.bot.accounts['5m'].positions.reduce((sum, p) => sum + p.shares, 0), 1200);
+  assert.ok(t.bot.accounts['5m'].positions.every((p) => p.initialShares === 200));
+  assert.ok(t.bot.accounts['5m'].positions.every((p) => p.entryFees > 0));
+  assert.ok(t.bot.accounts['5m'].cash < 1500);
+
+  now += 1_000;
+  t.setNow(now);
+  t.setQuotes(0.19, 0.19, now);
+  t.consider();
+  now += 1_000;
+  t.setNow(now);
+  t.setQuotes(0.50, 0.50, now);
+  t.consider();
+  assert.equal(t.bot.accounts['5m'].positions.length, 6);
+});
+
+test('strict dip boundaries do not arm, and recovery thresholds are inclusive', () => {
+  const t = setup();
+  let now = t.start + 4_000;
+  t.setNow(now);
+  t.setQuotes(0.40, 0.30, now);
+  t.consider();
+  const state = t.bot.windowState(t.start);
+  assert.equal(state.sides.UP.rungs[RUNGS[0].key].armed, false);
+  assert.equal(state.sides.DOWN.rungs[RUNGS[1].key].armed, false);
+
+  now += 1_000;
+  t.setNow(now);
+  t.setQuotes(0.39, 0.20, now);
+  t.consider();
+  assert.equal(state.sides.UP.rungs[RUNGS[0].key].armed, true);
+  assert.equal(state.sides.DOWN.rungs[RUNGS[2].key].armed, false);
+
+  now += 1_000;
+  t.setNow(now);
+  t.setQuotes(0.48, 0.19, now);
+  t.consider();
+  assert.equal(t.bot.pendingEntries.has(`${t.start}:UP:${RUNGS[0].key}`), true);
+});
+
+test('partial visible depth is recorded as a partial fill, with no invented shares', () => {
+  const t = setup();
+  let now = t.start + 5_000;
+  t.setNow(now);
+  t.setQuotes(0.39, 0.70, now, 25);
+  t.consider();
+  now += 1_000;
+  t.setNow(now);
+  t.setQuotes(0.48, 0.70, now, 25);
+  t.consider();
+  now += 501;
+  t.setNow(now);
+  t.setQuotes(0.49, 0.70, now, 25);
+  t.consider();
+  const position = t.bot.accounts['5m'].positions[0];
+  assert.equal(position.shares, 25);
+  assert.equal(position.initialShares, 25);
+  assert.equal(t.bot.windowState(t.start).sides.UP.rungs[RUNGS[0].key].status, 'PARTIAL');
+});
+
+test('no entry can fill at or after the 150-second cutoff, including a pending entry', () => {
+  const t = setup();
+  let now = t.start + ENTRY_CUTOFF_MS - 2_000;
+  t.setNow(now);
+  t.setQuotes(0.39, 0.70, now);
+  t.consider();
+  now += 1_000;
+  t.setNow(now);
+  t.setQuotes(0.48, 0.70, now);
+  t.consider();
+  assert.equal(t.bot.pendingEntries.size, 1);
+
+  now = t.start + ENTRY_CUTOFF_MS;
+  t.setNow(now);
+  t.setQuotes(0.49, 0.70, now);
+  t.consider();
+  assert.equal(t.bot.pendingEntries.size, 0);
+  assert.equal(t.bot.accounts['5m'].positions.length, 0);
+  assert.equal(t.bot.windowState(t.start).cutoffReached, true);
+  assert.equal(t.bot.windowState(t.start).sides.UP.rungs[RUNGS[0].key].status, 'CANCELLED_AT_CUTOFF');
+});
+
+test('WebSocket book and price-change messages drive arm and recovery states', () => {
+  const t = setup();
+  const up = t.market.tokens.UP;
+  t.bot.tokenRefs.set(up, 'UP');
+  t.bot.records['5m'].market = t.market;
+  let now = t.start + 10_000;
+  t.setNow(now);
+  t.bot.handleMarketMessage({
+    event_type: 'book', timestamp: now, asset_id: up,
+    bids: [{ price: '0.38', size: '1000' }],
+    asks: [{ price: '0.39', size: '1000' }],
+  });
+  assert.equal(t.bot.windowState(t.start).sides.UP.rungs[RUNGS[0].key].armed, true);
+
+  now += 1_000;
+  t.setNow(now);
+  t.bot.handleMarketMessage({
+    event_type: 'price_change', timestamp: now, asset_id: up,
+    price_changes: [
+      { asset_id: up, side: 'SELL', price: '0.39', size: '0' },
+      { asset_id: up, side: 'SELL', price: '0.48', size: '1000' },
+    ],
+  });
+  assert.equal(t.bot.pendingEntries.has(`${t.start}:UP:${RUNGS[0].key}`), true);
+});
+

@@ -1,0 +1,179 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#091019">
+  <title>BTC Price-Recovery Ladder · Paper Bot</title>
+  <style>
+    :root{color-scheme:dark;--bg:#091019;--panel:#111c2a;--panel2:#172438;--line:#263750;--text:#f4f7fb;--muted:#9aabc0;--green:#5fe1ad;--red:#ff8493;--blue:#8cc7ff;--amber:#ffd279;--purple:#c6a5ff;--radius:18px}
+    *{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 8% -12%,#1a3850 0,transparent 40%),radial-gradient(ellipse at 100% 15%,#2b2049 0,transparent 34%),var(--bg);color:var(--text);font:14px/1.45 ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif}
+    .shell{width:min(1180px,100%);margin:auto;padding:22px 16px 44px}header,.row,.head{display:flex;justify-content:space-between;align-items:center;gap:12px}header{align-items:flex-start;margin-bottom:16px}h1{font-size:clamp(23px,5vw,36px);letter-spacing:-.045em;margin:0}h2{font-size:16px;margin:0;letter-spacing:-.02em}p{margin:4px 0 0}.sub,.muted{color:var(--muted)}.sub{font-size:12px}
+    .badge{border:1px solid #28654d;border-radius:999px;padding:6px 10px;color:var(--green);background:#10271e;font-size:10px;font-weight:850;letter-spacing:.08em;white-space:nowrap}.badge.warn{color:var(--amber);border-color:#71562b;background:#302511}.badge.err{color:var(--red);border-color:#73343c;background:#30191e}
+    .grid{display:grid;gap:12px}.metrics{grid-template-columns:repeat(5,minmax(0,1fr));margin:12px 0}.two{grid-template-columns:repeat(2,minmax(0,1fr))}.card{min-width:0;padding:16px;border:1px solid var(--line);border-radius:var(--radius);background:linear-gradient(145deg,#152235,var(--panel) 72%);box-shadow:0 12px 32px #0004}.metric .label{color:var(--muted);font-size:10px;text-transform:uppercase;letter-spacing:.1em}.metric .value{margin-top:7px;font-size:clamp(17px,3vw,24px);font-weight:800;letter-spacing:-.04em;font-variant-numeric:tabular-nums}.up{color:var(--green)}.down{color:var(--red)}.good{color:var(--green)}.bad{color:var(--red)}.amber{color:var(--amber)}.purple{color:var(--purple)}
+    .section{margin-top:12px}.head{align-items:flex-start}.timer{color:var(--amber);font-size:12px;font-weight:800;white-space:nowrap}.quote-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:14px}.quote{background:linear-gradient(130deg,#182b42,#142132);border:1px solid #29405d;border-radius:14px;padding:14px}.quote.down-card{background:linear-gradient(130deg,#32212c,#211923);border-color:#56323d}.quote .side{font-size:10px;color:var(--muted);text-transform:uppercase;letter-spacing:.12em}.quote .value{display:block;font-size:26px;font-weight:850;margin-top:3px;font-variant-numeric:tabular-nums}.quote .meta{font-size:11px;color:var(--muted);margin-top:4px}
+    .decision{padding:13px;border:1px solid #374963;border-radius:13px;background:#0d1723;color:var(--muted);margin-top:12px}.decision b{color:var(--text)}.pill{display:inline-flex;align-items:center;border:1px solid #334760;border-radius:999px;padding:3px 8px;font-size:10px;font-weight:750;color:var(--blue);background:#142337}
+    .side-card{border-top:2px solid var(--green)}.side-card.down-side{border-top-color:var(--red)}.side-header{display:flex;justify-content:space-between;align-items:center;gap:8px}.rung{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 10px;padding:11px 0;border-top:1px solid var(--line)}.rung:first-of-type{margin-top:8px}.rung .name{font-weight:750}.rung .state{font-size:10px;font-weight:800;text-transform:uppercase;letter-spacing:.05em}.rung .desc,.rung .detail{font-size:11px;color:var(--muted)}.rung .detail{grid-column:1/-1;overflow-wrap:anywhere}
+    .table-wrap{overflow-x:auto}table{width:100%;border-collapse:collapse;font-size:12px;white-space:nowrap}td,th{text-align:left;padding:9px 7px;border-bottom:1px solid var(--line)}th{color:var(--muted);font-size:9px;text-transform:uppercase;letter-spacing:.08em;font-weight:700}tr:last-child td{border-bottom:0}.empty{color:var(--muted);padding:12px 0}.rules ul{margin:10px 0 0;padding-left:18px;color:var(--muted);font-size:12px}.rules li+li{margin-top:7px}.reset{color:#9ba9bb;font-size:11px;overflow-wrap:anywhere;margin-top:12px;padding:11px;border-radius:12px;background:#111c2a}.feed{display:grid;gap:8px;margin-top:12px}.event{padding:10px 12px;border-radius:11px;background:#121e2e;color:#c5d1df;font-size:11px}.event time{display:block;color:var(--muted);font-size:10px;margin-bottom:3px}footer{color:#8797aa;font-size:10px;padding:16px 2px 0}
+    @media(max-width:850px){.metrics{grid-template-columns:repeat(3,minmax(0,1fr))}}@media(max-width:620px){.shell{padding:15px 10px 32px}.metrics{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.two{grid-template-columns:1fr}.card{padding:13px;border-radius:15px}.quote .value{font-size:23px}.timer{font-size:10px}.rung{gap:4px 6px}}
+  </style>
+</head>
+<body>
+  <main class="shell">
+    <header>
+      <div>
+        <h1>Independent UP/DOWN recovery ladder</h1>
+        <p class="sub">BTC 5-minute paper bot · Polymarket best-ask triggers · no live orders</p>
+      </div>
+      <span class="badge" id="status">CONNECTING</span>
+    </header>
+
+    <section class="grid metrics" aria-label="Paper account">
+      <article class="card metric"><div class="label">Paper equity</div><div class="value" id="equity">—</div></article>
+      <article class="card metric"><div class="label">Available cash</div><div class="value" id="cash">—</div></article>
+      <article class="card metric"><div class="label">Realized net P&amp;L</div><div class="value" id="pnl">—</div></article>
+      <article class="card metric"><div class="label">Open positions</div><div class="value" id="open">0</div></article>
+      <article class="card metric"><div class="label">Fees paid</div><div class="value" id="fees">—</div></article>
+    </section>
+
+    <section class="grid two section">
+      <article class="card">
+        <div class="head">
+          <div><h2>Current 5-minute window</h2><p class="sub" id="marketTitle">Waiting for market data</p></div>
+          <div class="timer" id="cutoff">Entry cutoff —</div>
+        </div>
+        <div class="quote-grid">
+          <div class="quote"><span class="side">UP best ask</span><span class="value up" id="upAsk">—</span><div class="meta" id="upMeta">No fresh book</div></div>
+          <div class="quote down-card"><span class="side">DOWN best ask</span><span class="value down" id="downAsk">—</span><div class="meta" id="downMeta">No fresh book</div></div>
+        </div>
+        <div class="decision" id="decision"><b>Waiting.</b> The bot needs a fresh ask quote and a dip observed inside this window.</div>
+      </article>
+      <article class="card rules">
+        <h2>How it trades</h2>
+        <ul>
+          <li>UP and DOWN are tracked independently. A dip on one side does not cancel or replace the other.</li>
+          <li>Each side has three levels: below $0.40 → recover to ≥ $0.48; below $0.30 → ≥ $0.40; below $0.20 → ≥ $0.35.</li>
+          <li>Each level buys 200 shares at most once per side per window. A level must dip strictly below its first price before it can arm.</li>
+          <li>Entries use fresh visible ask depth after a 500 ms check, and include the market fee schedule. Partial fills are recorded as filled.</li>
+          <li>New fills stop at the 150-second cutoff (2:30) after the window starts. Pending entries are cancelled at the cutoff; open positions remain through official market resolution.</li>
+          <li>There is no extra entry-price ceiling. High asks can consume more paper cash; cash and visible depth still limit fills.</li>
+        </ul>
+        <div class="decision"><b>One entry per level, per side, per window.</b> This is a paper experiment, not a claim that a recovery predicts the winning outcome.</div>
+      </article>
+    </section>
+
+    <section class="grid two section" aria-label="Independent side ladders">
+      <article class="card side-card">
+        <div class="side-header"><h2 class="up">UP ladder</h2><span class="pill" id="upEntries">0 entries</span></div>
+        <div id="upRungs"></div>
+      </article>
+      <article class="card side-card down-side">
+        <div class="side-header"><h2 class="down">DOWN ladder</h2><span class="pill" id="downEntries">0 entries</span></div>
+        <div id="downRungs"></div>
+      </article>
+    </section>
+
+    <section class="card section">
+      <div class="head"><div><h2>Open positions</h2><p class="sub">Each entry is settled independently at the market outcome.</p></div><span class="pill" id="positionCount">0 open</span></div>
+      <div class="table-wrap"><table><thead><tr><th>Side / level</th><th>Shares</th><th>Entry avg</th><th>Entry time</th><th>Current bid</th><th>Unrealized net</th></tr></thead><tbody id="positions"><tr><td class="empty" colspan="6">No open positions</td></tr></tbody></table></div>
+    </section>
+
+    <section class="card section">
+      <div class="head"><div><h2>Recent resolved trades</h2><p class="sub">Net after entry and exit fees.</p></div><span class="pill" id="closedCount">0 closed</span></div>
+      <div class="table-wrap"><table><thead><tr><th>Side / level</th><th>Shares</th><th>Entry avg</th><th>Outcome</th><th>Closed</th><th>Net P&amp;L</th></tr></thead><tbody id="history"><tr><td class="empty" colspan="6">No resolved trades yet</td></tr></tbody></table></div>
+    </section>
+
+    <section class="grid two section">
+      <article class="card"><h2>Market connection</h2><div class="decision" id="feed">Waiting for Polymarket market data.</div></article>
+      <article class="card"><h2>Ledger reset</h2><div class="reset" id="reset">Waiting for reset marker.</div></article>
+    </section>
+    <section class="card section"><h2>Bot events</h2><div class="feed" id="events"><div class="empty">No events yet.</div></div></section>
+    <footer>Paper only. This simulation uses visible order-book depth and reported market fees; fills, costs, and outcome-resolution timing may differ from real execution.</footer>
+  </main>
+  <script>
+    const $ = id => document.getElementById(id);
+    const cashFmt = v => Number.isFinite(Number(v)) ? '$' + Number(v).toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2}) : '—';
+    const priceFmt = v => Number.isFinite(Number(v)) ? '$' + Number(v).toFixed(3) : '—';
+    const signedFmt = v => Number.isFinite(Number(v)) ? (Number(v)>=0?'+':'−') + '$' + Math.abs(Number(v)).toFixed(2) : '—';
+    const timeFmt = v => Number.isFinite(Number(v)) ? new Date(Number(v)).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit',second:'2-digit'}) : '—';
+    const safe = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+    function rungMarkup(strategy, state, side, quote) {
+      const rungs = strategy.rungs || [];
+      const sideState = state?.sides?.[side];
+      return rungs.map(r => {
+        const s = sideState?.rungs?.[r.key] || {};
+        const status = s.status || 'WAITING_FOR_DIP';
+        const cls = status === 'FILLED' ? 'good' : status === 'PARTIAL' ? 'amber' : status.includes('CANCELLED') ? 'bad' : s.armed ? 'up' : 'muted';
+        const low = s.lowestAsk == null ? 'no qualifying dip seen' : `lowest observed ${priceFmt(s.lowestAsk)}`;
+        const filled = s.filledShares ? ` · ${Number(s.filledShares).toFixed(2)} shares filled` : '';
+        const reason = s.reason || 'Waiting for the dip';
+        return `<div class="rung"><div><div class="name">Dip &lt; ${priceFmt(r.dipBelow)} → recover ≥ ${priceFmt(r.triggerAtOrAbove)}</div><div class="desc">${r.shares} shares · ${safe(low)}${safe(filled)}</div></div><div class="state ${cls}">${safe(status.replaceAll('_',' '))}</div><div class="detail">${safe(reason)} · current ask ${priceFmt(quote?.bestAsk)}</div></div>`;
+      }).join('');
+    }
+    function render(state) {
+      const account = state.account || state.accounts?.['5m'] || {};
+      $('status').textContent = state.status || 'UNKNOWN';
+      $('status').className = 'badge ' + (state.status === 'RUNNING' ? '' : state.status === 'ERROR' ? 'err' : 'warn');
+      $('equity').textContent = cashFmt(account.equity);
+      $('cash').textContent = cashFmt(account.cash);
+      $('pnl').textContent = signedFmt(account.realizedPnl);
+      $('pnl').className = 'value ' + (Number(account.realizedPnl) >= 0 ? 'good' : 'bad');
+      $('fees').textContent = cashFmt(account.fees);
+      $('open').textContent = account.positions?.length ?? 0;
+      $('closedCount').textContent = `${account.totalClosed ?? account.history?.length ?? 0} closed`;
+      $('positionCount').textContent = `${account.positions?.length ?? 0} open`;
+      const w = state.currentWindow;
+      $('marketTitle').textContent = w?.title || 'Waiting for current 5-minute market';
+      const elapsed = w ? Math.min(w.secondsElapsed ?? 0, w.entryCutoffSeconds) : 0;
+      $('cutoff').textContent = !w ? 'Entry cutoff —' : w.cutoffReached
+        ? 'NEW ENTRIES CLOSED'
+        : `Cutoff in ${Math.floor((w.secondsUntilCutoff ?? 0)/60)}:${String((w.secondsUntilCutoff ?? 0)%60).padStart(2,'0')} · ${elapsed}s elapsed`;
+      const up = w?.quotes?.UP, down = w?.quotes?.DOWN;
+      $('upAsk').textContent = priceFmt(up?.bestAsk);
+      $('downAsk').textContent = priceFmt(down?.bestAsk);
+      $('upMeta').textContent = up ? `Bid ${priceFmt(up.bestBid)} · quote ${timeFmt(up.updatedAt)}` : 'No fresh book';
+      $('downMeta').textContent = down ? `Bid ${priceFmt(down.bestBid)} · quote ${timeFmt(down.updatedAt)}` : 'No fresh book';
+      const d = w?.decision;
+      $('decision').innerHTML = d ? `<b>${safe(d.action)}.</b> ${safe(d.reason)}`
+        : '<b>Waiting.</b> The bot needs a fresh ask quote and a dip observed inside this window.';
+      const windowState = w?.trades;
+      $('upRungs').innerHTML = w ? rungMarkup(state.strategy || {}, windowState, 'UP', up) : '<div class="empty">Waiting for window</div>';
+      $('downRungs').innerHTML = w ? rungMarkup(state.strategy || {}, windowState, 'DOWN', down) : '<div class="empty">Waiting for window</div>';
+      $('upEntries').textContent = `${windowState?.entriesBySide?.UP ?? 0} entries`;
+      $('downEntries').textContent = `${windowState?.entriesBySide?.DOWN ?? 0} entries`;
+      const positions = account.positions || [];
+      $('positions').innerHTML = positions.length ? positions.map(p => `<tr>
+        <td class="${p.side === 'UP' ? 'up' : 'down'}">${safe(p.side)} · ${safe(p.rungKey)}</td>
+        <td>${Number(p.shares).toFixed(2)}</td><td>${priceFmt(p.entryPrice)}</td><td>${timeFmt(p.openedAt)}</td>
+        <td>${priceFmt(p.mark?.bid)}</td><td class="${Number(p.unrealizedPnl)>=0?'good':'bad'}">${signedFmt(p.unrealizedPnl)}</td></tr>`).join('')
+        : '<tr><td class="empty" colspan="6">No open positions</td></tr>';
+      const history = account.history || [];
+      $('history').innerHTML = history.slice(0,30).map(p => `<tr>
+        <td class="${p.side === 'UP' ? 'up' : 'down'}">${safe(p.side)} · ${safe(p.rungKey)}</td>
+        <td>${Number(p.initialShares ?? p.shares).toFixed(2)}</td><td>${priceFmt(p.entryPrice)}</td>
+        <td>${safe(p.winner || p.status || '—')}</td><td>${timeFmt(p.closedAt)}</td>
+        <td class="${Number(p.pnl)>=0?'good':'bad'}">${signedFmt(p.pnl)}</td></tr>`).join('')
+        || '<tr><td class="empty" colspan="6">No resolved trades yet</td></tr>';
+      const ws = state.websocket || {};
+      $('feed').innerHTML = `<b>WebSocket:</b> ${safe(ws.status || 'unknown')} · <b>last message:</b> ${timeFmt(ws.lastMessageAt)}<br><b>Quote source:</b> Polymarket CLOB best ask; REST order-book refresh is the fallback.<br><b>Mode:</b> PAPER — no live order path.${ws.error ? `<br><span class="amber">${safe(ws.error)}</span>` : ''}${state.persistence?.error ? `<br><span class="bad">Ledger save error: ${safe(state.persistence.error)}</span>` : ''}`;
+      const reset = state.ledgerReset;
+      $('reset').innerHTML = reset
+        ? `<b>Fresh start:</b> ${timeFmt(reset.at)} · initial paper capital ${cashFmt(reset.initialCapital)}<br><b>Request:</b> ${safe(reset.requestId)}<br><b>Archived:</b> ${reset.archivedClosed ?? 0} closed, ${reset.archivedOpen ?? 0} open positions${reset.archiveFile ? `<br><b>Archive:</b> ${safe(reset.archiveFile)}` : ''}`
+        : 'No reset marker yet.';
+      $('events').innerHTML = (state.events || []).slice(0,10).map(e => `<div class="event"><time>${timeFmt(e.at)}</time>${safe(e.message)}</div>`).join('') || '<div class="empty">No events yet.</div>';
+    }
+    async function poll() {
+      try {
+        const response = await fetch('/api/state?ts=' + Date.now(), {cache:'no-store'});
+        if (!response.ok) throw new Error('State endpoint returned ' + response.status);
+        render(await response.json());
+      } catch (error) {
+        $('status').textContent = 'DISCONNECTED';
+        $('status').className = 'badge err';
+        $('decision').innerHTML = `<b>State unavailable.</b> ${safe(error.message)}`;
+      }
+    }
+    poll(); setInterval(poll,1000);
+  </script>
+</body>
+</html>

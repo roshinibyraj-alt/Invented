@@ -3,11 +3,11 @@ const test=require('node:test'),assert=require('node:assert/strict');
 const fs=require('node:fs'),os=require('node:os'),path=require('node:path'),net=require('node:net');
 const {spawn}=require('node:child_process');
 test('real process archives the old ledger, resets once, and preserves the reset marker across restarts',async t=>{
- const dir=fs.mkdtempSync(path.join(os.tmpdir(),'dualbox-start-'));
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'price-recovery-start-'));
  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
  const file=path.join(dir,'ledger.json');
  const now=Date.now(),start=Math.floor(now/300000)*300000-300000;
- const p={id:'legacy-trade-preserved',strategyId:'invented-btc5m-dual-box-taker-adaptive-v10',
+  const p={id:'legacy-trade-preserved',strategyId:'invented-btc5m-wick-reclaim-opposite-v2',
   side:'UP',windowStart:start,windowEnd:start+300000,timeframe:'5m',
   shares:100,initialShares:100,cost:50,initialCost:50,entryPrice:.5,
   entryFees:1.25,exitFees:0,fees:1.25,proceeds:100,payout:100,pnl:48.75,
@@ -30,16 +30,17 @@ test('real process archives the old ledger, resets once, and preserves the reset
   await new Promise(r=>setTimeout(r,50));
  }
  assert.ok(state,'HTTP startup timed out: '+output);
-    assert.equal(state.strategy.id,'invented-btc5m-wick-reclaim-opposite-v2');
+  assert.equal(state.strategy.id,'invented-btc5m-independent-price-recovery-ladder-v1');
  assert.equal(state.accounts['5m'].cash,1500);assert.equal(state.accounts['5m'].totalClosed,0);
  assert.equal(state.accounts['5m'].history.length,0);
-  assert.equal(state.historyResetRequestId,require('../index').WICK_HISTORY_RESET_REQUEST_ID);
+  assert.equal(state.historyResetRequestId,require('../index').PRICE_RECOVERY_RESET_REQUEST_ID);
  assert.equal(state.ledgerReset.archivedClosed,1);
   assert.match(state.ledgerReset.archiveFile,/archive-/);
  if(run===0)resetAt=state.ledgerReset.at;
  assert.equal(state.ledgerReset.at,resetAt);
  assert.equal(state.accounts['5m'].positions.length,0);
-  assert.equal(state.strategy.baseShares,100);
+  assert.equal(state.strategy.maxEntriesPerWindow,6);
+  assert.equal(state.strategy.entryCutoffSeconds,150);
  assert.equal(fs.readdirSync(dir).filter(n=>n.includes('.archive-')).length,1);
  assert.equal(JSON.parse(fs.readFileSync(file)).strategyId,state.strategy.id);
  child.kill('SIGTERM');

@@ -4,10 +4,39 @@ const HISTORY_RESET_REQUEST_ID = 'fractal1m-fresh-paper-20261130-v1';
 const BOX_HISTORY_RESET_REQUEST_ID = 'rotating-boxes-fresh-paper-20261201-v1';
 const BOX_STRATEGY_ID = 'invented-btc5m-rotating-boxes-v12';
 const WickReclaimBot = require('./wick-reclaim-bot');
+const IndependentPriceRecoveryBot = require('./independent-price-recovery-bot');
 const WICK_STRATEGY_ID = WickReclaimBot.STRATEGY.id;
 const WICK_HISTORY_RESET_REQUEST_ID = WickReclaimBot.RESET_REQUEST_ID;
+const PRICE_RECOVERY_STRATEGY_ID = IndependentPriceRecoveryBot.STRATEGY.id;
+const PRICE_RECOVERY_RESET_REQUEST_ID = IndependentPriceRecoveryBot.RESET_REQUEST_ID;
 async function restoreOrResetLedger(bot, savedLedger, strategyId) {
   const savedStrategyId = savedLedger?.snapshot?.strategy?.id || savedLedger?.strategyId;
+  if (strategyId === PRICE_RECOVERY_STRATEGY_ID) {
+    if (savedLedger && savedStrategyId === strategyId
+      && savedLedger.historyResetRequestId === PRICE_RECOVERY_RESET_REQUEST_ID) {
+      bot.restoreLedger(savedLedger);
+      await bot.flushLedger();
+      return 'restored';
+    }
+    if (savedLedger && ![
+      strategyId,
+      WICK_STRATEGY_ID,
+      'invented-btc5m-wick-reclaim-v1',
+    ].includes(savedStrategyId)) {
+      throw new Error('Unexpected ledger identity; refusing to archive or reset a different bot.');
+    }
+    const archive = savedLedger
+      ? await (async () => {
+        if (!bot.ledgerStore?.archive) {
+          throw new Error('Cannot replace the strategy without a complete paper-ledger archive.');
+        }
+        return bot.ledgerStore.archive(savedLedger);
+      })()
+      : null;
+    bot.resetPaperHistory(savedLedger, archive, PRICE_RECOVERY_RESET_REQUEST_ID);
+    await bot.flushLedger();
+    return savedLedger ? 'reset' : 'fresh';
+  }
   if (strategyId === WICK_STRATEGY_ID) {
     if (savedLedger && savedStrategyId === strategyId
       && savedLedger.historyResetRequestId === WICK_HISTORY_RESET_REQUEST_ID) {
@@ -133,7 +162,7 @@ async function main() {
     return;
   }
 
-  const Bot = WickReclaimBot;
+  const Bot = IndependentPriceRecoveryBot;
   const startServer = require('./server');
   const fs = require('node:fs');
   const path = require('node:path');
@@ -150,7 +179,7 @@ async function main() {
   bot.start();
   const server = startServer(bot, process.env.PORT || 3000);
 
-  console.log('MODE: PAPER ONLY -- Binance 5m BTC wick signals target the opposite Polymarket side. Flat 100-share base, strict <$0.50 ask gate, saved signal waits through the current window, three completed candles for context, 500 ms post-latency visible-book fills, and at most one entry per window. Fees and cash limits apply; no live execution.');
+  console.log('MODE: PAPER ONLY -- independently monitor UP and DOWN Polymarket best asks. Each side has three one-shot recovery levels: dip below $0.40 then recover to >=$0.48, below $0.30 then >=$0.40, and below $0.20 then >=$0.35; 200 shares per entry. No new fills at or after 150 seconds. Entries use 500 ms latency, fresh visible ask depth, official fees, and cash limits; positions hold to resolution. No live execution.');
 
   let stopping = false;
   const shutdown = async () => {
@@ -178,5 +207,5 @@ if (require.main === module) {
 
 module.exports = {
   restoreOrResetLedger, HISTORY_RESET_REQUEST_ID, BOX_HISTORY_RESET_REQUEST_ID,
-  WICK_HISTORY_RESET_REQUEST_ID,
+  WICK_HISTORY_RESET_REQUEST_ID, PRICE_RECOVERY_RESET_REQUEST_ID,
 };
