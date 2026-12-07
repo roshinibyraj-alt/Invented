@@ -4,7 +4,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { STRATEGY, RUNGS, WINDOW_MS } = require('../price-recovery-strategy');
 
-test('strategy exposes three independent 200-share recovery levels with no mid-window cutoff', () => {
+test('strategy exposes three 200-share recovery levels with a first-triggered-side lock', () => {
   assert.equal(STRATEGY.mode, 'PAPER');
   assert.equal(WINDOW_MS, 300_000);
   assert.equal(STRATEGY.entryCutoffSeconds, undefined);
@@ -18,7 +18,12 @@ test('strategy exposes three independent 200-share recovery levels with no mid-w
   ]);
   assert.equal(STRATEGY.maxEntriesPerSidePerWindow, 3);
   assert.equal(STRATEGY.maxEntriesPerWindow, 3);
-  assert.match(STRATEGY.entryRule, /shared limit of three filled entries across UP and DOWN combined/i);
+  assert.equal(STRATEGY.oneSidePerWindow, true);
+  assert.match(STRATEGY.sideLockRule, /first UP or DOWN recovery trigger locks that side/i);
+  assert.match(STRATEGY.entryRule, /first recovery trigger/i);
+  assert.match(STRATEGY.entryRule, /opposite-side entries are blocked/i);
+  assert.match(STRATEGY.entryRule, /up to three rungs per 5-minute window/i);
+  assert.match(STRATEGY.entryRule, /UP is the deterministic tie-break/i);
   assert.match(STRATEGY.entryRule, /Pending 500 ms book checks reserve a slot/i);
   assert.equal(STRATEGY.maxEntryPrice, 0.99);
   assert.equal(STRATEGY.fillPolicy, 'ALL_OR_NONE');

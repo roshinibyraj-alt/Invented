@@ -23,7 +23,7 @@
   <main class="shell">
     <header>
       <div>
-        <h1>Independent UP/DOWN recovery ladder</h1>
+        <h1>First-triggered-side recovery ladder</h1>
         <p class="sub">BTC 5-minute paper bot · Polymarket best-ask triggers · no live orders</p>
       </div>
       <span class="badge" id="status">CONNECTING</span>
@@ -37,8 +37,8 @@
     <section class="grid two section" aria-label="Entry and exit summary">
       <article class="card plan-card">
         <div class="plan-label">Entry</div>
-        <div class="plan-main">200 shares · all-or-none sweep · max 3 total entries/window</div>
-        <p class="plan-detail">UP and DOWN still arm independently. Dip below $0.40 → ≥ $0.48; below $0.30 → ≥ $0.40; below $0.20 → ≥ $0.35. At most 3 filled entries across both sides per window. Entries stay open until the 5-minute market closes.</p>
+        <div class="plan-main">200 shares · all-or-none sweep · max 3 entries on first-triggered side/window</div>
+        <p class="plan-detail">The first side to trigger a recovery locks the window; opposite-side entries are blocked. Rungs: dip below $0.40 → ≥ $0.48; below $0.30 → ≥ $0.40; below $0.20 → ≥ $0.35. Entries stay open until market resolution.</p>
       </article>
       <article class="card plan-card exit">
         <div class="plan-label">Exit</div>
@@ -58,7 +58,7 @@
     <section class="card section">
       <div class="head">
         <div><h2>Current 5-minute window</h2><p class="sub" id="marketTitle">Waiting for market data</p></div>
-        <div><div class="timer" id="windowTimer">Window close —</div><div class="meta" id="windowEntrySlots">0/3 entry slots used</div></div>
+        <div><div class="timer" id="windowTimer">Window close —</div><div class="meta" id="windowEntrySlots">0/3 entry slots used</div><div class="meta" id="sideLock">No side locked; first trigger selects the side.</div></div>
       </div>
       <div class="quote-grid">
         <div class="quote"><span class="side">UP best ask</span><span class="value up" id="upAsk">—</span><div class="meta" id="upMeta">No fresh book</div></div>
@@ -97,14 +97,14 @@
     <section class="card rules section">
       <h2>How it trades</h2>
       <ul>
-        <li>UP and DOWN are tracked independently. A dip on one side does not cancel or replace the other.</li>
+        <li>Both sides are monitored until the first recovery trigger. That side locks the window; the opposite side cannot enter for the rest of the 5-minute window.</li>
         <li>Each side has three levels: below $0.40 → recover to ≥ $0.48; below $0.30 → ≥ $0.40; below $0.20 → ≥ $0.35.</li>
-        <li>Each level buys 200 shares at most once per side per window. A level must dip strictly below its first price before it can arm.</li>
+        <li>The locked side may take up to three 200-share entries, one per level. A level must dip strictly below its first price before it can arm. If both triggers share the same quote timestamp, UP wins the deterministic tie-break.</li>
         <li>After the 500 ms fresh-book check, the bot sweeps visible ask levels at prices up to $0.99 per share. It opens a position only if the full 200 shares are visible and fee-inclusive cash covers them; otherwise zero shares fill.</li>
         <li>Entry signals remain eligible throughout the full 5-minute market window. A pending 500 ms book check is cancelled at market close; open positions remain through official market resolution.</li>
         <li>The sweep never pays above $0.99 per share. If the full 200 shares cannot fill at or below that cap, zero shares fill.</li>
       </ul>
-      <div class="decision"><b>One entry per level, per side, per window; at most 3 total across UP and DOWN.</b> Dips still arm after the cap, but no further entry fires in that window. This is a paper experiment, not a claim that a recovery predicts the winning outcome.</div>
+      <div class="decision"><b>First recovery trigger locks one side; at most 3 entries on that side per window.</b> Opposite-side entries are blocked until the next window. This is a paper experiment, not a claim that a recovery predicts the winning outcome.</div>
     </section>
     <footer>Paper only. This simulation uses visible order-book depth and reported market fees; fills, costs, and outcome-resolution timing may differ from real execution.</footer>
   </main>
@@ -123,7 +123,9 @@
       return rungs.map(r => {
         const s = sideState?.rungs?.[r.key] || {};
         const status = s.status || 'WAITING_FOR_DIP';
-        const cls = status === 'FILLED' ? 'good' : status === 'PARTIAL' ? 'amber' : status.includes('CANCELLED') ? 'bad' : s.armed ? 'up' : 'muted';
+        const cls = status === 'FILLED' ? 'good' : status === 'PARTIAL' ? 'amber'
+          : status === 'SIDE_LOCKED' || status === 'CANCELLED_BY_SIDE_LOCK' ? 'muted'
+            : status.includes('CANCELLED') ? 'bad' : s.armed ? 'up' : 'muted';
         const low = s.lowestAsk == null ? 'no qualifying dip seen' : `lowest observed ${priceFmt(s.lowestAsk)}`;
         const filled = s.filledShares ? ` · ${Number(s.filledShares).toFixed(2)} shares filled` : '';
         const reason = s.reason || 'Waiting for the dip';
@@ -149,6 +151,9 @@
         ? 'WINDOW CLOSED'
         : `Window closes in ${Math.floor((w.secondsRemaining ?? 0)/60)}:${String((w.secondsRemaining ?? 0)%60).padStart(2,'0')} · ${elapsed}s elapsed`;
       const windowState = w?.trades;
+      $('sideLock').textContent = windowState?.lockedSide
+        ? `Locked to ${windowState.lockedSide} · opposite entries blocked`
+        : 'No side locked; first recovery trigger selects the side.';
       const pendingCount = w
         ? (state.pendingEntries || []).filter(entry => Number(entry.windowStart) === Number(w.start)).length
         : 0;

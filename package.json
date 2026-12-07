@@ -2,7 +2,7 @@
   "name": "invented-btc-rotating-box-paper-bot",
   "version": "4.0.0",
   "private": true,
-  "description": "BTC 5m paper bot with independent UP/DOWN price-recovery entries and visible-depth fills.",
+  "description": "BTC 5m paper bot that locks each window to the first triggered recovery side and uses visible-depth fills.",
   "main": "index.js",
   "scripts": {
     "start": "node index.js",

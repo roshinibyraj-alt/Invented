@@ -155,6 +155,10 @@ function newWindowState(windowStart) {
     windowStart,
     entries: 0,
     entriesBySide: { UP: 0, DOWN: 0 },
+    lockedSide: null,
+    lockedAt: null,
+    lockedByRungKey: null,
+    lockSource: null,
     status: 'WATCHING',
     lastEntryAt: null,
     sides: Object.fromEntries(SIDES.map((side) => [side, {
@@ -229,6 +233,10 @@ class IndependentPriceRecoveryBot extends CalibratedBot {
           migrated = true;
         }
       }
+      if (this.restoreWindowSideLock(state, windowStart)) {
+        this.blockOtherSideEntries(this.records['5m'].market, state, state.lockedSide);
+        migrated = true;
+      }
       if (migrated) this.dirty = true;
     }
     const keys = Object.keys(this.windowTrades).sort((a, b) => Number(a) - Number(b));
@@ -239,6 +247,87 @@ class IndependentPriceRecoveryBot extends CalibratedBot {
       }
     }
     return state;
+  }
+
+  restoreWindowSideLock(state, windowStart) {
+    if (SIDES.includes(state.lockedSide)) return false;
+
+    const triggers = [];
+    for (const side of SIDES) {
+      for (const [rungKey, rungState] of Object.entries(state.sides?.[side]?.rungs || {})) {
+        if (rungState.triggeredAt == null) continue;
+        const at = Number(rungState.triggeredAt);
+        if (Number.isFinite(at)) triggers.push({ side, rungKey, at, source: 'RESTORED_TRIGGER' });
+      }
+    }
+    triggers.sort((a, b) => a.at - b.at || SIDES.indexOf(a.side) - SIDES.indexOf(b.side));
+
+    let first = triggers[0] || null;
+    if (!first) {
+      const account = this.accounts['5m'];
+      const positions = [...(account?.positions || []), ...(account?.history || [])]
+        .filter((position) => Number(position.windowStart) === Number(windowStart)
+          && SIDES.includes(position.side))
+        .sort((a, b) => Number(a.openedAt ?? a.closedAt ?? 0) - Number(b.openedAt ?? b.closedAt ?? 0));
+      if (positions[0]) {
+        first = {
+          side: positions[0].side,
+          rungKey: positions[0].rungKey || null,
+          at: Number(positions[0].openedAt ?? positions[0].closedAt ?? 0),
+          source: 'RESTORED_POSITION',
+        };
+      }
+    }
+    if (!first) return false;
+
+    state.lockedSide = first.side;
+    state.lockedAt = first.at || null;
+    state.lockedByRungKey = first.rungKey;
+    state.lockSource = first.source;
+    return true;
+  }
+
+  blockOtherSideEntries(market, state, lockedSide) {
+    const blockedSide = SIDES.find((side) => side !== lockedSide);
+    if (!blockedSide) return;
+    let changed = false;
+
+    for (const rung of RUNGS) {
+      const rungState = state.sides?.[blockedSide]?.rungs?.[rung.key];
+      if (!rungState) continue;
+      const key = this.pendingKey(market.start, blockedSide, rung.key);
+      const pending = this.pendingEntries.get(key);
+      if (pending) {
+        this.pendingEntries.delete(key);
+        changed = true;
+      }
+      if (rungState.fired) continue;
+
+      const status = pending ? 'CANCELLED_BY_SIDE_LOCK' : 'SIDE_LOCKED';
+      const reason = pending
+        ? `Pending ${blockedSide} entry cancelled because this window locked to ${lockedSide} first.`
+        : `${blockedSide} entries are blocked because this window locked to ${lockedSide} first.`;
+      if (rungState.status !== status || rungState.armed || rungState.reason !== reason) changed = true;
+      rungState.armed = false;
+      rungState.status = status;
+      rungState.reason = reason;
+    }
+    if (changed) this.dirty = true;
+  }
+
+  lockWindowSide(record, market, state, side, rung, now) {
+    if (SIDES.includes(state.lockedSide)) return state.lockedSide === side;
+
+    state.lockedSide = side;
+    state.lockedAt = now;
+    state.lockedByRungKey = rung.key;
+    state.lockSource = 'FIRST_RECOVERY_TRIGGER';
+    this.blockOtherSideEntries(market, state, side);
+    this.setDecision(record, state, 'SIDE_LOCKED',
+      `${side} produced the first recovery trigger; this window is locked to ${side}.`,
+      { lockedSide: side, lockedAt: now, rungKey: rung.key });
+    this.dirty = true;
+    return true;
   }
 
   pendingKey(windowStart, side, rungKey) {
@@ -320,7 +409,18 @@ class IndependentPriceRecoveryBot extends CalibratedBot {
       return;
     }
 
-    for (const side of SIDES) this.manageSide(record, market, state, side, now);
+    const sideOrder = SIDES.includes(state.lockedSide)
+      ? [state.lockedSide, ...SIDES.filter((side) => side !== state.lockedSide)]
+      : SIDES.slice().sort((a, b) => {
+        const aAt = Number(record.quotes?.[a]?.updatedAt);
+        const bAt = Number(record.quotes?.[b]?.updatedAt);
+        const aHasTime = Number.isFinite(aAt);
+        const bHasTime = Number.isFinite(bAt);
+        if (aHasTime && bHasTime && aAt !== bAt) return aAt - bAt;
+        if (aHasTime !== bHasTime) return aHasTime ? -1 : 1;
+        return SIDES.indexOf(a) - SIDES.indexOf(b);
+      });
+    for (const side of sideOrder) this.manageSide(record, market, state, side, now);
 
     const pendingCount = [...this.pendingEntries.keys()]
       .filter((key) => key.startsWith(`${market.start}:`)).length;
@@ -335,17 +435,25 @@ class IndependentPriceRecoveryBot extends CalibratedBot {
       state.status = 'ACTIVE';
       if (!record.decision || !['FILLED', 'PARTIAL', 'BLOCKED', 'WAIT'].includes(record.decision.action)) {
         this.setDecision(record, state, 'WAIT',
-          'Monitoring both sides independently for any unused recovery levels.',
-          { entries: state.entries });
+          state.lockedSide
+            ? `Window locked to ${state.lockedSide}; monitoring only that side's remaining recovery levels.`
+            : 'Monitoring both sides until the first recovery trigger selects the window side.',
+          { entries: state.entries, lockedSide: state.lockedSide });
       }
     } else if (!record.decision || !['WAIT', 'PENDING'].includes(record.decision.action)) {
       this.setDecision(record, state, 'WAIT',
-        'Monitoring both outcome asks for a qualifying dip and recovery.',
-        { entries: 0 });
+        state.lockedSide
+          ? `Window locked to ${state.lockedSide}; waiting for another qualifying recovery on that side.`
+          : 'Monitoring both outcome asks; the first recovery trigger will select the window side.',
+        { entries: 0, lockedSide: state.lockedSide });
     }
   }
 
   manageSide(record, market, state, side, now) {
+    if (SIDES.includes(state.lockedSide) && state.lockedSide !== side) {
+      this.blockOtherSideEntries(market, state, state.lockedSide);
+      return;
+    }
     const sideState = state.sides[side];
     const q = record.quotes?.[side];
     if (!this.freshQuote(record, market, side, now)) {
@@ -413,6 +521,11 @@ class IndependentPriceRecoveryBot extends CalibratedBot {
         && (previousAsk == null || previousAsk < rung.triggerAtOrAbove);
       rungState.lastAsk = q.bestAsk;
       if (!recovered) continue;
+
+      if (!this.lockWindowSide(record, market, state, side, rung, now)) {
+        this.blockOtherSideEntries(market, state, state.lockedSide);
+        continue;
+      }
 
       const pendingCount = this.pendingEntryCount(market.start);
       if (this.windowEntrySlotsUsed(market.start, state) >= STRATEGY.maxEntriesPerWindow) {

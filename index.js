@@ -179,7 +179,7 @@ async function main() {
   bot.start();
   const server = startServer(bot, process.env.PORT || 3000);
 
-  console.log('MODE: PAPER ONLY -- independently monitor UP and DOWN Polymarket best asks. Each side has three one-shot recovery levels: dip below $0.40 then recover to >=$0.48, below $0.30 then >=$0.40, and below $0.20 then >=$0.35; 200 shares per entry. Entries remain eligible until the 5-minute window closes. Entries use 500 ms latency, fresh visible ask depth, the $0.99 maximum ask, exact all-or-none sizing, official fees, and cash limits; positions hold to resolution. No live execution.');
+  console.log('MODE: PAPER ONLY -- monitor UP and DOWN recovery signals until the first trigger locks one side for the 5-minute window. Only the locked side may enter, with up to three 200-share one-shot recovery levels: dip below $0.40 then recover to >=$0.48, below $0.30 then >=$0.40, and below $0.20 then >=$0.35. Same-timestamp ties select UP. Entries remain eligible until window close; fills use 500 ms latency, fresh visible ask depth, the $0.99 maximum ask, exact all-or-none sizing, official fees, and cash limits. Positions hold to resolution. No live execution.');
 
   let stopping = false;
   const shutdown = async () => {

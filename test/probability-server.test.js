@@ -7,7 +7,7 @@ const Bot = require('../independent-price-recovery-bot');
 const { RUNGS } = require('../price-recovery-strategy');
 const startServer = require('../server');
 
-test('root serves the independent price-recovery state, health endpoint and mobile dashboard', async t => {
+test('root serves the first-triggered-side price-recovery state, health endpoint and mobile dashboard', async t => {
   const bot = new Bot({
     now: () => 1_700_000_000_000,
   });
@@ -57,6 +57,8 @@ test('root serves the independent price-recovery state, health endpoint and mobi
   assert.equal(state.strategy.id, Bot.STRATEGY.id);
   assert.equal(state.strategy.rungs.length, 3);
   assert.equal(state.strategy.sharesPerEntry, 200);
+  assert.equal(state.strategy.oneSidePerWindow, true);
+  assert.equal(state.currentWindow.trades.lockedSide, null);
   assert.equal(state.strategy.entryCutoffSeconds, undefined);
   assert.equal(state.currentWindow.entriesOpen, true);
   assert.equal(state.strategy.fillPolicy, 'ALL_OR_NONE');
@@ -66,16 +68,16 @@ test('root serves the independent price-recovery state, health endpoint and mobi
   assert.equal(state.account.history[0].closedAt, 1_699_999_995_000);
 
   const html = await (await fetch(url)).text();
-  assert.match(html, /Independent UP\/DOWN recovery ladder/i);
+  assert.match(html, /First-triggered-side recovery ladder/i);
   assert.match(html, /dip strictly below/);
-  assert.match(html, /Entries stay open until the 5-minute market closes/);
+  assert.match(html, /Entries stay open until market resolution/);
   assert.match(html, /Window closes in/);
   assert.doesNotMatch(html, /150-second cutoff|Entry cutoff|Cutoff in/i);
   assert.match(html, /color-scheme:\s*dark/);
   assert.match(html, /viewport/);
   assert.match(html, /UP ladder/);
   assert.match(html, /DOWN ladder/);
-  assert.match(html, /One entry per level, per side, per window/i);
+  assert.match(html, /First recovery trigger locks one side/i);
   assert.ok(html.indexOf('<h2>Open positions</h2>') < html.indexOf('<div class="plan-label">Entry</div>'));
   assert.ok(html.indexOf('<h2>Open positions</h2>') < html.indexOf('aria-label="Paper account"'));
   assert.ok(html.indexOf('<div class="plan-label">Entry</div>') < html.indexOf('<h2>Current 5-minute window</h2>'));

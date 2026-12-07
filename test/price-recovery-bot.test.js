@@ -107,7 +107,7 @@ test('window total stays pending when an open entry cannot be valued', () => {
   assert.equal(window.status, 'PENDING_RESOLUTION');
 });
 
-test('UP and DOWN still arm independently but share a three-entry cap per window', () => {
+test('first recovery trigger locks one side while allowing three entries on that side', () => {
   const t = setup();
   let now = t.start + 5_000;
   t.setNow(now);
@@ -125,7 +125,9 @@ test('UP and DOWN still arm independently but share a three-entry cap per window
   t.setQuotes(0.48, 0.48, now);
   t.consider();
   assert.equal(t.bot.accounts['5m'].positions.length, 0);
+  assert.equal(state.lockedSide, 'UP');
   assert.equal(t.bot.pendingEntries.size, 3);
+  assert.ok([...t.bot.pendingEntries.values()].every((entry) => entry.side === 'UP'));
   assert.equal(state.entries + t.bot.pendingEntryCount(t.start), 3);
 
   now += 501;
@@ -134,7 +136,9 @@ test('UP and DOWN still arm independently but share a three-entry cap per window
   t.consider();
   assert.equal(t.bot.accounts['5m'].positions.length, 3);
   assert.equal(state.entries, 3);
-  assert.equal(state.entriesBySide.UP + state.entriesBySide.DOWN, 3);
+  assert.equal(state.entriesBySide.UP, 3);
+  assert.equal(state.entriesBySide.DOWN, 0);
+  assert.ok(t.bot.accounts['5m'].positions.every((position) => position.side === 'UP'));
   assert.equal(t.bot.accounts['5m'].positions.reduce((sum, p) => sum + p.shares, 0), 600);
   assert.ok(t.bot.accounts['5m'].positions.every((p) => p.initialShares === 200));
   assert.ok(t.bot.accounts['5m'].positions.every((p) => p.entryFees > 0));
@@ -151,12 +155,99 @@ test('UP and DOWN still arm independently but share a three-entry cap per window
   assert.equal(t.bot.accounts['5m'].positions.length, 3);
   assert.equal(state.entries, 3);
   assert.equal(t.bot.pendingEntries.size, 0);
-  for (const side of ['UP', 'DOWN']) {
-    for (const rung of RUNGS) {
-      const rungState = state.sides[side].rungs[rung.key];
-      if (!rungState.fired) assert.equal(rungState.armed, true);
-    }
+  for (const rung of RUNGS) {
+    assert.equal(state.sides.DOWN.rungs[rung.key].status, 'SIDE_LOCKED');
   }
+});
+
+test('first trigger wins by quote timestamp, with UP as the same-timestamp tie-break', () => {
+  const t = setup();
+  let now = t.start + 5_000;
+  t.setNow(now);
+  t.setQuotes(0.19, 0.19, now);
+  t.consider();
+
+  now += 1_000;
+  t.setNow(now);
+  t.setQuotes(0.48, 0.48, now);
+  t.bot.records['5m'].quotes.DOWN.updatedAt = now - 1;
+  t.bot.records['5m'].quotes.DOWN.exchangeAt = now - 1;
+  t.consider();
+
+  const state = t.bot.windowState(t.start);
+  assert.equal(state.lockedSide, 'DOWN');
+  assert.equal(t.bot.pendingEntries.has(`${t.start}:DOWN:${RUNGS[0].key}`), true);
+  assert.equal(t.bot.pendingEntries.has(`${t.start}:UP:${RUNGS[0].key}`), false);
+
+  const tied = setup();
+  now = tied.start + 5_000;
+  tied.setNow(now);
+  tied.setQuotes(0.19, 0.19, now);
+  tied.consider();
+  now += 1_000;
+  tied.setNow(now);
+  tied.setQuotes(0.48, 0.48, now);
+  tied.consider();
+  assert.equal(tied.bot.windowState(tied.start).lockedSide, 'UP');
+});
+
+test('side lock survives a failed fill and blocks the opposite side for the window', () => {
+  const t = setup();
+  let now = t.start + 5_000;
+  t.setNow(now);
+  t.setQuotes(0.39, 0.70, now, 25);
+  t.consider();
+
+  now += 1_000;
+  t.setNow(now);
+  t.setQuotes(0.48, 0.70, now, 25);
+  t.consider();
+  assert.equal(t.bot.windowState(t.start).lockedSide, 'UP');
+
+  now += 501;
+  t.setNow(now);
+  t.setQuotes(0.49, 0.70, now, 25);
+  t.consider();
+  assert.equal(t.bot.accounts['5m'].positions.length, 0);
+  assert.equal(t.bot.windowState(t.start).sides.UP.rungs[RUNGS[0].key].status, 'BLOCKED');
+  assert.equal(t.bot.windowState(t.start).lockedSide, 'UP');
+
+  now += 1_000;
+  t.setNow(now);
+  t.setQuotes(0.49, 0.39, now, 1000);
+  t.consider();
+  now += 1_000;
+  t.setNow(now);
+  t.setQuotes(0.49, 0.48, now, 1000);
+  t.consider();
+  assert.equal(t.bot.pendingEntryCount(t.start), 0);
+  assert.equal(t.bot.windowState(t.start).entriesBySide.DOWN, 0);
+  assert.ok(RUNGS.every((rung) => t.bot.windowState(t.start).sides.DOWN.rungs[rung.key].status === 'SIDE_LOCKED'));
+});
+
+test('restores the current-window lock from saved triggers without resetting the ledger', () => {
+  const t = setup();
+  const state = t.bot.windowState(t.start);
+  state.sides.DOWN.rungs[RUNGS[1].key].triggeredAt = t.start + 1_000;
+  state.sides.UP.rungs[RUNGS[0].key].triggeredAt = t.start + 2_000;
+  const reset = { at: t.start - 10_000, requestId: 'existing-reset' };
+  const saved = {
+    strategyId: Bot.STRATEGY.id,
+    accounts: t.bot.accounts,
+    events: [],
+    windowTrades: t.bot.windowTrades,
+    ledgerReset: reset,
+    historyResetRequestId: 'existing-reset',
+  };
+  const restored = new Bot({ now: t.now, marketData: {} });
+  restored.records['5m'].market = t.market;
+  restored.restoreLedger(saved);
+
+  const restoredState = restored.windowState(t.start);
+  assert.equal(restoredState.lockedSide, 'DOWN');
+  assert.equal(restoredState.lockSource, 'RESTORED_TRIGGER');
+  assert.equal(restored.ledgerReset, reset);
+  assert.equal(restored.historyResetRequestId, 'existing-reset');
 });
 
 test('strict dip boundaries do not arm, and recovery thresholds are inclusive', () => {

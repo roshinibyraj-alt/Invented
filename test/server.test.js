@@ -44,21 +44,21 @@ test('health endpoint reports strategy errors as unhealthy', async t => {
   assert.deepEqual(await response.json(), { ok: false, status: 'ERROR', now: 123 });
 });
 
-test('dashboard serves the independent price-recovery paper strategy', async t => {
+test('dashboard serves the first-triggered-side price-recovery paper strategy', async t => {
   const server = startServer({ snapshot: () => ({}) }, 0);
   await new Promise(resolve => server.once('listening', resolve));
   t.after(() => new Promise(resolve => server.close(resolve)));
   const response = await fetch(`http://127.0.0.1:${server.address().port}/`);
   const html = await response.text();
   assert.equal(response.status, 200);
-  assert.match(html, /Independent UP\/DOWN recovery ladder/i);
+  assert.match(html, /First-triggered-side recovery ladder/i);
   assert.match(html, /below \$0\.40.*\$0\.48/i);
   assert.match(html, /below \$0\.30.*\$0\.40/i);
   assert.match(html, /below \$0\.20.*\$0\.35/i);
   assert.match(html, /200 shares/i);
-  assert.match(html, /Entries stay open until the 5-minute market closes/i);
+  assert.match(html, /Entries stay open until market resolution/i);
   assert.match(html, /best ask/i);
-  assert.match(html, /One entry per level, per side, per window/i);
+  assert.match(html, /First recovery trigger locks one side/i);
   assert.match(html, /sweeps visible ask levels/i);
   assert.match(html, /all-or-none/i);
   assert.match(html, /official market resolution/i);
