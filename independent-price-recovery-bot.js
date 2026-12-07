@@ -803,9 +803,81 @@ class IndependentPriceRecoveryBot extends CalibratedBot {
     }
   }
 
+  buildWindowSummaries(account) {
+    const groups = new Map();
+    const getGroup = (position) => {
+      const windowStart = Number(position.windowStart);
+      if (!Number.isFinite(windowStart)) return null;
+      if (!groups.has(windowStart)) {
+        groups.set(windowStart, {
+          windowStart,
+          windowEnd: Number(position.windowEnd) || windowStart + WINDOW_MS,
+          entryCount: 0,
+          resolvedEntries: 0,
+          openEntries: 0,
+          realizedPnl: 0,
+          floatingPnl: 0,
+          missingRealizedPnl: 0,
+          unpricedOpenEntries: 0,
+        });
+      }
+      const group = groups.get(windowStart);
+      group.windowEnd = Math.max(group.windowEnd, Number(position.windowEnd) || windowStart + WINDOW_MS);
+      return group;
+    };
+
+    for (const position of this.accounts['5m'].history) {
+      const group = getGroup(position);
+      if (!group) continue;
+      group.entryCount += 1;
+      group.resolvedEntries += 1;
+      if (position.pnl != null && Number.isFinite(Number(position.pnl))) {
+        group.realizedPnl += Number(position.pnl);
+      } else {
+        group.missingRealizedPnl += 1;
+      }
+    }
+
+    for (const position of account.positions) {
+      const group = getGroup(position);
+      if (!group) continue;
+      group.entryCount += 1;
+      group.openEntries += 1;
+      if (position.unrealizedPnl != null && Number.isFinite(Number(position.unrealizedPnl))) {
+        group.floatingPnl += Number(position.unrealizedPnl);
+      } else {
+        group.unpricedOpenEntries += 1;
+      }
+    }
+
+    return [...groups.values()]
+      .sort((a, b) => b.windowStart - a.windowStart)
+      .map((group) => {
+        const realizedComplete = group.missingRealizedPnl === 0;
+        const floatingComplete = group.unpricedOpenEntries === 0;
+        const complete = realizedComplete && floatingComplete;
+        return {
+          windowStart: group.windowStart,
+          windowEnd: group.windowEnd,
+          entryCount: group.entryCount,
+          resolvedEntries: group.resolvedEntries,
+          openEntries: group.openEntries,
+          realizedPnl: realizedComplete ? group.realizedPnl : null,
+          floatingPnl: group.openEntries === 0 || floatingComplete ? group.floatingPnl : null,
+          combinedPnl: complete ? group.realizedPnl + group.floatingPnl : null,
+          status: group.missingRealizedPnl > 0
+            ? 'INCOMPLETE'
+            : group.openEntries === 0
+              ? 'RESOLVED'
+              : floatingComplete ? 'OPEN' : 'PENDING_RESOLUTION',
+        };
+      });
+  }
+
   snapshot() {
     const now = this.now();
     const account = this.account('5m', now);
+    account.windowSummaries = this.buildWindowSummaries(account);
     const record = this.records['5m'];
     const market = record?.market;
     const state = market ? this.windowTrades[String(market.start)] || null : null;

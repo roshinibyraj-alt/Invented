@@ -31,7 +31,7 @@
 
     <section class="card section">
       <div class="head"><div><h2>Open positions</h2><p class="sub">Each entry is settled independently at the market outcome.</p></div><span class="pill" id="positionCount">0 open</span></div>
-      <div class="table-wrap"><table><thead><tr><th>Side / level</th><th>Shares</th><th>Entry avg</th><th>Entry time</th><th>Current bid</th><th>Unrealized net</th></tr></thead><tbody id="positions"><tr><td class="empty" colspan="6">No open positions</td></tr></tbody></table></div>
+        <div class="table-wrap"><table><thead><tr><th>Side / level</th><th>Shares</th><th>Entry avg</th><th>Entry time</th><th>Current bid</th><th>Unrealized net</th></tr></thead><tbody id="positions"><tr><td class="empty" colspan="6">No open positions</td></tr></tbody></table></div>
     </section>
 
     <section class="grid two section" aria-label="Entry and exit summary">
@@ -79,8 +79,14 @@
     </section>
 
     <section class="card section">
+      <div class="head"><div><h2>Five-minute window results</h2><p class="sub">Combined P&amp;L for every entry in a window: realized plus any live floating P&amp;L.</p></div><span class="pill" id="windowResultCount">0 windows</span></div>
+      <div class="table-wrap"><table><thead><tr><th>5-minute window (local time)</th><th>Entries</th><th>Status</th><th>Realized net</th><th>Floating net</th><th>Combined net</th></tr></thead><tbody id="windowResults"><tr><td class="empty" colspan="6">No window results yet</td></tr></tbody></table></div>
+      <p class="sub">If any open entry has no fresh mark, its window total stays pending until it can be valued or officially resolved.</p>
+    </section>
+
+    <section class="card section">
       <div class="head"><div><h2>Recent resolved trades</h2><p class="sub">Net after entry and exit fees.</p></div><span class="pill" id="closedCount">0 closed</span></div>
-      <div class="table-wrap"><table><thead><tr><th>Side / level</th><th>Shares</th><th>Entry avg</th><th>Outcome</th><th>Closed</th><th>Net P&amp;L</th></tr></thead><tbody id="history"><tr><td class="empty" colspan="6">No resolved trades yet</td></tr></tbody></table></div>
+      <div class="table-wrap"><table><thead><tr><th>Side / level</th><th>Entry time</th><th>5-minute window</th><th>Shares</th><th>Entry avg</th><th>Outcome</th><th>Resolved at</th><th>Net P&amp;L</th></tr></thead><tbody id="history"><tr><td class="empty" colspan="8">No resolved trades yet</td></tr></tbody></table></div>
     </section>
 
     <section class="grid two section">
@@ -106,8 +112,10 @@
     const $ = id => document.getElementById(id);
     const cashFmt = v => Number.isFinite(Number(v)) ? '$' + Number(v).toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2}) : '—';
     const priceFmt = v => Number.isFinite(Number(v)) ? '$' + Number(v).toFixed(3) : '—';
-    const signedFmt = v => Number.isFinite(Number(v)) ? (Number(v)>=0?'+':'−') + '$' + Math.abs(Number(v)).toFixed(2) : '—';
+    const signedFmt = v => v != null && v !== '' && Number.isFinite(Number(v)) ? (Number(v)>=0?'+':'−') + '$' + Math.abs(Number(v)).toFixed(2) : '—';
     const timeFmt = v => Number.isFinite(Number(v)) ? new Date(Number(v)).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit',second:'2-digit'}) : '—';
+    const dateTimeFmt = v => v != null && v !== '' && Number.isFinite(Number(v)) ? new Date(Number(v)).toLocaleString([], {month:'short',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',timeZoneName:'short'}) : '—';
+    const windowFmt = (start,end) => `${dateTimeFmt(start)} – ${dateTimeFmt(end)}`;
     const safe = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
     function rungMarkup(strategy, state, side, quote) {
       const rungs = strategy.rungs || [];
@@ -162,16 +170,38 @@
       const positions = account.positions || [];
       $('positions').innerHTML = positions.length ? positions.map(p => `<tr>
         <td class="${p.side === 'UP' ? 'up' : 'down'}">${safe(p.side)} · ${safe(p.rungKey)}</td>
-        <td>${Number(p.shares).toFixed(2)}</td><td>${priceFmt(p.entryPrice)}</td><td>${timeFmt(p.openedAt)}</td>
+        <td>${Number(p.shares).toFixed(2)}</td><td>${priceFmt(p.entryPrice)}</td><td>${dateTimeFmt(p.openedAt)}</td>
         <td>${priceFmt(p.mark?.bid)}</td><td class="${Number(p.unrealizedPnl)>=0?'good':'bad'}">${signedFmt(p.unrealizedPnl)}</td></tr>`).join('')
         : '<tr><td class="empty" colspan="6">No open positions</td></tr>';
+      const summaries = account.windowSummaries || [];
+      const shownSummaries = summaries.slice(0, 50);
+      $('windowResultCount').textContent = `${shownSummaries.length} of ${summaries.length} windows`;
+      $('windowResults').innerHTML = shownSummaries.map(w => {
+        const stateLabel = w.status === 'RESOLVED' ? 'Resolved'
+          : w.status === 'OPEN' ? 'Open · live mark'
+            : w.status === 'PENDING_RESOLUTION' ? 'Awaiting resolution' : 'Incomplete';
+        const stateClass = w.status === 'RESOLVED' ? 'good' : w.status === 'OPEN' ? 'up' : 'amber';
+        const realizedClass = w.realizedPnl == null ? 'amber' : Number(w.realizedPnl) >= 0 ? 'good' : 'bad';
+        const combinedClass = w.combinedPnl == null ? 'amber' : Number(w.combinedPnl) >= 0 ? 'good' : 'bad';
+        const floating = w.openEntries === 0 ? '—' : w.floatingPnl == null ? 'Pending' : signedFmt(w.floatingPnl);
+        const combined = w.combinedPnl == null ? 'Pending' : signedFmt(w.combinedPnl);
+        return `<tr>
+          <td>${windowFmt(w.windowStart,w.windowEnd)}</td>
+          <td>${Number(w.entryCount) || 0} <span class="muted">(${Number(w.resolvedEntries) || 0} settled · ${Number(w.openEntries) || 0} open)</span></td>
+          <td class="${stateClass}">${safe(stateLabel)}</td>
+          <td class="${realizedClass}">${signedFmt(w.realizedPnl)}</td>
+          <td class="${w.floatingPnl == null && w.openEntries ? 'amber' : 'muted'}">${floating}</td>
+          <td class="${combinedClass}">${combined}</td>
+        </tr>`;
+      }).join('') || '<tr><td class="empty" colspan="6">No window results yet</td></tr>';
       const history = account.history || [];
       $('history').innerHTML = history.slice(0,30).map(p => `<tr>
         <td class="${p.side === 'UP' ? 'up' : 'down'}">${safe(p.side)} · ${safe(p.rungKey)}</td>
+        <td>${dateTimeFmt(p.openedAt)}</td><td>${windowFmt(p.windowStart,p.windowEnd)}</td>
         <td>${Number(p.initialShares ?? p.shares).toFixed(2)}</td><td>${priceFmt(p.entryPrice)}</td>
-        <td>${safe(p.winner || p.status || '—')}</td><td>${timeFmt(p.closedAt)}</td>
+        <td>${safe(p.winner || p.status || '—')}</td><td>${dateTimeFmt(p.closedAt)}</td>
         <td class="${Number(p.pnl)>=0?'good':'bad'}">${signedFmt(p.pnl)}</td></tr>`).join('')
-        || '<tr><td class="empty" colspan="6">No resolved trades yet</td></tr>';
+        || '<tr><td class="empty" colspan="8">No resolved trades yet</td></tr>';
       const ws = state.websocket || {};
       $('feed').innerHTML = `<b>WebSocket:</b> ${safe(ws.status || 'unknown')} · <b>last message:</b> ${timeFmt(ws.lastMessageAt)}<br><b>Quote source:</b> Polymarket CLOB best ask; REST order-book refresh is the fallback.<br><b>Mode:</b> PAPER — no live order path.${ws.error ? `<br><span class="amber">${safe(ws.error)}</span>` : ''}${state.persistence?.error ? `<br><span class="bad">Ledger save error: ${safe(state.persistence.error)}</span>` : ''}`;
       const reset = state.ledgerReset;

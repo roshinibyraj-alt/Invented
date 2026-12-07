@@ -50,6 +50,63 @@ function setup() {
   };
 }
 
+test('snapshot aggregates all entries in each window, including live floating P&L', () => {
+  const t = setup();
+  t.bot.accounts['5m'].history = Array.from({ length: 101 }, (_, index) => ({
+    id: `resolved-${index}`,
+    windowStart: t.start,
+    windowEnd: t.start + 300_000,
+    status: 'RESOLVED',
+    pnl: 1,
+  }));
+  t.bot.accounts['5m'].positions = [{
+    id: 'open-position',
+    windowStart: t.start,
+    windowEnd: t.start + 300_000,
+    side: 'UP',
+    initialShares: 200,
+    shares: 200,
+    cost: 50,
+    entryFees: 2,
+    proceeds: 0,
+    mark: { value: 70, at: t.now() },
+  }];
+
+  const snapshot = t.bot.snapshot();
+  const window = snapshot.account.windowSummaries.find((summary) => summary.windowStart === t.start);
+  assert.equal(snapshot.account.history.length, 100);
+  assert.equal(window.entryCount, 102);
+  assert.equal(window.resolvedEntries, 101);
+  assert.equal(window.openEntries, 1);
+  assert.equal(window.realizedPnl, 101);
+  assert.equal(window.floatingPnl, 18);
+  assert.equal(window.combinedPnl, 119);
+  assert.equal(window.status, 'OPEN');
+});
+
+test('window total stays pending when an open entry cannot be valued', () => {
+  const t = setup();
+  t.bot.accounts['5m'].positions = [{
+    id: 'unpriced-position',
+    windowStart: t.start,
+    windowEnd: t.start + 300_000,
+    side: 'DOWN',
+    initialShares: 200,
+    shares: 200,
+    cost: 80,
+    entryFees: 2,
+    proceeds: 0,
+    mark: null,
+  }];
+
+  const snapshot = t.bot.snapshot();
+  const window = snapshot.account.windowSummaries.find((summary) => summary.windowStart === t.start);
+  assert.equal(window.openEntries, 1);
+  assert.equal(window.floatingPnl, null);
+  assert.equal(window.combinedPnl, null);
+  assert.equal(window.status, 'PENDING_RESOLUTION');
+});
+
 test('UP and DOWN still arm independently but share a three-entry cap per window', () => {
   const t = setup();
   let now = t.start + 5_000;

@@ -62,6 +62,11 @@ test('dashboard serves the independent price-recovery paper strategy', async t =
   assert.match(html, /sweeps visible ask levels/i);
   assert.match(html, /all-or-none/i);
   assert.match(html, /official market resolution/i);
+  assert.match(html, /Five-minute window results/i);
+  assert.match(html, /Combined net/i);
+  assert.match(html, /Entry time/i);
+  assert.match(html, /5-minute window/i);
+  assert.match(html, /Resolved at/i);
   assert.doesNotMatch(html, /Binance|wick|strictly below \$0\.50/i);
   assert.match(html, /color-scheme:\s*dark/i);
   assert.match(html, /viewport/);
