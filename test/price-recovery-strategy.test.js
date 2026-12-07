@@ -16,7 +16,10 @@ test('strategy exposes three independent 200-share recovery levels with no mid-w
     { dipBelow: 0.30, triggerAtOrAbove: 0.40, shares: 200 },
     { dipBelow: 0.20, triggerAtOrAbove: 0.35, shares: 200 },
   ]);
-  assert.equal(STRATEGY.maxEntriesPerWindow, 6);
+  assert.equal(STRATEGY.maxEntriesPerSidePerWindow, 3);
+  assert.equal(STRATEGY.maxEntriesPerWindow, 3);
+  assert.match(STRATEGY.entryRule, /shared limit of three filled entries across UP and DOWN combined/i);
+  assert.match(STRATEGY.entryRule, /Pending 500 ms book checks reserve a slot/i);
   assert.equal(STRATEGY.maxEntryPrice, 0.99);
   assert.equal(STRATEGY.fillPolicy, 'ALL_OR_NONE');
   assert.match(STRATEGY.executionRule, /fill-or-kill/i);

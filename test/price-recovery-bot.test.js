@@ -50,7 +50,7 @@ function setup() {
   };
 }
 
-test('UP and DOWN arm and enter independently, once per rung, after fresh recovery quotes', () => {
+test('UP and DOWN still arm independently but share a three-entry cap per window', () => {
   const t = setup();
   let now = t.start + 5_000;
   t.setNow(now);
@@ -68,17 +68,17 @@ test('UP and DOWN arm and enter independently, once per rung, after fresh recove
   t.setQuotes(0.48, 0.48, now);
   t.consider();
   assert.equal(t.bot.accounts['5m'].positions.length, 0);
-  assert.equal(t.bot.pendingEntries.size, 6);
+  assert.equal(t.bot.pendingEntries.size, 3);
+  assert.equal(state.entries + t.bot.pendingEntryCount(t.start), 3);
 
   now += 501;
   t.setNow(now);
   t.setQuotes(0.50, 0.50, now);
   t.consider();
-  assert.equal(t.bot.accounts['5m'].positions.length, 6);
-  assert.equal(state.entries, 6);
-  assert.equal(state.entriesBySide.UP, 3);
-  assert.equal(state.entriesBySide.DOWN, 3);
-  assert.equal(t.bot.accounts['5m'].positions.reduce((sum, p) => sum + p.shares, 0), 1200);
+  assert.equal(t.bot.accounts['5m'].positions.length, 3);
+  assert.equal(state.entries, 3);
+  assert.equal(state.entriesBySide.UP + state.entriesBySide.DOWN, 3);
+  assert.equal(t.bot.accounts['5m'].positions.reduce((sum, p) => sum + p.shares, 0), 600);
   assert.ok(t.bot.accounts['5m'].positions.every((p) => p.initialShares === 200));
   assert.ok(t.bot.accounts['5m'].positions.every((p) => p.entryFees > 0));
   assert.ok(t.bot.accounts['5m'].cash < 1500);
@@ -91,7 +91,15 @@ test('UP and DOWN arm and enter independently, once per rung, after fresh recove
   t.setNow(now);
   t.setQuotes(0.50, 0.50, now);
   t.consider();
-  assert.equal(t.bot.accounts['5m'].positions.length, 6);
+  assert.equal(t.bot.accounts['5m'].positions.length, 3);
+  assert.equal(state.entries, 3);
+  assert.equal(t.bot.pendingEntries.size, 0);
+  for (const side of ['UP', 'DOWN']) {
+    for (const rung of RUNGS) {
+      const rungState = state.sides[side].rungs[rung.key];
+      if (!rungState.fired) assert.equal(rungState.armed, true);
+    }
+  }
 });
 
 test('strict dip boundaries do not arm, and recovery thresholds are inclusive', () => {

@@ -245,6 +245,19 @@ class IndependentPriceRecoveryBot extends CalibratedBot {
     return `${windowStart}:${side}:${rungKey}`;
   }
 
+  pendingEntryCount(windowStart) {
+    const prefix = `${windowStart}:`;
+    let count = 0;
+    for (const key of this.pendingEntries.keys()) {
+      if (key.startsWith(prefix)) count += 1;
+    }
+    return count;
+  }
+
+  windowEntrySlotsUsed(windowStart, state) {
+    return Math.max(0, Number(state?.entries) || 0) + this.pendingEntryCount(windowStart);
+  }
+
   freshQuote(record, market, side, now) {
     const q = record?.quotes?.[side];
     return !!q
@@ -367,6 +380,17 @@ class IndependentPriceRecoveryBot extends CalibratedBot {
           this.dirty = true;
           continue;
         }
+        if (state.entries >= STRATEGY.maxEntriesPerWindow) {
+          this.pendingEntries.delete(key);
+          rungState.status = 'ARMED';
+          rungState.reason = `Window cap reached: ${state.entries} filled entries of ${STRATEGY.maxEntriesPerWindow}; this rung remains armed but will not fire again in this window.`;
+          this.setDecision(record, state, 'WAIT', rungState.reason, {
+            entries: state.entries,
+            maxEntriesPerWindow: STRATEGY.maxEntriesPerWindow,
+          });
+          this.dirty = true;
+          continue;
+        }
         this.executeEntry(record, market, state, side, rung, rungState, pending, q, now);
         continue;
       }
@@ -389,6 +413,19 @@ class IndependentPriceRecoveryBot extends CalibratedBot {
         && (previousAsk == null || previousAsk < rung.triggerAtOrAbove);
       rungState.lastAsk = q.bestAsk;
       if (!recovered) continue;
+
+      const pendingCount = this.pendingEntryCount(market.start);
+      if (this.windowEntrySlotsUsed(market.start, state) >= STRATEGY.maxEntriesPerWindow) {
+        rungState.status = 'ARMED';
+        rungState.reason = `Window cap is full: ${state.entries} filled + ${pendingCount} pending of ${STRATEGY.maxEntriesPerWindow} slots; this rung remains armed, but no entry was queued.`;
+        this.setDecision(record, state, 'WAIT', rungState.reason, {
+          entries: state.entries,
+          pendingEntries: pendingCount,
+          maxEntriesPerWindow: STRATEGY.maxEntriesPerWindow,
+        });
+        this.dirty = true;
+        continue;
+      }
 
       const entry = {
         windowStart: market.start,

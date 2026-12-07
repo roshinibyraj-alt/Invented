@@ -39,7 +39,7 @@ test('real process archives the old ledger, resets once, and preserves the reset
  if(run===0)resetAt=state.ledgerReset.at;
  assert.equal(state.ledgerReset.at,resetAt);
  assert.equal(state.accounts['5m'].positions.length,0);
-  assert.equal(state.strategy.maxEntriesPerWindow,6);
+  assert.equal(state.strategy.maxEntriesPerWindow,3);
   assert.equal(state.strategy.entryCutoffSeconds,undefined);
   assert.match(state.strategy.entryRule,/until the 5-minute market window ends/);
  assert.equal(fs.readdirSync(dir).filter(n=>n.includes('.archive-')).length,1);

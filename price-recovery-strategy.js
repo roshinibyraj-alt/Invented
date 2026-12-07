@@ -23,9 +23,9 @@ const STRATEGY = Object.freeze({
   fillPolicy: 'ALL_OR_NONE',
   rungs: RUNGS,
   maxEntriesPerSidePerWindow: RUNGS.length,
-  maxEntriesPerWindow: RUNGS.length * 2,
+  maxEntriesPerWindow: 3,
   exits: 'Each paper position is held independently to official Polymarket market resolution.',
-  entryRule: 'Track UP and DOWN independently. For each side, arm a rung only after its best ask is strictly below the rung dip level; buy 200 shares when that side’s ask recovers to at or above the rung trigger. Sweep visible asks at prices up to and including $0.99. Fill all 200 shares or none; fee-inclusive cash and visible depth must cover the full size. Each rung can fire once per side per 5-minute window. Entries remain eligible until the 5-minute market window ends.',
+  entryRule: 'Track UP and DOWN independently. For each side, arm a rung only after its best ask is strictly below the rung dip level; buy 200 shares when that side’s ask recovers to at or above the rung trigger. Sweep visible asks at prices up to and including $0.99. Fill all 200 shares or none; fee-inclusive cash and visible depth must cover the full size. Each rung can fire once per side per 5-minute window, with a shared limit of three filled entries across UP and DOWN combined. Pending 500 ms book checks reserve a slot so simultaneous signals cannot exceed the limit. Rungs continue arming; entries remain eligible until the 5-minute market window ends.',
   executionRule: 'Paper taker fill-or-kill sweep across fresh visible ask depth after 500 ms, capped at $0.99 per share. Use exact micro-share accounting, charge the market fee schedule, and record a position only when all 200 shares are affordable and visible; otherwise zero shares fill with exact depth/cash diagnostics.',
   warning: 'Unproven paper-only strategy; it never submits live orders. The absolute maximum entry price is $0.99 per share. Open positions settle only when the official market resolves.',
 });

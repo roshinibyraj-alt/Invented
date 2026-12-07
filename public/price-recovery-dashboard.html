@@ -37,8 +37,8 @@
     <section class="grid two section" aria-label="Entry and exit summary">
       <article class="card plan-card">
         <div class="plan-label">Entry</div>
-        <div class="plan-main">200 shares · all-or-none sweep · UP/DOWN independent</div>
-        <p class="plan-detail">Dip below $0.40 → ≥ $0.48; below $0.30 → ≥ $0.40; below $0.20 → ≥ $0.35. Entries stay open until the 5-minute market closes.</p>
+        <div class="plan-main">200 shares · all-or-none sweep · max 3 total entries/window</div>
+        <p class="plan-detail">UP and DOWN still arm independently. Dip below $0.40 → ≥ $0.48; below $0.30 → ≥ $0.40; below $0.20 → ≥ $0.35. At most 3 filled entries across both sides per window. Entries stay open until the 5-minute market closes.</p>
       </article>
       <article class="card plan-card exit">
         <div class="plan-label">Exit</div>
@@ -58,7 +58,7 @@
     <section class="card section">
       <div class="head">
         <div><h2>Current 5-minute window</h2><p class="sub" id="marketTitle">Waiting for market data</p></div>
-        <div class="timer" id="windowTimer">Window close —</div>
+        <div><div class="timer" id="windowTimer">Window close —</div><div class="meta" id="windowEntrySlots">0/3 entry slots used</div></div>
       </div>
       <div class="quote-grid">
         <div class="quote"><span class="side">UP best ask</span><span class="value up" id="upAsk">—</span><div class="meta" id="upMeta">No fresh book</div></div>
@@ -94,11 +94,11 @@
         <li>UP and DOWN are tracked independently. A dip on one side does not cancel or replace the other.</li>
         <li>Each side has three levels: below $0.40 → recover to ≥ $0.48; below $0.30 → ≥ $0.40; below $0.20 → ≥ $0.35.</li>
         <li>Each level buys 200 shares at most once per side per window. A level must dip strictly below its first price before it can arm.</li>
-        <li>After the 500 ms fresh-book check, the bot sweeps visible ask levels at any valid price. It opens a position only if the full 200 shares are visible and fee-inclusive cash covers them; otherwise zero shares fill.</li>
+        <li>After the 500 ms fresh-book check, the bot sweeps visible ask levels at prices up to $0.99 per share. It opens a position only if the full 200 shares are visible and fee-inclusive cash covers them; otherwise zero shares fill.</li>
         <li>Entry signals remain eligible throughout the full 5-minute market window. A pending 500 ms book check is cancelled at market close; open positions remain through official market resolution.</li>
-        <li>There is no extra entry-price ceiling. High asks can consume more paper cash; cash and visible depth still limit fills.</li>
+        <li>The sweep never pays above $0.99 per share. If the full 200 shares cannot fill at or below that cap, zero shares fill.</li>
       </ul>
-      <div class="decision"><b>One entry per level, per side, per window.</b> This is a paper experiment, not a claim that a recovery predicts the winning outcome.</div>
+      <div class="decision"><b>One entry per level, per side, per window; at most 3 total across UP and DOWN.</b> Dips still arm after the cap, but no further entry fires in that window. This is a paper experiment, not a claim that a recovery predicts the winning outcome.</div>
     </section>
     <footer>Paper only. This simulation uses visible order-book depth and reported market fees; fills, costs, and outcome-resolution timing may differ from real execution.</footer>
   </main>
@@ -140,6 +140,13 @@
       $('windowTimer').textContent = !w ? 'Window close —' : !w.entriesOpen
         ? 'WINDOW CLOSED'
         : `Window closes in ${Math.floor((w.secondsRemaining ?? 0)/60)}:${String((w.secondsRemaining ?? 0)%60).padStart(2,'0')} · ${elapsed}s elapsed`;
+      const windowState = w?.trades;
+      const pendingCount = w
+        ? (state.pendingEntries || []).filter(entry => Number(entry.windowStart) === Number(w.start)).length
+        : 0;
+      const maxEntries = Number(state.strategy?.maxEntriesPerWindow) || 3;
+      const slotsUsed = (Number(windowState?.entries) || 0) + pendingCount;
+      $('windowEntrySlots').textContent = `${Math.min(slotsUsed, maxEntries)}/${maxEntries} entry slots used${pendingCount ? ` · ${pendingCount} pending` : ''}`;
       const up = w?.quotes?.UP, down = w?.quotes?.DOWN;
       $('upAsk').textContent = priceFmt(up?.bestAsk);
       $('downAsk').textContent = priceFmt(down?.bestAsk);
@@ -148,7 +155,6 @@
       const d = w?.decision;
       $('decision').innerHTML = d ? `<b>${safe(d.action)}.</b> ${safe(d.reason)}`
         : '<b>Waiting.</b> The bot needs a fresh ask quote and a dip observed inside this window.';
-      const windowState = w?.trades;
       $('upRungs').innerHTML = w ? rungMarkup(state.strategy || {}, windowState, 'UP', up) : '<div class="empty">Waiting for window</div>';
       $('downRungs').innerHTML = w ? rungMarkup(state.strategy || {}, windowState, 'DOWN', down) : '<div class="empty">Waiting for window</div>';
       $('upEntries').textContent = `${windowState?.entriesBySide?.UP ?? 0} entries`;
