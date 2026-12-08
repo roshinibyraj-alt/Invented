@@ -55,6 +55,8 @@ test('dashboard serves the first-triggered-side price-recovery paper strategy', 
   assert.match(html, /below \$0\.40.*\$0\.48/i);
   assert.match(html, /below \$0\.30.*\$0\.40/i);
   assert.match(html, /below \$0\.20.*\$0\.35/i);
+  assert.match(html, /green allows UP only, red allows DOWN only/i);
+  assert.match(html, /doji/i);
   assert.match(html, /200 shares/i);
   assert.match(html, /Entries stay open until market resolution/i);
   assert.match(html, /best ask/i);
@@ -67,7 +69,8 @@ test('dashboard serves the first-triggered-side price-recovery paper strategy', 
   assert.match(html, /Entry time/i);
   assert.match(html, /5-minute window/i);
   assert.match(html, /Resolved at/i);
-  assert.doesNotMatch(html, /Binance|wick|strictly below \$0\.50/i);
+  assert.match(html, /Binance BTCUSDT 5-minute candle/i);
+  assert.doesNotMatch(html, /wick|strictly below \$0\.50/i);
   assert.match(html, /color-scheme:\s*dark/i);
   assert.match(html, /viewport/);
   assert.match(html, /paper only/i);

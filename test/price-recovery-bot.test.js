@@ -19,7 +19,20 @@ function setup() {
     feesEnabled: true,
     raw: { acceptingOrders: true },
   };
-  const bot = new Bot({ now: () => now, marketData: {} });
+  const candleFeed = {
+    gate: {
+      resolved: true,
+      status: 'TEST_ALLOW_BOTH',
+      allowedSides: ['UP', 'DOWN'],
+      source: 'TEST',
+      reason: 'Test fixture allows both sides.',
+    },
+    gateForWindow(windowStart) { return { ...this.gate, windowStart }; },
+    snapshot() { return { status: 'TEST', source: 'TEST' }; },
+    start() {},
+    stop() {},
+  };
+  const bot = new Bot({ now: () => now, marketData: {}, candleFeed });
   bot.records['5m'].market = market;
   bot.records['5m'].targetStart = start;
   const setQuotes = (upAsk, downAsk, at = now, size = 1000) => {
@@ -45,6 +58,7 @@ function setup() {
     start,
     now: () => now,
     setNow: (value) => { now = value; },
+    setCandleGate: (gate) => { candleFeed.gate = gate; },
     setQuotes,
     consider: () => bot.consider('5m', now),
   };
@@ -158,6 +172,60 @@ test('first recovery trigger locks one side while allowing three entries on that
   for (const rung of RUNGS) {
     assert.equal(state.sides.DOWN.rungs[rung.key].status, 'SIDE_LOCKED');
   }
+});
+
+test('closed-candle gate arms only the permitted side and stays fixed for the window', () => {
+  const t = setup();
+  t.setCandleGate({
+    resolved: true,
+    status: 'GREEN_CANDLE',
+    allowedSide: 'UP',
+    source: 'BINANCE_SPOT_5M',
+    reason: 'Previous BTC candle was green; UP only.',
+  });
+  let now = t.start + 5_000;
+  t.setNow(now);
+  t.setQuotes(0.19, 0.19, now);
+  t.consider();
+  const state = t.bot.windowState(t.start);
+  assert.equal(state.candleGate.allowedSide, 'UP');
+  assert.equal(state.sides.UP.rungs[RUNGS[0].key].armed, true);
+  assert.equal(state.sides.DOWN.rungs[RUNGS[0].key].status, 'CANDLE_FILTERED');
+
+  t.setCandleGate({
+    resolved: true,
+    status: 'RED_CANDLE',
+    allowedSide: 'DOWN',
+    source: 'BINANCE_SPOT_5M',
+    reason: 'A changed feed value must not change this window.',
+  });
+  now += 1_000;
+  t.setNow(now);
+  t.setQuotes(0.48, 0.48, now);
+  t.consider();
+  assert.equal(state.lockedSide, 'UP');
+  assert.equal(state.entriesBySide.DOWN, 0);
+});
+
+test('missing or ambiguous candle direction blocks both sides from arming', () => {
+  const t = setup();
+  t.setCandleGate({
+    resolved: true,
+    status: 'DOJI_WITHOUT_PRIOR_DIRECTION',
+    allowedSide: null,
+    source: 'BINANCE_SPOT_5M',
+    reason: 'Two dojis provide no direction.',
+  });
+  const now = t.start + 5_000;
+  t.setNow(now);
+  t.setQuotes(0.19, 0.19, now);
+  t.consider();
+  const state = t.bot.windowState(t.start);
+  assert.equal(state.sides.UP.rungs[RUNGS[0].key].armed, false);
+  assert.equal(state.sides.DOWN.rungs[RUNGS[0].key].armed, false);
+  assert.equal(state.sides.UP.rungs[RUNGS[0].key].status, 'CANDLE_FILTERED');
+  assert.equal(state.sides.DOWN.rungs[RUNGS[0].key].status, 'CANDLE_FILTERED');
+  assert.equal(state.entries, 0);
 });
 
 test('first trigger wins by quote timestamp, with UP as the same-timestamp tie-break', () => {

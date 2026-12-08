@@ -179,7 +179,7 @@ async function main() {
   bot.start();
   const server = startServer(bot, process.env.PORT || 3000);
 
-  console.log('MODE: PAPER ONLY -- monitor UP and DOWN recovery signals until the first trigger locks one side for the 5-minute window. Only the locked side may enter, with up to three 200-share one-shot recovery levels: dip below $0.40 then recover to >=$0.48, below $0.30 then >=$0.40, and below $0.20 then >=$0.35. Same-timestamp ties select UP. Entries remain eligible until window close; fills use 500 ms latency, fresh visible ask depth, the $0.99 maximum ask, exact all-or-none sizing, official fees, and cash limits. Positions hold to resolution. No live execution.');
+  console.log('MODE: PAPER ONLY -- Binance BTCUSDT closed 5-minute candle gates entries: green allows UP only, red allows DOWN only; a doji inverts the immediately previous candle direction, and two dojis block both sides. On the allowed side, the first recovery trigger locks the window. Up to three 200-share rungs use dips below $0.40/$0.30/$0.20 and recoveries to >=$0.48/$0.40/$0.35. Entries remain eligible until window close; fills use 500 ms latency, fresh visible ask depth, the $0.99 maximum ask, exact all-or-none sizing, official fees, and cash limits. Positions hold to resolution. No live execution.');
 
   let stopping = false;
   const shutdown = async () => {

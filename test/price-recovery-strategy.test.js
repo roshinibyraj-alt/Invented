@@ -21,9 +21,10 @@ test('strategy exposes three 200-share recovery levels with a first-triggered-si
   assert.equal(STRATEGY.oneSidePerWindow, true);
   assert.match(STRATEGY.sideLockRule, /first UP or DOWN recovery trigger locks that side/i);
   assert.match(STRATEGY.entryRule, /first recovery trigger/i);
-  assert.match(STRATEGY.entryRule, /opposite-side entries are blocked/i);
-  assert.match(STRATEGY.entryRule, /up to three rungs per 5-minute window/i);
-  assert.match(STRATEGY.entryRule, /UP is the deterministic tie-break/i);
+  assert.match(STRATEGY.entryRule, /blocks opposite-side entries/i);
+  assert.match(STRATEGY.entryRule, /up to three rungs may fill per window/i);
+  assert.match(STRATEGY.candleGate, /UP.*green.*DOWN.*red/i);
+  assert.match(STRATEGY.candleGate, /doji/i);
   assert.match(STRATEGY.entryRule, /Pending 500 ms book checks reserve a slot/i);
   assert.equal(STRATEGY.maxEntryPrice, 0.99);
   assert.equal(STRATEGY.fillPolicy, 'ALL_OR_NONE');

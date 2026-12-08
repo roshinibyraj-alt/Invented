@@ -13,7 +13,7 @@
     .badge{border:1px solid #28654d;border-radius:999px;padding:6px 10px;color:var(--green);background:#10271e;font-size:10px;font-weight:850;letter-spacing:.08em;white-space:nowrap}.badge.warn{color:var(--amber);border-color:#71562b;background:#302511}.badge.err{color:var(--red);border-color:#73343c;background:#30191e}
     .grid{display:grid;gap:12px}.metrics{grid-template-columns:repeat(5,minmax(0,1fr));margin:12px 0}.two{grid-template-columns:repeat(2,minmax(0,1fr))}.card{min-width:0;padding:16px;border:1px solid var(--line);border-radius:var(--radius);background:linear-gradient(145deg,#152235,var(--panel) 72%);box-shadow:0 12px 32px #0004}.metric .label{color:var(--muted);font-size:10px;text-transform:uppercase;letter-spacing:.1em}.metric .value{margin-top:7px;font-size:clamp(17px,3vw,24px);font-weight:800;letter-spacing:-.04em;font-variant-numeric:tabular-nums}.up{color:var(--green)}.down{color:var(--red)}.good{color:var(--green)}.bad{color:var(--red)}.amber{color:var(--amber)}.purple{color:var(--purple)}
     .section{margin-top:12px}.head{align-items:flex-start}.timer{color:var(--amber);font-size:12px;font-weight:800;white-space:nowrap}.quote-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:14px}.quote{background:linear-gradient(130deg,#182b42,#142132);border:1px solid #29405d;border-radius:14px;padding:14px}.quote.down-card{background:linear-gradient(130deg,#32212c,#211923);border-color:#56323d}.quote .side{font-size:10px;color:var(--muted);text-transform:uppercase;letter-spacing:.12em}.quote .value{display:block;font-size:26px;font-weight:850;margin-top:3px;font-variant-numeric:tabular-nums}.quote .meta{font-size:11px;color:var(--muted);margin-top:4px}
-    .decision{padding:13px;border:1px solid #374963;border-radius:13px;background:#0d1723;color:var(--muted);margin-top:12px}.decision b{color:var(--text)}.pill{display:inline-flex;align-items:center;border:1px solid #334760;border-radius:999px;padding:3px 8px;font-size:10px;font-weight:750;color:var(--blue);background:#142337}
+    .decision{padding:13px;border:1px solid #374963;border-radius:13px;background:#0d1723;color:var(--muted);margin-top:12px}.decision b{color:var(--text)}.candle-gate{padding:12px 13px;border:1px solid #36c99a55;border-radius:13px;background:linear-gradient(115deg,#102a2b,#122844);margin-top:12px}.candle-gate strong{display:block;color:var(--text);font-size:13px}.candle-gate .meta{color:var(--muted);font-size:11px;margin-top:4px}.pill{display:inline-flex;align-items:center;border:1px solid #334760;border-radius:999px;padding:3px 8px;font-size:10px;font-weight:750;color:var(--blue);background:#142337}
     .side-card{border-top:2px solid var(--green)}.side-card.down-side{border-top-color:var(--red)}.side-header{display:flex;justify-content:space-between;align-items:center;gap:8px}.rung{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 10px;padding:11px 0;border-top:1px solid var(--line)}.rung:first-of-type{margin-top:8px}.rung .name{font-weight:750}.rung .state{font-size:10px;font-weight:800;text-transform:uppercase;letter-spacing:.05em}.rung .desc,.rung .detail{font-size:11px;color:var(--muted)}.rung .detail{grid-column:1/-1;overflow-wrap:anywhere}
     .table-wrap{overflow-x:auto}table{width:100%;border-collapse:collapse;font-size:12px;white-space:nowrap}td,th{text-align:left;padding:9px 7px;border-bottom:1px solid var(--line)}th{color:var(--muted);font-size:9px;text-transform:uppercase;letter-spacing:.08em;font-weight:700}tr:last-child td{border-bottom:0}.empty{color:var(--muted);padding:12px 0}.rules ul{margin:10px 0 0;padding-left:18px;color:var(--muted);font-size:12px}.rules li+li{margin-top:7px}.reset{color:#9ba9bb;font-size:11px;overflow-wrap:anywhere;margin-top:12px;padding:11px;border-radius:12px;background:#111c2a}.feed{display:grid;gap:8px;margin-top:12px}.event{padding:10px 12px;border-radius:11px;background:#121e2e;color:#c5d1df;font-size:11px}.event time{display:block;color:var(--muted);font-size:10px;margin-bottom:3px}footer{color:#8797aa;font-size:10px;padding:16px 2px 0}
     @media(max-width:850px){.metrics{grid-template-columns:repeat(3,minmax(0,1fr))}}@media(max-width:620px){.shell{padding:15px 10px 32px}.metrics{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.two{grid-template-columns:1fr}.card{padding:13px;border-radius:15px}.quote .value{font-size:23px}.timer{font-size:10px}.rung{gap:4px 6px}}
@@ -64,7 +64,8 @@
         <div class="quote"><span class="side">UP best ask</span><span class="value up" id="upAsk">—</span><div class="meta" id="upMeta">No fresh book</div></div>
         <div class="quote down-card"><span class="side">DOWN best ask</span><span class="value down" id="downAsk">—</span><div class="meta" id="downMeta">No fresh book</div></div>
       </div>
-      <div class="decision" id="decision"><b>Waiting.</b> The bot needs a fresh ask quote and a dip observed inside this window.</div>
+        <div class="candle-gate" id="candleGate"><strong>BTC candle gate · loading</strong><div class="meta">Waiting for the previous fully closed Binance BTCUSDT 5-minute candle.</div></div>
+        <div class="decision" id="decision"><b>Waiting.</b> The bot needs a fresh ask quote and a dip observed inside this window.</div>
     </section>
 
     <section class="grid two section" aria-label="Independent side ladders">
@@ -97,9 +98,10 @@
     <section class="card rules section">
       <h2>How it trades</h2>
       <ul>
-        <li>Both sides are monitored until the first recovery trigger. That side locks the window; the opposite side cannot enter for the rest of the 5-minute window.</li>
+        <li>The previous fully closed Binance BTCUSDT 5-minute candle gates the window: green allows UP only, red allows DOWN only. If that candle is a doji, the immediately preceding candle direction is inverted; two dojis block both sides.</li>
+        <li>Only the allowed side is monitored for recovery. Its first recovery trigger locks the window; the opposite side cannot enter for the rest of the 5-minute window.</li>
         <li>Each side has three levels: below $0.40 → recover to ≥ $0.48; below $0.30 → ≥ $0.40; below $0.20 → ≥ $0.35.</li>
-        <li>The locked side may take up to three 200-share entries, one per level. A level must dip strictly below its first price before it can arm. If both triggers share the same quote timestamp, UP wins the deterministic tie-break.</li>
+        <li>The locked side may take up to three 200-share entries, one per level. A level must dip strictly below its first price before it can arm.</li>
         <li>After the 500 ms fresh-book check, the bot sweeps visible ask levels at prices up to $0.99 per share. It opens a position only if the full 200 shares are visible and fee-inclusive cash covers them; otherwise zero shares fill.</li>
         <li>Entry signals remain eligible throughout the full 5-minute market window. A pending 500 ms book check is cancelled at market close; open positions remain through official market resolution.</li>
         <li>The sweep never pays above $0.99 per share. If the full 200 shares cannot fill at or below that cap, zero shares fill.</li>
@@ -150,7 +152,7 @@
       $('windowTimer').textContent = !w ? 'Window close —' : !w.entriesOpen
         ? 'WINDOW CLOSED'
         : `Window closes in ${Math.floor((w.secondsRemaining ?? 0)/60)}:${String((w.secondsRemaining ?? 0)%60).padStart(2,'0')} · ${elapsed}s elapsed`;
-      const windowState = w?.trades;
+       const windowState = w?.trades;
       $('sideLock').textContent = windowState?.lockedSide
         ? `Locked to ${windowState.lockedSide} · opposite entries blocked`
         : 'No side locked; first recovery trigger selects the side.';
@@ -166,6 +168,10 @@
       $('upMeta').textContent = up ? `Bid ${priceFmt(up.bestBid)} · quote ${timeFmt(up.updatedAt)}` : 'No fresh book';
       $('downMeta').textContent = down ? `Bid ${priceFmt(down.bestBid)} · quote ${timeFmt(down.updatedAt)}` : 'No fresh book';
       const d = w?.decision;
+       const gate = w?.candleGate;
+       $('candleGate').innerHTML = gate
+         ? `<strong>${safe(gate.candleColor || gate.status || 'BTC candle gate')} · ${safe(gate.allowedSide ? gate.allowedSide + ' only may arm' : 'no side may arm yet')}</strong><div class="meta">${safe(gate.reason || 'Waiting for candle direction')} · candle closed ${dateTimeFmt(gate.candleCloseAt)} · ${safe(gate.source || 'Binance spot 5m')}</div>`
+         : '<strong>BTC candle gate · waiting</strong><div class="meta">Waiting for the exact previous closed Binance BTCUSDT 5-minute candle.</div>';
       $('decision').innerHTML = d ? `<b>${safe(d.action)}.</b> ${safe(d.reason)}`
         : '<b>Waiting.</b> The bot needs a fresh ask quote and a dip observed inside this window.';
       $('upRungs').innerHTML = w ? rungMarkup(state.strategy || {}, windowState, 'UP', up) : '<div class="empty">Waiting for window</div>';
@@ -208,7 +214,8 @@
         <td class="${Number(p.pnl)>=0?'good':'bad'}">${signedFmt(p.pnl)}</td></tr>`).join('')
         || '<tr><td class="empty" colspan="8">No resolved trades yet</td></tr>';
       const ws = state.websocket || {};
-      $('feed').innerHTML = `<b>WebSocket:</b> ${safe(ws.status || 'unknown')} · <b>last message:</b> ${timeFmt(ws.lastMessageAt)}<br><b>Quote source:</b> Polymarket CLOB best ask; REST order-book refresh is the fallback.<br><b>Mode:</b> PAPER — no live order path.${ws.error ? `<br><span class="amber">${safe(ws.error)}</span>` : ''}${state.persistence?.error ? `<br><span class="bad">Ledger save error: ${safe(state.persistence.error)}</span>` : ''}`;
+       const candleFeed = state.btcCandleFeed || {};
+       $('feed').innerHTML = `<b>Polymarket WebSocket:</b> ${safe(ws.status || 'unknown')} · <b>last message:</b> ${timeFmt(ws.lastMessageAt)}<br><b>BTC direction:</b> Binance spot 5m closed candle · feed ${safe(candleFeed.status || 'unknown')} / history ${safe(candleFeed.historyStatus || 'unknown')} · <b>last kline:</b> ${timeFmt(candleFeed.lastMessageAt)}<br><b>Quote source:</b> Polymarket CLOB best ask; REST order-book refresh is the fallback.<br><b>Mode:</b> PAPER — no live order path.${candleFeed.error ? `<br><span class="amber">${safe(candleFeed.error)}</span>` : ''}${ws.error ? `<br><span class="amber">${safe(ws.error)}</span>` : ''}${state.persistence?.error ? `<br><span class="bad">Ledger save error: ${safe(state.persistence.error)}</span>` : ''}`;
       const reset = state.ledgerReset;
       $('reset').innerHTML = reset
         ? `<b>Fresh start:</b> ${timeFmt(reset.at)} · initial paper capital ${cashFmt(reset.initialCapital)}<br><b>Request:</b> ${safe(reset.requestId)}<br><b>Archived:</b> ${reset.archivedClosed ?? 0} closed, ${reset.archivedOpen ?? 0} open positions${reset.archiveFile ? `<br><b>Archive:</b> ${safe(reset.archiveFile)}` : ''}`

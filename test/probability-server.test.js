@@ -84,7 +84,8 @@ test('root serves the first-triggered-side price-recovery state, health endpoint
   assert.ok(html.indexOf('<div class="plan-label">Exit</div>') < html.indexOf('<h2>Current 5-minute window</h2>'));
   assert.ok(html.indexOf('<h2>How it trades</h2>') > html.indexOf('<h2>Bot events</h2>'));
   assert.match(html, /Hold each fill to market resolution/);
-  assert.doesNotMatch(html, /Binance|wick|Rotating boxes|profit transfers/i);
+  assert.match(html, /Binance BTCUSDT 5-minute candle/i);
+  assert.doesNotMatch(html, /wick|Rotating boxes|profit transfers/i);
 
   const nodes = new Map();
   const node = id => {

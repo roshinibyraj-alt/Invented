@@ -7,7 +7,7 @@
   "scripts": {
     "start": "node index.js",
     "build": "npm test",
-    "test": "node --test test/price-recovery-strategy.test.js test/price-recovery-bot.test.js test/wick-reclaim-strategy.test.js test/wick-reclaim-bot.test.js test/intrabar-candle-feed.test.js test/rotating-box-bot.test.js test/probability-server.test.js test/index.test.js test/server.test.js test/fractal-selector.test.js test/fractal-feed.test.js test/fractal-bot.test.js test/dual-taker.test.js test/dual-box.test.js test/dual-box-process.test.js test/probability.test.js test/wick-market-data.test.js test/market-stream.test.js test/paper-ledger-store.test.js"
+    "test": "node --test test/price-recovery-strategy.test.js test/price-recovery-bot.test.js test/binance-closed-candle-feed.test.js test/wick-reclaim-strategy.test.js test/wick-reclaim-bot.test.js test/intrabar-candle-feed.test.js test/rotating-box-bot.test.js test/probability-server.test.js test/index.test.js test/server.test.js test/fractal-selector.test.js test/fractal-feed.test.js test/fractal-bot.test.js test/dual-taker.test.js test/dual-box.test.js test/dual-box-process.test.js test/probability.test.js test/wick-market-data.test.js test/market-stream.test.js test/paper-ledger-store.test.js"
   },
   "engines": {
     "node": ">=22"

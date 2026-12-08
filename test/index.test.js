@@ -25,7 +25,9 @@ function makeStubBot() {
 
 test('paper startup banner matches full-window entries and the $0.99 ask ceiling', () => {
   const source = fs.readFileSync(require.resolve('../index'), 'utf8');
-  assert.match(source, /first trigger locks one side for the 5-minute window/);
+  assert.match(source, /green allows UP only, red allows DOWN only/);
+  assert.match(source, /doji inverts the immediately previous candle direction/i);
+  assert.match(source, /first recovery trigger locks the window/);
   assert.match(source, /Entries remain eligible until window close/);
   assert.match(source, /\$0\.99 maximum ask/);
   assert.doesNotMatch(source, /No new fills at or after 150 seconds/);
