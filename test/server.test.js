@@ -146,6 +146,10 @@ test('dashboard serves the first-triggered-side price-recovery paper strategy', 
   assert.match(html, /color-scheme:\s*dark/i);
   assert.match(html, /viewport/);
   assert.match(html, /paper only/i);
+  assert.match(html, /Shadow test · 3:30 entry cutoff/i);
+  assert.match(html, /SHADOW ONLY/);
+  assert.ok(html.indexOf('<h2>Equity curve</h2>') < html.indexOf('<h2>Shadow test · 3:30 entry cutoff</h2>'));
+  assert.ok(html.indexOf('<h2>Shadow test · 3:30 entry cutoff</h2>') < html.indexOf('<h2>Open positions</h2>'));
 });
 
 test('unknown dashboard paths still return 404', async t => {

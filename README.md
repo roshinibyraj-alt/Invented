@@ -11,6 +11,10 @@ The production entrypoint is the independent UP/DOWN recovery bot. The service i
 - Positions remain open until the official market resolution. The one-side lock, $0.99 ceiling, and paper-only mode are unchanged.
 - The previous paper ledger is archived; the new ledger starts at **$5,000** with empty trade history, no positions, and a persistent reset marker.
 
+## Prospective 3:30 shadow comparison
+
+At startup, a persistent marker schedules a paper-only comparison from the next complete five-minute window. The active bot continues to take the same entries. The shadow includes recorded fills opened before 210 seconds, excludes later fills, and compares realized net P&L after recorded fees. It submits no orders and does not change the account's cash, positions, or active strategy. Historical fill/open timestamps are used as the cutoff proxy; exact pre-fill trigger times are not retained.
+
 This is an experimental heuristic, not a forecast or evidence of profitability. Paper fills cannot reproduce queue position or market impact.
 
 ## Run

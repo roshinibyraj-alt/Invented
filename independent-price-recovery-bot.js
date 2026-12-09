@@ -183,6 +183,7 @@ class IndependentPriceRecoveryBot extends CalibratedBot {
     this.ledgerReset = null;
     this.capitalAdjustment = null;
     this.historyResetRequestId = null;
+    this.shadowComparison = null;
     this.tokenRefs = new Map();
     this.streamBooks = Object.fromEntries(SIDES.map((side) => [side, { bids: [], asks: [] }]));
     this.bookSnapshotTokens = new Set();
@@ -871,6 +872,7 @@ class IndependentPriceRecoveryBot extends CalibratedBot {
     this.windowTrades = {};
     this.pendingEntries.clear();
     this.capitalAdjustment = null;
+    this.shadowComparison = null;
     this.historyResetRequestId = requestId;
     this.ledgerReset = {
       requestId,
@@ -914,6 +916,21 @@ class IndependentPriceRecoveryBot extends CalibratedBot {
     return true;
   }
 
+  initializeShadowComparison() {
+    if (Number.isFinite(Number(this.shadowComparison?.startedAt))
+      && Number(this.shadowComparison?.cutoffSeconds) === 210) return false;
+    const now = this.now();
+    this.shadowComparison = {
+      id: 'btc5m-cutoff-shadow-210s-v1',
+      mode: 'SHADOW_ONLY',
+      cutoffSeconds: 210,
+      startedAt: Math.ceil(now / WINDOW_MS) * WINDOW_MS,
+      activatedAt: now,
+    };
+    this.dirty = true;
+    return true;
+  }
+
   restoreLedger(saved) {
     if (saved?.strategyId !== STRATEGY.id || !saved.accounts?.['5m']) {
       throw new Error('Wrong paper ledger for the independent price-recovery strategy');
@@ -929,6 +946,7 @@ class IndependentPriceRecoveryBot extends CalibratedBot {
     this.windowTrades = saved.windowTrades || {};
     this.ledgerReset = saved.ledgerReset || null;
     this.capitalAdjustment = saved.capitalAdjustment || null;
+    this.shadowComparison = saved.shadowComparison || null;
     this.historyResetRequestId = saved.historyResetRequestId || null;
     this.pendingEntries.clear();
     for (const state of Object.values(this.windowTrades)) {
@@ -953,6 +971,7 @@ class IndependentPriceRecoveryBot extends CalibratedBot {
       windowTrades: this.windowTrades,
       ledgerReset: this.ledgerReset,
       capitalAdjustment: this.capitalAdjustment,
+      shadowComparison: this.shadowComparison,
       historyResetRequestId: this.historyResetRequestId,
       savedAt: this.now(),
     });
@@ -1072,6 +1091,71 @@ class IndependentPriceRecoveryBot extends CalibratedBot {
     };
   }
 
+  buildShadowCutoffComparison(now) {
+    const config = this.shadowComparison;
+    const cutoffSeconds = 210;
+    if (!Number.isFinite(Number(config?.startedAt))) {
+      return {
+        id: 'btc5m-cutoff-shadow-210s-v1',
+        mode: 'SHADOW_ONLY',
+        status: 'NOT_INITIALIZED',
+        cutoffSeconds,
+        startedAt: null,
+        activeStrategyChanged: false,
+      };
+    }
+
+    const startedAt = Number(config.startedAt);
+    const account = this.accounts['5m'];
+    const history = account.history.filter((position) => Number(position.openedAt) >= startedAt
+      && position.status === 'RESOLVED' && Number.isFinite(Number(position.pnl)));
+    const openPositions = account.positions.filter((position) => Number(position.openedAt) >= startedAt);
+    const actualRows = [...history, ...openPositions];
+    const isShadowEligible = (position) => Number(position.openedAt) - Number(position.windowStart)
+      < cutoffSeconds * 1000;
+    const shadowHistory = history.filter(isShadowEligible);
+    const shadowOpenPositions = openPositions.filter(isShadowEligible);
+    const lateRows = actualRows.filter((position) => !isShadowEligible(position));
+    const lateHistory = history.filter((position) => !isShadowEligible(position));
+    const closedWindowCount = (rows) => new Set(rows.map((position) => position.windowStart)).size;
+    const sumPnl = (rows) => rows.reduce((sum, position) => sum + Number(position.pnl), 0);
+    const shadowWindowStarts = new Set([...shadowHistory, ...shadowOpenPositions]
+      .map((position) => position.windowStart));
+    const actualWindowStarts = new Set(actualRows.map((position) => position.windowStart));
+
+    return {
+      id: config.id || 'btc5m-cutoff-shadow-210s-v1',
+      mode: 'SHADOW_ONLY',
+      status: now < startedAt ? 'SCHEDULED' : 'TRACKING',
+      cutoffSeconds,
+      startedAt,
+      activatedAt: Number(config.activatedAt) || startedAt,
+      activeStrategyChanged: false,
+      basis: 'Recorded fill/open time; net P&L includes recorded fees.',
+      actual: {
+        fills: actualRows.length,
+        resolved: history.length,
+        open: openPositions.length,
+        resolvedWindows: closedWindowCount(history),
+        realizedNetPnl: sumPnl(history),
+      },
+      shadow: {
+        eligibleFills: shadowHistory.length + shadowOpenPositions.length,
+        resolved: shadowHistory.length,
+        open: shadowOpenPositions.length,
+        resolvedWindows: closedWindowCount(shadowHistory),
+        realizedNetPnl: sumPnl(shadowHistory),
+      },
+      lateFills: lateRows.length,
+      lateResolved: lateHistory.length,
+      lateRealizedNetPnl: sumPnl(lateHistory),
+      windowsObserved: actualWindowStarts.size,
+      windowsWithShadowFills: shadowWindowStarts.size,
+      windowsWithoutShadowFills: [...actualWindowStarts].filter((start) => !shadowWindowStarts.has(start)).length,
+      updatedAt: now,
+    };
+  }
+
   snapshot() {
     const now = this.now();
     const account = this.account('5m', now);
@@ -1111,6 +1195,7 @@ class IndependentPriceRecoveryBot extends CalibratedBot {
       currentWindow,
       pendingEntries: [...this.pendingEntries.values()],
       windowTrades: this.windowTrades,
+      shadowCutoffComparison: this.buildShadowCutoffComparison(now),
       websocket: this.websocket,
       ledgerReset: this.ledgerReset,
       capitalAdjustment: this.capitalAdjustment,

@@ -180,6 +180,7 @@ async function main() {
   if (typeof bot.ensureStartingCapital === 'function') {
     bot.ensureStartingCapital(Bot.STARTING_CAPITAL);
   }
+  bot.initializeShadowComparison();
   await bot.flushLedger();
   bot.start();
   const server = startServer(bot, process.env.PORT || 3000);
