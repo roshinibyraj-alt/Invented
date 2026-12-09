@@ -55,7 +55,7 @@ test('root serves the first-triggered-side price-recovery state, health endpoint
   assert.equal((await health.json()).mode, 'PAPER');
   const state = await (await fetch(`${url}/api/state`)).json();
   assert.equal(state.strategy.id, Bot.STRATEGY.id);
-  assert.equal(state.strategy.rungs.length, 3);
+  assert.equal(state.strategy.rungs.length, 6);
   assert.equal(state.strategy.sharesPerEntry, 200);
   assert.equal(state.strategy.oneSidePerWindow, true);
   assert.equal(state.currentWindow.trades.lockedSide, null);
@@ -69,7 +69,7 @@ test('root serves the first-triggered-side price-recovery state, health endpoint
 
   const html = await (await fetch(url)).text();
   assert.match(html, /First-triggered-side recovery ladder/i);
-  assert.match(html, /dip strictly below/);
+  assert.match(html, /ask falls strictly below/);
   assert.match(html, /Entries stay open until market resolution/);
   assert.match(html, /Window closes in/);
   assert.doesNotMatch(html, /150-second cutoff|Entry cutoff|Cutoff in/i);
@@ -107,8 +107,8 @@ test('root serves the first-triggered-side price-recovery state, health endpoint
   assert.match(node('cash').textContent, /\$1,?500\.00/);
   assert.match(node('decision').innerHTML, /Waiting/);
   assert.match(node('positions').innerHTML, /UP/);
-  assert.match(node('positions').innerHTML, /dip-040-recover-048/);
-  assert.match(node('history').innerHTML, /dip-030-recover-040/);
+  assert.match(node('positions').innerHTML, /dip-040-first-055/);
+  assert.match(node('history').innerHTML, /dip-030-first-055/);
 
   bot.status = 'ERROR';
   assert.equal((await fetch(`${url}/api/healthz`)).status, 503);

@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#091019">
-  <title>BTC Price-Recovery Ladder · Paper Bot</title>
+  <title>BTC Two-Step Price-Recovery Ladder · Paper Bot</title>
   <style>
     :root{color-scheme:dark;--bg:#091019;--panel:#111c2a;--panel2:#172438;--line:#263750;--text:#f4f7fb;--muted:#9aabc0;--green:#5fe1ad;--red:#ff8493;--blue:#8cc7ff;--amber:#ffd279;--purple:#c6a5ff;--radius:18px}
     .plan-card{border-top:2px solid var(--green)}.plan-card.exit{border-top-color:var(--blue)}.plan-label{font-size:10px;text-transform:uppercase;letter-spacing:.12em;color:var(--muted)}.plan-main{font-size:16px;font-weight:850;margin:8px 0 5px}.plan-detail{font-size:12px;color:var(--muted);margin:0}
@@ -23,7 +23,7 @@
   <main class="shell">
     <header>
       <div>
-        <h1>First-triggered-side recovery ladder</h1>
+        <h1>Two-step first-triggered-side recovery ladder</h1>
         <p class="sub">BTC 5-minute paper bot · Polymarket best-ask triggers · no live orders</p>
       </div>
       <span class="badge" id="status">CONNECTING</span>
@@ -37,8 +37,8 @@
     <section class="grid two section" aria-label="Entry and exit summary">
       <article class="card plan-card">
         <div class="plan-label">Entry</div>
-        <div class="plan-main">200 shares · all-or-none sweep · max 3 entries on first-triggered side/window</div>
-        <p class="plan-detail">The first side to trigger a recovery locks the window; opposite-side entries are blocked. Rungs: dip below $0.40 → ≥ $0.48; below $0.30 → ≥ $0.40; below $0.20 → ≥ $0.35. Entries stay open until market resolution.</p>
+        <div class="plan-main">200 shares per trigger · up to 6 entries on first-triggered side/window</div>
+        <p class="plan-detail">Each dip below $0.40, $0.30, or $0.20 arms a first 200-share trigger at ≥ $0.55 and a separate 200-share add-on at ≥ $0.70. If all three dips arm, each level can trigger together: 600 shares at either stage. The first side to trigger locks the window; opposite-side entries are blocked. Entries stay open until market resolution.</p>
       </article>
       <article class="card plan-card exit">
         <div class="plan-label">Exit</div>
@@ -58,7 +58,7 @@
     <section class="card section">
       <div class="head">
         <div><h2>Current 5-minute window</h2><p class="sub" id="marketTitle">Waiting for market data</p></div>
-        <div><div class="timer" id="windowTimer">Window close —</div><div class="meta" id="windowEntrySlots">0/3 entry slots used</div><div class="meta" id="sideLock">No side locked; first trigger selects the side.</div></div>
+        <div><div class="timer" id="windowTimer">Window close —</div><div class="meta" id="windowEntrySlots">0/6 entry slots used</div><div class="meta" id="sideLock">No side locked; first trigger selects the side.</div></div>
       </div>
       <div class="quote-grid">
         <div class="quote"><span class="side">UP best ask</span><span class="value up" id="upAsk">—</span><div class="meta" id="upMeta">No fresh book</div></div>
@@ -100,13 +100,13 @@
       <ul>
         <li>The previous fully closed Binance BTCUSDT 5-minute candle gates the window: green allows UP only, red allows DOWN only. If that candle is a doji, the immediately preceding candle direction is inverted; two dojis block both sides.</li>
         <li>Only the allowed side is monitored for recovery. Its first recovery trigger locks the window; the opposite side cannot enter for the rest of the 5-minute window.</li>
-        <li>Each side has three levels: below $0.40 → recover to ≥ $0.48; below $0.30 → ≥ $0.40; below $0.20 → ≥ $0.35.</li>
-        <li>The locked side may take up to three 200-share entries, one per level. A level must dip strictly below its first price before it can arm.</li>
-        <li>After the 500 ms fresh-book check, the bot sweeps visible ask levels at prices up to $0.99 per share. It opens a position only if the full 200 shares are visible and fee-inclusive cash covers them; otherwise zero shares fill.</li>
+        <li>Each side has three dip levels: $0.40, $0.30, and $0.20. A level arms only when its ask falls strictly below that value. Each armed level has two triggers: 200 shares at ≥ $0.55 and another 200 shares at ≥ $0.70.</li>
+        <li>All eligible dip levels may trigger together. If all three levels are armed, that is 600 shares at the first stage and up to another 600 shares at the add-on stage. The first trigger locks the window to that side.</li>
+        <li>After the 500 ms fresh-book check, each order sweeps remaining visible ask depth at prices up to $0.99 per share. Each 200-share order fills all-or-none only when remaining depth and fee-inclusive cash cover it; otherwise zero shares fill.</li>
         <li>Entry signals remain eligible throughout the full 5-minute market window. A pending 500 ms book check is cancelled at market close; open positions remain through official market resolution.</li>
         <li>The sweep never pays above $0.99 per share. If the full 200 shares cannot fill at or below that cap, zero shares fill.</li>
       </ul>
-      <div class="decision"><b>First recovery trigger locks one side; at most 3 entries on that side per window.</b> Opposite-side entries are blocked until the next window. This is a paper experiment, not a claim that a recovery predicts the winning outcome.</div>
+      <div class="decision"><b>First recovery trigger locks one side; at most 6 entries on that side per window.</b> Opposite-side entries are blocked until the next window. This is a paper experiment, not a claim that a recovery predicts the winning outcome.</div>
     </section>
     <footer>Paper only. This simulation uses visible order-book depth and reported market fees; fills, costs, and outcome-resolution timing may differ from real execution.</footer>
   </main>
@@ -131,7 +131,8 @@
         const low = s.lowestAsk == null ? 'no qualifying dip seen' : `lowest observed ${priceFmt(s.lowestAsk)}`;
         const filled = s.filledShares ? ` · ${Number(s.filledShares).toFixed(2)} shares filled` : '';
         const reason = s.reason || 'Waiting for the dip';
-        return `<div class="rung"><div><div class="name">Dip &lt; ${priceFmt(r.dipBelow)} → recover ≥ ${priceFmt(r.triggerAtOrAbove)}</div><div class="desc">${r.shares} shares · ${safe(low)}${safe(filled)}</div></div><div class="state ${cls}">${safe(status.replaceAll('_',' '))}</div><div class="detail">${safe(reason)} · current ask ${priceFmt(quote?.bestAsk)}</div></div>`;
+        const stage = r.stage === 'ADD_ON' ? 'add-on' : 'first';
+        return `<div class="rung"><div><div class="name">${stage} · dip &lt; ${priceFmt(r.dipBelow)} → trigger ≥ ${priceFmt(r.triggerAtOrAbove)}</div><div class="desc">${r.shares} shares · ${safe(low)}${safe(filled)}</div></div><div class="state ${cls}">${safe(status.replaceAll('_',' '))}</div><div class="detail">${safe(reason)} · current ask ${priceFmt(quote?.bestAsk)}</div></div>`;
       }).join('');
     }
     function render(state) {
@@ -159,7 +160,7 @@
       const pendingCount = w
         ? (state.pendingEntries || []).filter(entry => Number(entry.windowStart) === Number(w.start)).length
         : 0;
-      const maxEntries = Number(state.strategy?.maxEntriesPerWindow) || 3;
+      const maxEntries = Number(state.strategy?.maxEntriesPerWindow) || 6;
       const slotsUsed = (Number(windowState?.entries) || 0) + pendingCount;
       $('windowEntrySlots').textContent = `${Math.min(slotsUsed, maxEntries)}/${maxEntries} entry slots used${pendingCount ? ` · ${pendingCount} pending` : ''}`;
       const up = w?.quotes?.UP, down = w?.quotes?.DOWN;

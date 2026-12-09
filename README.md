@@ -1,17 +1,16 @@
-# BTC 5-minute opposite-side wick paper bot
+# BTC 5-minute two-step price-recovery paper bot
 
-The active production entrypoint is `WickReclaimBot`, with a live paper dashboard at `/`. The bot does not place real orders.
+The production entrypoint is the independent UP/DOWN recovery bot. The service is paper-only and never submits live orders.
 
 ## Active paper strategy
 
-- Binance BTCUSDT live trades form the current 5-minute candle; three completed, contiguous Binance 5-minute candles provide recent trend and swing context.
-- A lower wick is measured from the lower body edge to the candle low; an upper wick is measured from the high to the upper body edge. A measured wick plus a live snapback can signal a side; the candle can be red or green and color is not a gate.
-- With-bias setups use a smaller wick/reclaim threshold. Countertrend or range setups must sweep the prior three-candle swing and reclaim more of the wick. Stale, incomplete or misaligned data produces no signal.
-- Capture the first confirmed wick signal for each five-minute window, then target the opposite Polymarket outcome. Keep that signal saved while waiting for the opposite side's fresh ask to be strictly below **$0.50**; it expires at the window close. Each entry requests **100 shares**; fills depend on available cash, fee schedule, visible depth, and 500 ms post-trigger latency.
-- An opposite wick is informational only; it never sells or reverses an open position. Positions settle at the official market result.
-- Open-position rows show entry price/time and the latest bid mark/time. Closed trades show entry price/time and the effective exit price/time.
-- The active fee schedule is charged on buys and sales. There is no profit rollover, compounding, or martingale sizing.
-- The previous rotating-box ledger is archived before the strategy switch; the new paper ledger starts at **$1,500** and persists its reset marker across restarts.
+- The previous fully closed Binance BTCUSDT 5-minute candle gates the window: green allows UP only, red allows DOWN only; a doji inverts the immediately preceding candle, and two consecutive dojis block both sides.
+- The first qualifying recovery trigger locks the window to that side. The opposite side cannot enter until the next 5-minute window.
+- A side's $0.40, $0.30, and $0.20 dip levels each arm independently after the ask falls strictly below the level.
+- Each armed dip level has two separate 200-share entries: a first trigger at or above $0.55, and an add-on at or above $0.70. If all three levels are armed, they can trigger together for 600 shares at each stage.
+- The window allows up to six 200-share entries on the locked side. Each order is all-or-none, waits 500 ms for a fresh book, shares visible depth with other simultaneous paper fills, respects the $0.99 ask ceiling, and charges the venue fee schedule.
+- Positions remain open until the official market resolution. The candle gate, one-side lock, $0.99 ceiling, and paper-only mode are unchanged.
+- The old paper ledger is archived; the new ledger starts at **$1,500** with empty trade history, no positions, and a persistent reset marker.
 
 This is an experimental heuristic, not a forecast or evidence of profitability. Paper fills cannot reproduce queue position or market impact.
 

@@ -1,5 +1,5 @@
 {
-  "name": "invented-btc-rotating-box-paper-bot",
+  "name": "invented-btc5m-price-recovery-paper-bot",
   "version": "4.0.0",
   "private": true,
   "description": "BTC 5m paper bot that locks each window to the first triggered recovery side and uses visible-depth fills.",

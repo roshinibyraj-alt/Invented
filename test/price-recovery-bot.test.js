@@ -121,7 +121,7 @@ test('window total stays pending when an open entry cannot be valued', () => {
   assert.equal(window.status, 'PENDING_RESOLUTION');
 });
 
-test('first recovery trigger locks one side while allowing three entries on that side', () => {
+test('first trigger locks one side; all dip levels can add at the $0.70 stage', () => {
   const t = setup();
   let now = t.start + 5_000;
   t.setNow(now);
@@ -129,24 +129,23 @@ test('first recovery trigger locks one side while allowing three entries on that
   t.consider();
   const state = t.bot.windowState(t.start);
   for (const side of ['UP', 'DOWN']) {
-    assert.equal(state.sides[side].rungs[RUNGS[0].key].armed, true);
-    assert.equal(state.sides[side].rungs[RUNGS[1].key].armed, true);
-    assert.equal(state.sides[side].rungs[RUNGS[2].key].armed, true);
+    for (const rung of RUNGS) assert.equal(state.sides[side].rungs[rung.key].armed, true);
   }
 
   now += 1_000;
   t.setNow(now);
-  t.setQuotes(0.48, 0.48, now);
+  t.setQuotes(0.55, 0.55, now);
   t.consider();
   assert.equal(t.bot.accounts['5m'].positions.length, 0);
   assert.equal(state.lockedSide, 'UP');
   assert.equal(t.bot.pendingEntries.size, 3);
+  assert.ok([...t.bot.pendingEntries.values()].every((entry) => entry.rungKey.includes('first-055')));
   assert.ok([...t.bot.pendingEntries.values()].every((entry) => entry.side === 'UP'));
   assert.equal(state.entries + t.bot.pendingEntryCount(t.start), 3);
 
   now += 501;
   t.setNow(now);
-  t.setQuotes(0.50, 0.50, now);
+  t.setQuotes(0.56, 0.56, now);
   t.consider();
   assert.equal(t.bot.accounts['5m'].positions.length, 3);
   assert.equal(state.entries, 3);
@@ -164,14 +163,73 @@ test('first recovery trigger locks one side while allowing three entries on that
   t.consider();
   now += 1_000;
   t.setNow(now);
-  t.setQuotes(0.50, 0.50, now);
+  t.setQuotes(0.70, 0.70, now);
   t.consider();
-  assert.equal(t.bot.accounts['5m'].positions.length, 3);
-  assert.equal(state.entries, 3);
+  assert.equal(t.bot.pendingEntries.size, 3);
+  assert.ok([...t.bot.pendingEntries.values()].every((entry) => entry.rungKey.includes('add-070')));
+  now += 501;
+  t.setNow(now);
+  t.setQuotes(0.71, 0.71, now);
+  t.consider();
+  assert.equal(t.bot.accounts['5m'].positions.length, 6);
+  assert.equal(state.entries, 6);
+  assert.equal(t.bot.accounts['5m'].positions.reduce((sum, p) => sum + p.shares, 0), 1200);
   assert.equal(t.bot.pendingEntries.size, 0);
   for (const rung of RUNGS) {
     assert.equal(state.sides.DOWN.rungs[rung.key].status, 'SIDE_LOCKED');
   }
+});
+
+test('simultaneous 200-share triggers consume shared visible depth without double-counting', () => {
+  const t = setup();
+  let now = t.start + 5_000;
+  t.setNow(now);
+  t.setQuotes(0.19, 0.19, now, 500);
+  t.consider();
+
+  now += 1_000;
+  t.setNow(now);
+  t.setQuotes(0.55, 0.55, now, 500);
+  t.consider();
+  assert.equal(t.bot.pendingEntries.size, 3);
+
+  now += 501;
+  t.setNow(now);
+  t.setQuotes(0.56, 0.56, now, 500);
+  t.consider();
+
+  const positions = t.bot.accounts['5m'].positions;
+  const rungStates = RUNGS.slice(0, 3).map((rung) => t.bot.windowState(t.start).sides.UP.rungs[rung.key]);
+  assert.equal(positions.length, 2);
+  assert.equal(positions.reduce((sum, position) => sum + position.shares, 0), 400);
+  assert.equal(t.bot.windowState(t.start).entries, 2);
+  assert.equal(rungStates.filter((rung) => rung.status === 'BLOCKED').length, 1);
+  assert.equal(rungStates.filter((rung) => rung.status === 'FILLED').length, 2);
+  assert.equal(rungStates.find((rung) => rung.status === 'BLOCKED').lastSweep.visibleShares, 100);
+});
+
+test('a jump to $0.70 can queue both triggers for all armed dip levels together', () => {
+  const t = setup();
+  let now = t.start + 5_000;
+  t.setNow(now);
+  t.setQuotes(0.19, 0.19, now, 2_000);
+  t.consider();
+
+  now += 1_000;
+  t.setNow(now);
+  t.setQuotes(0.70, 0.70, now, 2_000);
+  t.consider();
+  assert.equal(t.bot.pendingEntries.size, 6);
+  assert.equal(t.bot.windowState(t.start).lockedSide, 'UP');
+  assert.equal(t.bot.windowState(t.start).entries + t.bot.pendingEntryCount(t.start), 6);
+
+  now += 501;
+  t.setNow(now);
+  t.setQuotes(0.71, 0.71, now, 2_000);
+  t.consider();
+  assert.equal(t.bot.accounts['5m'].positions.length, 6);
+  assert.equal(t.bot.accounts['5m'].positions.reduce((sum, position) => sum + position.shares, 0), 1200);
+  assert.equal(t.bot.windowState(t.start).entries, 6);
 });
 
 test('closed-candle gate arms only the permitted side and stays fixed for the window', () => {
@@ -201,7 +259,7 @@ test('closed-candle gate arms only the permitted side and stays fixed for the wi
   });
   now += 1_000;
   t.setNow(now);
-  t.setQuotes(0.48, 0.48, now);
+  t.setQuotes(0.55, 0.55, now);
   t.consider();
   assert.equal(state.lockedSide, 'UP');
   assert.equal(state.entriesBySide.DOWN, 0);
@@ -237,7 +295,7 @@ test('first trigger wins by quote timestamp, with UP as the same-timestamp tie-b
 
   now += 1_000;
   t.setNow(now);
-  t.setQuotes(0.48, 0.48, now);
+  t.setQuotes(0.55, 0.55, now);
   t.bot.records['5m'].quotes.DOWN.updatedAt = now - 1;
   t.bot.records['5m'].quotes.DOWN.exchangeAt = now - 1;
   t.consider();
@@ -254,7 +312,7 @@ test('first trigger wins by quote timestamp, with UP as the same-timestamp tie-b
   tied.consider();
   now += 1_000;
   tied.setNow(now);
-  tied.setQuotes(0.48, 0.48, now);
+  tied.setQuotes(0.55, 0.55, now);
   tied.consider();
   assert.equal(tied.bot.windowState(tied.start).lockedSide, 'UP');
 });
@@ -268,13 +326,13 @@ test('side lock survives a failed fill and blocks the opposite side for the wind
 
   now += 1_000;
   t.setNow(now);
-  t.setQuotes(0.48, 0.70, now, 25);
+  t.setQuotes(0.55, 0.70, now, 25);
   t.consider();
   assert.equal(t.bot.windowState(t.start).lockedSide, 'UP');
 
   now += 501;
   t.setNow(now);
-  t.setQuotes(0.49, 0.70, now, 25);
+  t.setQuotes(0.56, 0.70, now, 25);
   t.consider();
   assert.equal(t.bot.accounts['5m'].positions.length, 0);
   assert.equal(t.bot.windowState(t.start).sides.UP.rungs[RUNGS[0].key].status, 'BLOCKED');
@@ -337,7 +395,7 @@ test('strict dip boundaries do not arm, and recovery thresholds are inclusive', 
 
   now += 1_000;
   t.setNow(now);
-  t.setQuotes(0.48, 0.19, now);
+  t.setQuotes(0.55, 0.19, now);
   t.consider();
   assert.equal(t.bot.pendingEntries.has(`${t.start}:UP:${RUNGS[0].key}`), true);
 });
@@ -350,11 +408,11 @@ test('insufficient visible depth rejects the entire 200-share entry with no cash
   t.consider();
   now += 1_000;
   t.setNow(now);
-  t.setQuotes(0.48, 0.70, now, 25);
+  t.setQuotes(0.55, 0.70, now, 25);
   t.consider();
   now += 501;
   t.setNow(now);
-  t.setQuotes(0.49, 0.70, now, 25);
+  t.setQuotes(0.56, 0.70, now, 25);
   t.consider();
   const account = t.bot.accounts['5m'];
   const rung = t.bot.windowState(t.start).sides.UP.rungs[RUNGS[0].key];
@@ -379,13 +437,13 @@ test('all-or-none sweep crosses ask levels up to $0.99 for the full 200 shares',
   t.consider();
   now += 1_000;
   t.setNow(now);
-  t.setQuotes(0.48, 0.70, now);
+  t.setQuotes(0.55, 0.70, now);
   t.consider();
   now += 501;
   t.setNow(now);
-  t.setQuotes(0.50, 0.70, now, 100);
+  t.setQuotes(0.56, 0.70, now, 100);
   t.bot.records['5m'].quotes.UP.asks = [
-    { price: 0.50, size: 100 },
+    { price: 0.56, size: 100 },
     { price: 0.90, size: 100 },
     { price: 0.995, size: 1000 },
   ];
@@ -394,9 +452,9 @@ test('all-or-none sweep crosses ask levels up to $0.99 for the full 200 shares',
   const position = t.bot.accounts['5m'].positions[0];
   assert.equal(position.shares, 200);
   assert.equal(position.initialShares, 200);
-  assert.equal(position.entryPrice, 0.70);
+  assert.equal(position.entryPrice, 0.73);
   assert.deepEqual(position.fills.map(({ price, shares }) => ({ price, shares })), [
-    { price: 0.50, shares: 100 },
+    { price: 0.56, shares: 100 },
     { price: 0.90, shares: 100 },
   ]);
   const rung = t.bot.windowState(t.start).sides.UP.rungs[RUNGS[0].key];
@@ -414,13 +472,13 @@ test('integer micro-share accounting fills full size despite distributed fractio
   t.consider();
   now += 1_000;
   t.setNow(now);
-  t.setQuotes(0.48, 0.70, now);
+  t.setQuotes(0.55, 0.70, now);
   t.consider();
   now += 501;
   t.setNow(now);
-  t.setQuotes(0.48, 0.70, now);
+  t.setQuotes(0.56, 0.70, now);
   t.bot.records['5m'].quotes.UP.asks = Array.from({ length: 52 }, (_, i) => ({
-    price: Number((0.48 + i * 0.01).toFixed(2)),
+    price: Number((0.56 + i * 0.008).toFixed(3)),
     size: 3.846154,
   }));
   t.consider();
@@ -443,11 +501,11 @@ test('asks above the $0.99 ceiling cannot make up for insufficient eligible dept
   t.consider();
   now += 1_000;
   t.setNow(now);
-  t.setQuotes(0.48, 0.70, now);
+  t.setQuotes(0.55, 0.70, now);
   t.consider();
   now += 501;
   t.setNow(now);
-  t.setQuotes(0.48, 0.70, now);
+  t.setQuotes(0.56, 0.70, now);
   t.bot.records['5m'].quotes.UP.asks = [
     { price: 0.99, size: 199 },
     { price: 0.995, size: 1000 },
@@ -473,13 +531,13 @@ test('entries remain eligible after the former 150-second mark until the window 
   t.consider();
   now += 1_000;
   t.setNow(now);
-  t.setQuotes(0.48, 0.70, now);
+  t.setQuotes(0.55, 0.70, now);
   t.consider();
   assert.equal(t.bot.pendingEntries.size, 1);
 
   now += 501;
   t.setNow(now);
-  t.setQuotes(0.49, 0.70, now);
+  t.setQuotes(0.56, 0.70, now);
   t.consider();
   assert.equal(t.bot.pendingEntries.size, 0);
   assert.equal(t.bot.accounts['5m'].positions.length, 1);
@@ -503,7 +561,7 @@ test('an upgraded current window clears old cutoff markers and resumes armed run
   });
   const now = t.start + 200_000;
   t.setNow(now);
-  t.setQuotes(0.48, 0.70, now);
+  t.setQuotes(0.55, 0.70, now);
   t.consider();
 
   assert.equal(Object.hasOwn(state, 'cutoffAt'), false);
@@ -521,13 +579,13 @@ test('pending entry is cancelled at the 5-minute window end and cannot fill afte
   t.consider();
   now += 1;
   t.setNow(now);
-  t.setQuotes(0.48, 0.70, now);
+  t.setQuotes(0.55, 0.70, now);
   t.consider();
   assert.equal(t.bot.pendingEntries.size, 1);
 
   now = t.market.end;
   t.setNow(now);
-  t.setQuotes(0.49, 0.70, now);
+  t.setQuotes(0.56, 0.70, now);
   t.consider();
   assert.equal(t.bot.pendingEntries.size, 0);
   assert.equal(t.bot.accounts['5m'].positions.length, 0);
@@ -555,7 +613,7 @@ test('WebSocket book and price-change messages drive arm and recovery states', (
     event_type: 'price_change', timestamp: now, asset_id: up,
     price_changes: [
       { asset_id: up, side: 'SELL', price: '0.39', size: '0' },
-      { asset_id: up, side: 'SELL', price: '0.48', size: '1000' },
+      { asset_id: up, side: 'SELL', price: '0.55', size: '1000' },
     ],
   });
   assert.equal(t.bot.pendingEntries.has(`${t.start}:UP:${RUNGS[0].key}`), true);

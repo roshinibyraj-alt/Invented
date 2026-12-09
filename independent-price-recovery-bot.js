@@ -9,7 +9,7 @@ const SIDES = ['UP', 'DOWN'];
 const EPSILON = 1e-8;
 const SHARE_SCALE = 1_000_000;
 const SHARE_SCALE_EPSILON = 1e-8;
-const RESET_REQUEST_ID = 'btc5m-independent-price-recovery-reset-20261206-v1';
+const RESET_REQUEST_ID = 'btc5m-independent-price-recovery-reset-20261209-v2';
 const MAX_EVENT_AGE_MS = 5000;
 
 function normalizeTimestamp(value, fallback = null) {
@@ -183,6 +183,7 @@ class IndependentPriceRecoveryBot extends CalibratedBot {
     this.WebSocketImpl = options.WebSocketImpl || globalThis.WebSocket;
     this.windowTrades = {};
     this.pendingEntries = new Map();
+    this.sweepDepthByQuote = new Map();
     this.ledgerReset = null;
     this.historyResetRequestId = null;
     this.tokenRefs = new Map();
@@ -444,6 +445,7 @@ class IndependentPriceRecoveryBot extends CalibratedBot {
   }
 
   consider(timeframe, now) {
+    this.sweepDepthByQuote.clear();
     this.expirePendingEntries(now);
     const record = this.records[timeframe];
     const market = record?.market;
@@ -654,8 +656,11 @@ class IndependentPriceRecoveryBot extends CalibratedBot {
       return;
     }
 
+    const bookKey = `${market.start}:${side}:${q.updatedAt}:${q.exchangeAt}`;
+    const availableAsks = this.sweepDepthByQuote.get(bookKey)
+      || q.asks.map((level) => ({ price: Number(level.price), size: Number(level.size) }));
     const plan = planAllOrNonePurchase({
-      asks: q.asks,
+      asks: availableAsks,
       cash: account.cash,
       maxPrice: STRATEGY.maxEntryPrice,
       requestedShares: rung.shares,
@@ -708,6 +713,7 @@ class IndependentPriceRecoveryBot extends CalibratedBot {
       windowStart: market.start,
       windowEnd: market.end,
       rungKey: rung.key,
+      triggerStage: rung.stage,
       dipBelow: rung.dipBelow,
       triggerAtOrAbove: rung.triggerAtOrAbove,
       triggerAsk: pending.triggerAsk,
@@ -725,10 +731,24 @@ class IndependentPriceRecoveryBot extends CalibratedBot {
       openedAt: now,
       mark: null,
       status: 'OPEN',
-      entryReason: `${side} ask dipped below $${rung.dipBelow.toFixed(2)} then recovered to $${pending.triggerAsk.toFixed(3)} (trigger ≥ $${rung.triggerAtOrAbove.toFixed(2)}); all ${rung.shares} shares swept across visible asks up to $${STRATEGY.maxEntryPrice.toFixed(2)} after ${STRATEGY.submissionLatencyMs} ms.`,
+      entryReason: `${side} ask dipped below $${rung.dipBelow.toFixed(2)} then recovered to $${pending.triggerAsk.toFixed(3)} (${rung.stage === 'ADD_ON' ? 'add-on' : 'first'} trigger ≥ $${rung.triggerAtOrAbove.toFixed(2)}); all ${rung.shares} shares swept across remaining visible asks up to $${STRATEGY.maxEntryPrice.toFixed(2)} after ${STRATEGY.submissionLatencyMs} ms.`,
       fillModel: 'POST_LATENCY_TAKER_IOC_VISIBLE_DEPTH_ALL_OR_NONE_MAX_099',
     };
     account.cash -= plan.cost + plan.entryFees;
+    const residualAsks = availableAsks.map((level) => ({
+      price: Number(level.price),
+      size: Number(level.size),
+    }));
+    for (const fill of plan.fills) {
+      let remaining = Number(fill.shares);
+      for (const level of residualAsks) {
+        if (Math.abs(level.price - Number(fill.price)) > 1e-12 || remaining <= 0) continue;
+        const used = Math.min(level.size, remaining);
+        level.size -= used;
+        remaining -= used;
+      }
+    }
+    this.sweepDepthByQuote.set(bookKey, residualAsks.filter((level) => level.size > EPSILON));
     position.mark = this.mark(position, q, now);
     account.positions.unshift(position);
 
@@ -936,9 +956,9 @@ class IndependentPriceRecoveryBot extends CalibratedBot {
       archivedClosed: previous?.history?.length || 0,
       archivedOpen: previous?.positions?.length || 0,
       previousCash: previous?.cash ?? null,
-      reason: 'User requested a new independent UP/DOWN recovery strategy and reset paper history.',
+      reason: 'User requested a two-trigger-per-dip independent UP/DOWN recovery strategy and reset paper history.',
     };
-    this.log('Archived the prior paper history and started a fresh $1,500 independent price-recovery ledger.');
+    this.log('Archived the prior paper history and started a fresh $1,500 two-step price-recovery ledger.');
     this.dirty = true;
   }
 

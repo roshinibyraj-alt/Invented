@@ -28,6 +28,9 @@ test('paper startup banner matches full-window entries and the $0.99 ask ceiling
   assert.match(source, /green allows UP only, red allows DOWN only/);
   assert.match(source, /doji inverts the immediately previous candle direction/i);
   assert.match(source, /first recovery trigger locks the window/);
+  assert.match(source, /first trigger at >=\s*\$0\.55 and a separate 200-share add-on at >=\s*\$0\.70/i);
+  assert.match(source, /up to six entries on the locked side per window/i);
+  assert.match(source, /shared fresh visible ask depth/i);
   assert.match(source, /Entries remain eligible until window close/);
   assert.match(source, /\$0\.99 maximum ask/);
   assert.doesNotMatch(source, /No new fills at or after 150 seconds/);
@@ -144,4 +147,42 @@ test('price-recovery deployment archives the old wick ledger and resets to $1,50
   assert.equal(archived, 1);
   assert.equal(restarted.accounts['5m'].cash, 1500);
   assert.equal(restarted.ledgerReset.requestId, Bot.RESET_REQUEST_ID);
+});
+
+test('two-step recovery update archives the old recovery ledger and resets to $1,500', async () => {
+  const Bot = require('../independent-price-recovery-bot');
+  let archivedLedger = null;
+  let saved = null;
+  const bot = new Bot({ now: () => 1_800_000_000_100, marketData: {} });
+  bot.ledgerStore = {
+    async archive(ledger) { archivedLedger = structuredClone(ledger); return '/data/old-ledger.archive.json'; },
+    async save(ledger) { saved = structuredClone(ledger); },
+  };
+  const oldLedger = {
+    strategyId: 'invented-btc5m-independent-price-recovery-ladder-v1',
+    historyResetRequestId: 'btc5m-independent-price-recovery-reset-20261206-v1',
+    accounts: {
+      '5m': {
+        initialCapital: 1500,
+        cash: 8324.28,
+        positions: [],
+        history: Array.from({ length: 100 }, (_, index) => ({ id: `closed-${index}` })),
+        equityCurve: [{ at: 1, equity: 8324.28 }],
+      },
+    },
+    windowTrades: { '123': { entries: 2 } },
+  };
+
+  assert.equal(await restoreOrResetLedger(bot, oldLedger, Bot.STRATEGY.id), 'reset');
+  assert.equal(archivedLedger.accounts['5m'].history.length, 100);
+  assert.equal(saved.accounts['5m'].initialCapital, 1500);
+  assert.equal(saved.accounts['5m'].cash, 1500);
+  assert.deepEqual(saved.accounts['5m'].positions, []);
+  assert.deepEqual(saved.accounts['5m'].history, []);
+  assert.deepEqual(saved.accounts['5m'].equityCurve, []);
+  assert.deepEqual(saved.windowTrades, {});
+  assert.equal(saved.ledgerReset.archivedClosed, 100);
+  assert.equal(saved.ledgerReset.archivedOpen, 0);
+  assert.equal(saved.ledgerReset.archiveFile, 'old-ledger.archive.json');
+  assert.equal(saved.historyResetRequestId, Bot.RESET_REQUEST_ID);
 });
