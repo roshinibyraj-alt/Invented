@@ -45,6 +45,10 @@ test('root serves the first-triggered-side price-recovery state, health endpoint
     entryPrice: 0.30, openedAt: 1_699_999_980_000,
     exitPrice: 1, closedAt: 1_699_999_995_000, pnl: 68, fees: 1,
   }];
+  bot.accounts['5m'].equityCurve = [
+    { at: 1_699_999_990_000, equity: 1498 },
+    { at: 1_700_000_000_000, equity: 1523 },
+  ];
   const server = startServer(bot, 0);
   await new Promise(resolve => server.once('listening', resolve));
   t.after(() => new Promise(resolve => server.close(resolve)));
@@ -78,10 +82,12 @@ test('root serves the first-triggered-side price-recovery state, health endpoint
   assert.match(html, /UP ladder/);
   assert.match(html, /DOWN ladder/);
   assert.match(html, /First recovery trigger locks one side/i);
+  assert.ok(html.indexOf('<h2>Current 5-minute window</h2>') < html.indexOf('<h2>Equity curve</h2>'));
+  assert.ok(html.indexOf('<h2>Equity curve</h2>') < html.indexOf('<h2>Open positions</h2>'));
   assert.ok(html.indexOf('<h2>Open positions</h2>') < html.indexOf('<div class="plan-label">Entry</div>'));
   assert.ok(html.indexOf('<h2>Open positions</h2>') < html.indexOf('aria-label="Paper account"'));
-  assert.ok(html.indexOf('<div class="plan-label">Entry</div>') < html.indexOf('<h2>Current 5-minute window</h2>'));
-  assert.ok(html.indexOf('<div class="plan-label">Exit</div>') < html.indexOf('<h2>Current 5-minute window</h2>'));
+  assert.match(html, /id="equityChart"/);
+  assert.match(html, /id="equityLine"/);
   assert.ok(html.indexOf('<h2>How it trades</h2>') > html.indexOf('<h2>Bot events</h2>'));
   assert.match(html, /Hold each fill to market resolution/);
   assert.match(html, /Binance BTCUSDT 5-minute candle/i);
@@ -91,7 +97,7 @@ test('root serves the first-triggered-side price-recovery state, health endpoint
   const node = id => {
     if (!nodes.has(id)) nodes.set(id, {
       innerHTML: '', textContent: '', style: {}, clientWidth: 390,
-      value: '', setAttribute() {}, addEventListener() {},
+      value: '', setAttribute(name, value) { this[name] = value; }, addEventListener() {},
     });
     return nodes.get(id);
   };
@@ -109,6 +115,9 @@ test('root serves the first-triggered-side price-recovery state, health endpoint
   assert.match(node('positions').innerHTML, /UP/);
   assert.match(node('positions').innerHTML, /dip-040-first-055/);
   assert.match(node('history').innerHTML, /dip-030-first-055/);
+  assert.equal(node('equityChart').hidden, false);
+  assert.match(node('equityLine').d, /^M/);
+  assert.match(node('equityCurveNote').textContent, /2 saved samples/);
 
   bot.status = 'ERROR';
   assert.equal((await fetch(`${url}/api/healthz`)).status, 503);

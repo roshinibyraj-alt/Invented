@@ -176,11 +176,14 @@ async function main() {
   const bot = new Bot({ ledgerStore });
   const savedLedger = ledgerStore?.load() || PaperLedgerStore.decodeBootstrap(process.env.PAPER_LEDGER_BOOTSTRAP);
   await restoreOrResetLedger(bot, savedLedger, Bot.STRATEGY.id);
+  if (typeof bot.ensureStartingCapital === 'function') {
+    bot.ensureStartingCapital(Bot.STARTING_CAPITAL);
+  }
   await bot.flushLedger();
   bot.start();
   const server = startServer(bot, process.env.PORT || 3000);
 
-  console.log('MODE: PAPER ONLY -- Binance BTCUSDT closed 5-minute candle gates entries: green allows UP only, red allows DOWN only; a doji inverts the immediately previous candle direction, and two dojis block both sides. On the allowed side, the first recovery trigger locks the window. Each dip below $0.40/$0.30/$0.20 arms a 200-share first trigger at >= $0.55 and a separate 200-share add-on at >= $0.70. All armed triggers may fire together, up to six entries on the locked side per window. Entries remain eligible until window close; fills use 500 ms latency, shared fresh visible ask depth, the $0.99 maximum ask, exact all-or-none sizing, official fees, and cash limits. Positions hold to resolution. No live execution.');
+  console.log('MODE: PAPER ONLY -- demo capital $5,000. Binance BTCUSDT closed 5-minute candle gates entries: green allows UP only, red allows DOWN only; a doji inverts the immediately previous candle direction, and two dojis block both sides. On the allowed side, the first recovery trigger locks the window. Each dip below $0.40/$0.30/$0.20 arms a 200-share first trigger at >= $0.55 and a separate 200-share add-on at >= $0.70. All armed triggers may fire together, up to six entries on the locked side per window. Entries remain eligible until window close; fills use 500 ms latency, shared fresh visible ask depth, the $0.99 maximum ask, exact all-or-none sizing, official fees, and cash limits. Positions hold to resolution. No live execution.');
 
   let stopping = false;
   const shutdown = async () => {

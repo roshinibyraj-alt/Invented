@@ -10,6 +10,8 @@ const EPSILON = 1e-8;
 const SHARE_SCALE = 1_000_000;
 const SHARE_SCALE_EPSILON = 1e-8;
 const RESET_REQUEST_ID = 'btc5m-independent-price-recovery-reset-20261209-v2';
+const STARTING_CAPITAL = 5000;
+const CAPITAL_ADJUSTMENT_ID = 'btc5m-demo-capital-5000-adjustment-20261209-v1';
 const MAX_EVENT_AGE_MS = 5000;
 
 function normalizeTimestamp(value, fallback = null) {
@@ -185,6 +187,7 @@ class IndependentPriceRecoveryBot extends CalibratedBot {
     this.pendingEntries = new Map();
     this.sweepDepthByQuote = new Map();
     this.ledgerReset = null;
+    this.capitalAdjustment = null;
     this.historyResetRequestId = null;
     this.tokenRefs = new Map();
     this.streamBooks = Object.fromEntries(SIDES.map((side) => [side, { bids: [], asks: [] }]));
@@ -940,26 +943,53 @@ class IndependentPriceRecoveryBot extends CalibratedBot {
   resetPaperHistory(savedLedger, archiveFile, requestId = RESET_REQUEST_ID) {
     const previous = savedLedger?.accounts?.['5m'];
     this.accounts = {
-      '5m': { initialCapital: 1500, cash: 1500, positions: [], history: [], equityCurve: [] },
+      '5m': { initialCapital: STARTING_CAPITAL, cash: STARTING_CAPITAL, positions: [], history: [], equityCurve: [] },
     };
     this.events = [];
     this.windowTrades = {};
     this.pendingEntries.clear();
+    this.capitalAdjustment = null;
     this.historyResetRequestId = requestId;
     this.ledgerReset = {
       requestId,
       at: this.now(),
       fromStrategyId: savedLedger?.strategyId || savedLedger?.snapshot?.strategy?.id || null,
       toStrategyId: STRATEGY.id,
-      initialCapital: 1500,
+      initialCapital: STARTING_CAPITAL,
       archiveFile: archiveFile ? require('node:path').basename(archiveFile) : null,
       archivedClosed: previous?.history?.length || 0,
       archivedOpen: previous?.positions?.length || 0,
       previousCash: previous?.cash ?? null,
-      reason: 'User requested a two-trigger-per-dip independent UP/DOWN recovery strategy and reset paper history.',
+      reason: 'User requested a two-trigger-per-dip independent UP/DOWN recovery strategy, a fresh $5,000 paper balance, and reset history.',
     };
-    this.log('Archived the prior paper history and started a fresh $1,500 two-step price-recovery ledger.');
+    this.log('Archived the prior paper history and started a fresh $5,000 two-step price-recovery ledger.');
     this.dirty = true;
+  }
+
+  ensureStartingCapital(target = STARTING_CAPITAL) {
+    const account = this.accounts['5m'];
+    if (!account || this.capitalAdjustment?.id === CAPITAL_ADJUSTMENT_ID) return false;
+    const current = Number(account.initialCapital);
+    if (!Number.isFinite(current) || current >= target) return false;
+    const amountAdded = target - current;
+    account.initialCapital = target;
+    account.cash = Number(account.cash) + amountAdded;
+    this.capitalAdjustment = {
+      id: CAPITAL_ADJUSTMENT_ID,
+      at: this.now(),
+      previousInitialCapital: current,
+      newInitialCapital: target,
+      amountAdded,
+      preservedClosedTrades: account.history.length,
+      preservedOpenPositions: account.positions.length,
+    };
+    if (this.ledgerReset?.requestId === RESET_REQUEST_ID) {
+      this.ledgerReset.initialCapital = target;
+      this.ledgerReset.capitalAdjustmentId = CAPITAL_ADJUSTMENT_ID;
+    }
+    this.log(`Demo capital increased from $${current.toFixed(2)} to $${target.toFixed(2)}; existing history and positions were preserved.`);
+    this.dirty = true;
+    return true;
   }
 
   restoreLedger(saved) {
@@ -976,6 +1006,7 @@ class IndependentPriceRecoveryBot extends CalibratedBot {
     this.events = saved.events || [];
     this.windowTrades = saved.windowTrades || {};
     this.ledgerReset = saved.ledgerReset || null;
+    this.capitalAdjustment = saved.capitalAdjustment || null;
     this.historyResetRequestId = saved.historyResetRequestId || null;
     this.pendingEntries.clear();
     for (const state of Object.values(this.windowTrades)) {
@@ -999,6 +1030,7 @@ class IndependentPriceRecoveryBot extends CalibratedBot {
       events: this.events,
       windowTrades: this.windowTrades,
       ledgerReset: this.ledgerReset,
+      capitalAdjustment: this.capitalAdjustment,
       historyResetRequestId: this.historyResetRequestId,
       savedAt: this.now(),
     });
@@ -1128,6 +1160,7 @@ class IndependentPriceRecoveryBot extends CalibratedBot {
       websocket: this.websocket,
       btcCandleFeed: this.candleFeed?.snapshot?.() || null,
       ledgerReset: this.ledgerReset,
+      capitalAdjustment: this.capitalAdjustment,
       historyResetRequestId: this.historyResetRequestId,
       persistence: {
         enabled: !!this.ledgerStore,
@@ -1142,6 +1175,8 @@ class IndependentPriceRecoveryBot extends CalibratedBot {
 IndependentPriceRecoveryBot.STRATEGY = STRATEGY;
 IndependentPriceRecoveryBot.RUNGS = RUNGS;
 IndependentPriceRecoveryBot.RESET_REQUEST_ID = RESET_REQUEST_ID;
+IndependentPriceRecoveryBot.STARTING_CAPITAL = STARTING_CAPITAL;
+IndependentPriceRecoveryBot.CAPITAL_ADJUSTMENT_ID = CAPITAL_ADJUSTMENT_ID;
 IndependentPriceRecoveryBot.normalizeTimestamp = normalizeTimestamp;
 IndependentPriceRecoveryBot.planAllOrNonePurchase = planAllOrNonePurchase;
 module.exports = IndependentPriceRecoveryBot;

@@ -31,6 +31,7 @@ test('paper startup banner matches full-window entries and the $0.99 ask ceiling
   assert.match(source, /first trigger at >=\s*\$0\.55 and a separate 200-share add-on at >=\s*\$0\.70/i);
   assert.match(source, /up to six entries on the locked side per window/i);
   assert.match(source, /shared fresh visible ask depth/i);
+  assert.match(source, /demo capital \$5,000/i);
   assert.match(source, /Entries remain eligible until window close/);
   assert.match(source, /\$0\.99 maximum ask/);
   assert.doesNotMatch(source, /No new fills at or after 150 seconds/);
@@ -106,7 +107,7 @@ test('recovery strategy resets the old history once and restores future restarts
   assert.equal(copy.cash,bot.cash);
 });
 
-test('price-recovery deployment archives the old wick ledger and resets to $1,500 only once', async () => {
+test('price-recovery deployment archives the old wick ledger and resets to $5,000 only once', async () => {
   const Bot = require('../independent-price-recovery-bot');
   let archived = 0;
   let saved = null;
@@ -134,7 +135,8 @@ test('price-recovery deployment archives the old wick ledger and resets to $1,50
   };
   assert.equal(await restoreOrResetLedger(bot, oldLedger, Bot.STRATEGY.id), 'reset');
   assert.equal(archived, 1);
-  assert.equal(saved.accounts['5m'].cash, 1500);
+   assert.equal(saved.accounts['5m'].cash, 5000);
+   assert.equal(saved.accounts['5m'].initialCapital, 5000);
   assert.equal(saved.accounts['5m'].positions.length, 0);
   assert.equal(saved.accounts['5m'].history.length, 0);
   assert.equal(saved.ledgerReset.archivedClosed, 2);
@@ -145,11 +147,11 @@ test('price-recovery deployment archives the old wick ledger and resets to $1,50
   restarted.ledgerStore = store;
   assert.equal(await restoreOrResetLedger(restarted, saved, Bot.STRATEGY.id), 'restored');
   assert.equal(archived, 1);
-  assert.equal(restarted.accounts['5m'].cash, 1500);
+   assert.equal(restarted.accounts['5m'].cash, 5000);
   assert.equal(restarted.ledgerReset.requestId, Bot.RESET_REQUEST_ID);
 });
 
-test('two-step recovery update archives the old recovery ledger and resets to $1,500', async () => {
+test('two-step recovery update archives the old recovery ledger and resets to $5,000', async () => {
   const Bot = require('../independent-price-recovery-bot');
   let archivedLedger = null;
   let saved = null;
@@ -175,8 +177,8 @@ test('two-step recovery update archives the old recovery ledger and resets to $1
 
   assert.equal(await restoreOrResetLedger(bot, oldLedger, Bot.STRATEGY.id), 'reset');
   assert.equal(archivedLedger.accounts['5m'].history.length, 100);
-  assert.equal(saved.accounts['5m'].initialCapital, 1500);
-  assert.equal(saved.accounts['5m'].cash, 1500);
+  assert.equal(saved.accounts['5m'].initialCapital, 5000);
+  assert.equal(saved.accounts['5m'].cash, 5000);
   assert.deepEqual(saved.accounts['5m'].positions, []);
   assert.deepEqual(saved.accounts['5m'].history, []);
   assert.deepEqual(saved.accounts['5m'].equityCurve, []);
@@ -185,4 +187,49 @@ test('two-step recovery update archives the old recovery ledger and resets to $1
   assert.equal(saved.ledgerReset.archivedOpen, 0);
   assert.equal(saved.ledgerReset.archiveFile, 'old-ledger.archive.json');
   assert.equal(saved.historyResetRequestId, Bot.RESET_REQUEST_ID);
+});
+
+test('capital increase tops the active $1,500 ledger to $5,000 once without clearing activity', async () => {
+  const Bot = require('../independent-price-recovery-bot');
+  let saved = null;
+  const store = {
+    async archive() { throw new Error('same-strategy capital increase must not archive'); },
+    async save(ledger) { saved = structuredClone(ledger); },
+  };
+  const historyTrade = { id: 'closed-after-reset', strategyId: Bot.STRATEGY.id, pnl: 7 };
+  const openPosition = { id: 'open-after-reset', strategyId: Bot.STRATEGY.id, side: 'UP' };
+  const oldLedger = {
+    strategyId: Bot.STRATEGY.id,
+    historyResetRequestId: Bot.RESET_REQUEST_ID,
+    ledgerReset: { requestId: Bot.RESET_REQUEST_ID, initialCapital: 1500 },
+    accounts: {
+      '5m': {
+        initialCapital: 1500,
+        cash: 1200,
+        positions: [openPosition],
+        history: [historyTrade],
+        equityCurve: [{ at: 1, equity: 1250 }],
+      },
+    },
+  };
+
+  const bot = new Bot({ now: () => 1_800_000_010_000, marketData: {} });
+  bot.ledgerStore = store;
+  assert.equal(await restoreOrResetLedger(bot, oldLedger, Bot.STRATEGY.id), 'restored');
+  assert.equal(bot.ensureStartingCapital(), true);
+  await bot.flushLedger();
+  assert.equal(saved.accounts['5m'].initialCapital, 5000);
+  assert.equal(saved.accounts['5m'].cash, 4700);
+  assert.deepEqual(saved.accounts['5m'].positions, [openPosition]);
+  assert.deepEqual(saved.accounts['5m'].history, [historyTrade]);
+  assert.equal(saved.capitalAdjustment.amountAdded, 3500);
+  assert.equal(saved.ledgerReset.initialCapital, 5000);
+
+  const restarted = new Bot({ now: () => 1_800_000_010_001, marketData: {} });
+  restarted.ledgerStore = store;
+  assert.equal(await restoreOrResetLedger(restarted, saved, Bot.STRATEGY.id), 'restored');
+  assert.equal(restarted.ensureStartingCapital(), false);
+  assert.equal(restarted.accounts['5m'].cash, 4700);
+  assert.equal(restarted.accounts['5m'].positions.length, 1);
+  assert.equal(restarted.accounts['5m'].history.length, 1);
 });

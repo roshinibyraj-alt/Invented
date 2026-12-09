@@ -31,7 +31,7 @@ test('real process archives the old ledger, resets once, and preserves the reset
  }
  assert.ok(state,'HTTP startup timed out: '+output);
    assert.equal(state.strategy.id,'invented-btc5m-independent-price-recovery-ladder-v2');
- assert.equal(state.accounts['5m'].cash,1500);assert.equal(state.accounts['5m'].totalClosed,0);
+  assert.equal(state.accounts['5m'].cash,5000);assert.equal(state.accounts['5m'].initialCapital,5000);assert.equal(state.accounts['5m'].totalClosed,0);
  assert.equal(state.accounts['5m'].history.length,0);
   assert.equal(state.historyResetRequestId,require('../index').PRICE_RECOVERY_RESET_REQUEST_ID);
  assert.equal(state.ledgerReset.archivedClosed,1);
