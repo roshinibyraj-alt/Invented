@@ -1039,6 +1039,39 @@ class IndependentPriceRecoveryBot extends CalibratedBot {
       });
   }
 
+  exportPaperHistory({ offset = 0, limit = 500 } = {}) {
+    const account = this.accounts['5m'];
+    const history = account.history.slice(offset, offset + limit).map((position) => structuredClone(position));
+    const totalClosed = account.history.length;
+    const nextOffset = offset + history.length < totalClosed ? offset + history.length : null;
+    const reset = this.ledgerReset;
+    return {
+      schemaVersion: 1,
+      exportedAt: this.now(),
+      strategyId: STRATEGY.id,
+      historyResetRequestId: this.historyResetRequestId,
+      ledgerReset: reset ? {
+        requestId: reset.requestId,
+        at: reset.at,
+        fromStrategyId: reset.fromStrategyId,
+        toStrategyId: reset.toStrategyId,
+        initialCapital: reset.initialCapital,
+        archivedClosed: reset.archivedClosed,
+        archivedOpen: reset.archivedOpen,
+      } : null,
+      initialCapital: account.initialCapital,
+      totalClosed,
+      totalOpen: account.positions.length,
+      offset,
+      limit,
+      returnedClosed: history.length,
+      hasMore: nextOffset != null,
+      nextOffset,
+      history,
+      openPositions: offset === 0 ? account.positions.map((position) => structuredClone(position)) : [],
+    };
+  }
+
   snapshot() {
     const now = this.now();
     const account = this.account('5m', now);
