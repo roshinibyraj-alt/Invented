@@ -19,20 +19,7 @@ function setup() {
     feesEnabled: true,
     raw: { acceptingOrders: true },
   };
-  const candleFeed = {
-    gate: {
-      resolved: true,
-      status: 'TEST_ALLOW_BOTH',
-      allowedSides: ['UP', 'DOWN'],
-      source: 'TEST',
-      reason: 'Test fixture allows both sides.',
-    },
-    gateForWindow(windowStart) { return { ...this.gate, windowStart }; },
-    snapshot() { return { status: 'TEST', source: 'TEST' }; },
-    start() {},
-    stop() {},
-  };
-  const bot = new Bot({ now: () => now, marketData: {}, candleFeed });
+  const bot = new Bot({ now: () => now, marketData: {} });
   bot.records['5m'].market = market;
   bot.records['5m'].targetStart = start;
   const setQuotes = (upAsk, downAsk, at = now, size = 1000) => {
@@ -58,7 +45,6 @@ function setup() {
     start,
     now: () => now,
     setNow: (value) => { now = value; },
-    setCandleGate: (gate) => { candleFeed.gate = gate; },
     setQuotes,
     consider: () => bot.consider('5m', now),
   };
@@ -121,7 +107,7 @@ test('window total stays pending when an open entry cannot be valued', () => {
   assert.equal(window.status, 'PENDING_RESOLUTION');
 });
 
-test('first trigger locks one side; all dip levels can add at the $0.70 stage', () => {
+test('first trigger locks one side; 400-share add-ons fill after $0.70', () => {
   const t = setup();
   let now = t.start + 5_000;
   t.setNow(now);
@@ -169,11 +155,13 @@ test('first trigger locks one side; all dip levels can add at the $0.70 stage', 
   assert.ok([...t.bot.pendingEntries.values()].every((entry) => entry.rungKey.includes('add-070')));
   now += 501;
   t.setNow(now);
-  t.setQuotes(0.71, 0.71, now);
+  t.setQuotes(0.71, 0.71, now, 2000);
   t.consider();
   assert.equal(t.bot.accounts['5m'].positions.length, 6);
   assert.equal(state.entries, 6);
-  assert.equal(t.bot.accounts['5m'].positions.reduce((sum, p) => sum + p.shares, 0), 1200);
+  assert.equal(t.bot.accounts['5m'].positions.reduce((sum, p) => sum + p.shares, 0), 1800);
+  assert.equal(t.bot.accounts['5m'].positions.filter((p) => p.triggerStage === 'ADD_ON')
+    .reduce((sum, p) => sum + p.shares, 0), 1200);
   assert.equal(t.bot.pendingEntries.size, 0);
   for (const rung of RUNGS) {
     assert.equal(state.sides.DOWN.rungs[rung.key].status, 'SIDE_LOCKED');
@@ -228,62 +216,31 @@ test('a jump to $0.70 can queue both triggers for all armed dip levels together'
   t.setQuotes(0.71, 0.71, now, 2_000);
   t.consider();
   assert.equal(t.bot.accounts['5m'].positions.length, 6);
-  assert.equal(t.bot.accounts['5m'].positions.reduce((sum, position) => sum + position.shares, 0), 1200);
+  assert.equal(t.bot.accounts['5m'].positions.reduce((sum, position) => sum + position.shares, 0), 1800);
   assert.equal(t.bot.windowState(t.start).entries, 6);
 });
 
-test('closed-candle gate arms only the permitted side and stays fixed for the window', () => {
+test('both sides arm without a candle filter, then the first trigger locks one side', () => {
   const t = setup();
-  t.setCandleGate({
-    resolved: true,
-    status: 'GREEN_CANDLE',
-    allowedSide: 'UP',
-    source: 'BINANCE_SPOT_5M',
-    reason: 'Previous BTC candle was green; UP only.',
-  });
   let now = t.start + 5_000;
   t.setNow(now);
   t.setQuotes(0.19, 0.19, now);
   t.consider();
   const state = t.bot.windowState(t.start);
-  assert.equal(state.candleGate.allowedSide, 'UP');
   assert.equal(state.sides.UP.rungs[RUNGS[0].key].armed, true);
-  assert.equal(state.sides.DOWN.rungs[RUNGS[0].key].status, 'CANDLE_FILTERED');
+  assert.equal(state.sides.DOWN.rungs[RUNGS[0].key].armed, true);
+  assert.equal(Object.hasOwn(state, 'candleGate'), false);
 
-  t.setCandleGate({
-    resolved: true,
-    status: 'RED_CANDLE',
-    allowedSide: 'DOWN',
-    source: 'BINANCE_SPOT_5M',
-    reason: 'A changed feed value must not change this window.',
-  });
   now += 1_000;
   t.setNow(now);
   t.setQuotes(0.55, 0.55, now);
+  t.bot.records['5m'].quotes.DOWN.updatedAt = now - 1;
+  t.bot.records['5m'].quotes.DOWN.exchangeAt = now - 1;
   t.consider();
-  assert.equal(state.lockedSide, 'UP');
+  assert.equal(state.lockedSide, 'DOWN');
   assert.equal(state.entriesBySide.DOWN, 0);
-});
-
-test('missing or ambiguous candle direction blocks both sides from arming', () => {
-  const t = setup();
-  t.setCandleGate({
-    resolved: true,
-    status: 'DOJI_WITHOUT_PRIOR_DIRECTION',
-    allowedSide: null,
-    source: 'BINANCE_SPOT_5M',
-    reason: 'Two dojis provide no direction.',
-  });
-  const now = t.start + 5_000;
-  t.setNow(now);
-  t.setQuotes(0.19, 0.19, now);
-  t.consider();
-  const state = t.bot.windowState(t.start);
-  assert.equal(state.sides.UP.rungs[RUNGS[0].key].armed, false);
-  assert.equal(state.sides.DOWN.rungs[RUNGS[0].key].armed, false);
-  assert.equal(state.sides.UP.rungs[RUNGS[0].key].status, 'CANDLE_FILTERED');
-  assert.equal(state.sides.DOWN.rungs[RUNGS[0].key].status, 'CANDLE_FILTERED');
-  assert.equal(state.entries, 0);
+  assert.equal(t.bot.pendingEntries.has(`${t.start}:DOWN:${RUNGS[0].key}`), true);
+  assert.equal(t.bot.pendingEntries.has(`${t.start}:UP:${RUNGS[0].key}`), false);
 });
 
 test('first trigger wins by quote timestamp, with UP as the same-timestamp tie-break', () => {

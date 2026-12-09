@@ -23,14 +23,14 @@ function makeStubBot() {
   };
 }
 
-test('paper startup banner matches full-window entries and the $0.99 ask ceiling', () => {
+test('paper startup banner matches unfiltered two-stage entries and the $0.99 ask ceiling', () => {
   const source = fs.readFileSync(require.resolve('../index'), 'utf8');
-  assert.match(source, /green allows UP only, red allows DOWN only/);
-  assert.match(source, /doji inverts the immediately previous candle direction/i);
+  assert.match(source, /both UP and DOWN monitor Polymarket asks without a BTC candle filter/i);
   assert.match(source, /first recovery trigger locks the window/);
-  assert.match(source, /first trigger at >=\s*\$0\.55 and a separate 200-share add-on at >=\s*\$0\.70/i);
-  assert.match(source, /up to six entries on the locked side per window/i);
+  assert.match(source, /200-share first trigger at >=\s*\$0\.55 and a separate 400-share add-on at >=\s*\$0\.70/i);
+  assert.match(source, /up to six entries totaling 1,800 shares per window/i);
   assert.match(source, /shared fresh visible ask depth/i);
+  assert.doesNotMatch(source, /Binance BTCUSDT closed 5-minute candle gates entries/i);
   assert.match(source, /demo capital \$5,000/i);
   assert.match(source, /Entries remain eligible until window close/);
   assert.match(source, /\$0\.99 maximum ask/);
@@ -151,7 +151,7 @@ test('price-recovery deployment archives the old wick ledger and resets to $5,00
   assert.equal(restarted.ledgerReset.requestId, Bot.RESET_REQUEST_ID);
 });
 
-test('two-step recovery update archives the old recovery ledger and resets to $5,000', async () => {
+test('unfiltered recovery update archives the active v2 ledger and resets to $5,000', async () => {
   const Bot = require('../independent-price-recovery-bot');
   let archivedLedger = null;
   let saved = null;
@@ -161,8 +161,8 @@ test('two-step recovery update archives the old recovery ledger and resets to $5
     async save(ledger) { saved = structuredClone(ledger); },
   };
   const oldLedger = {
-    strategyId: 'invented-btc5m-independent-price-recovery-ladder-v1',
-    historyResetRequestId: 'btc5m-independent-price-recovery-reset-20261206-v1',
+    strategyId: 'invented-btc5m-independent-price-recovery-ladder-v2',
+    historyResetRequestId: 'btc5m-independent-price-recovery-reset-20261209-v2',
     accounts: {
       '5m': {
         initialCapital: 1500,

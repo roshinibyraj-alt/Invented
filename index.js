@@ -23,6 +23,7 @@ async function restoreOrResetLedger(bot, savedLedger, strategyId) {
       WICK_STRATEGY_ID,
       'invented-btc5m-wick-reclaim-v1',
       'invented-btc5m-independent-price-recovery-ladder-v1',
+      'invented-btc5m-independent-price-recovery-ladder-v2',
     ].includes(savedStrategyId)) {
       throw new Error('Unexpected ledger identity; refusing to archive or reset a different bot.');
     }
@@ -183,7 +184,7 @@ async function main() {
   bot.start();
   const server = startServer(bot, process.env.PORT || 3000);
 
-  console.log('MODE: PAPER ONLY -- demo capital $5,000. Binance BTCUSDT closed 5-minute candle gates entries: green allows UP only, red allows DOWN only; a doji inverts the immediately previous candle direction, and two dojis block both sides. On the allowed side, the first recovery trigger locks the window. Each dip below $0.40/$0.30/$0.20 arms a 200-share first trigger at >= $0.55 and a separate 200-share add-on at >= $0.70. All armed triggers may fire together, up to six entries on the locked side per window. Entries remain eligible until window close; fills use 500 ms latency, shared fresh visible ask depth, the $0.99 maximum ask, exact all-or-none sizing, official fees, and cash limits. Positions hold to resolution. No live execution.');
+  console.log('MODE: PAPER ONLY -- demo capital $5,000. Both UP and DOWN monitor Polymarket asks without a BTC candle filter. The first recovery trigger locks the window to its side and blocks the opposite side. Each dip below $0.40/$0.30/$0.20 arms a 200-share first trigger at >= $0.55 and a separate 400-share add-on at >= $0.70. All armed triggers may fire together, up to six entries totaling 1,800 shares per window. Entries remain eligible until window close; fills use 500 ms latency, shared fresh visible ask depth, the $0.99 maximum ask, exact all-or-none sizing, official fees, and cash limits. Positions hold to resolution. No live execution.');
 
   let stopping = false;
   const shutdown = async () => {

@@ -53,10 +53,9 @@ test('dashboard serves the first-triggered-side price-recovery paper strategy', 
   assert.equal(response.status, 200);
   assert.match(html, /Two-step first-triggered-side recovery ladder/i);
   assert.match(html, /dip below \$0\.40.*first 200-share trigger at ≥ \$0\.55/i);
-  assert.match(html, /separate 200-share add-on at ≥ \$0\.70/i);
-  assert.match(html, /600 shares at either stage/i);
-  assert.match(html, /green allows UP only, red allows DOWN only/i);
-  assert.match(html, /doji/i);
+  assert.match(html, /separate 400-share add-on at ≥ \$0\.70/i);
+  assert.match(html, /600 first-stage shares plus 1,200 add-on shares/i);
+  assert.match(html, /Both UP and DOWN sides monitor Polymarket asks/i);
   assert.match(html, /200 shares/i);
   assert.match(html, /Entries stay open until market resolution/i);
   assert.match(html, /best ask/i);
@@ -69,7 +68,7 @@ test('dashboard serves the first-triggered-side price-recovery paper strategy', 
   assert.match(html, /Entry time/i);
   assert.match(html, /5-minute window/i);
   assert.match(html, /Resolved at/i);
-  assert.match(html, /Binance BTCUSDT 5-minute candle/i);
+  assert.doesNotMatch(html, /Binance BTCUSDT|candle gate|doji/i);
   assert.doesNotMatch(html, /wick|strictly below \$0\.50/i);
   assert.match(html, /color-scheme:\s*dark/i);
   assert.match(html, /viewport/);

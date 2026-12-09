@@ -60,7 +60,11 @@ test('root serves the first-triggered-side price-recovery state, health endpoint
   const state = await (await fetch(`${url}/api/state`)).json();
   assert.equal(state.strategy.id, Bot.STRATEGY.id);
   assert.equal(state.strategy.rungs.length, 6);
-  assert.equal(state.strategy.sharesPerEntry, 200);
+  assert.equal(state.strategy.rungs[0].shares, 200);
+  assert.equal(state.strategy.rungs[3].shares, 400);
+  assert.equal(state.strategy.maxSharesPerWindow, 1800);
+  assert.equal(state.strategy.candleGate, undefined);
+  assert.equal(state.btcCandleFeed, undefined);
   assert.equal(state.strategy.oneSidePerWindow, true);
   assert.equal(state.currentWindow.trades.lockedSide, null);
   assert.equal(state.strategy.entryCutoffSeconds, undefined);
@@ -90,7 +94,8 @@ test('root serves the first-triggered-side price-recovery state, health endpoint
   assert.match(html, /id="equityLine"/);
   assert.ok(html.indexOf('<h2>How it trades</h2>') > html.indexOf('<h2>Bot events</h2>'));
   assert.match(html, /Hold each fill to market resolution/);
-  assert.match(html, /Binance BTCUSDT 5-minute candle/i);
+  assert.match(html, /Both UP and DOWN sides monitor Polymarket asks/i);
+  assert.doesNotMatch(html, /Binance BTCUSDT|candle gate|doji/i);
   assert.doesNotMatch(html, /wick|Rotating boxes|profit transfers/i);
 
   const nodes = new Map();

@@ -3,13 +3,12 @@
 const { CalibratedBot, quote } = require('./calibrated-bot');
 const defaultMarketData = require('./wick-market-data');
 const { STRATEGY, RUNGS, WINDOW_MS } = require('./price-recovery-strategy');
-const { BinanceClosedCandleFeed } = require('./binance-closed-candle-feed');
 
 const SIDES = ['UP', 'DOWN'];
 const EPSILON = 1e-8;
 const SHARE_SCALE = 1_000_000;
 const SHARE_SCALE_EPSILON = 1e-8;
-const RESET_REQUEST_ID = 'btc5m-independent-price-recovery-reset-20261209-v2';
+const RESET_REQUEST_ID = 'btc5m-independent-price-recovery-reset-20261209-v3';
 const STARTING_CAPITAL = 5000;
 const CAPITAL_ADJUSTMENT_ID = 'btc5m-demo-capital-5000-adjustment-20261209-v1';
 const MAX_EVENT_AGE_MS = 5000;
@@ -177,11 +176,6 @@ class IndependentPriceRecoveryBot extends CalibratedBot {
     const marketData = options.marketData || defaultMarketData;
     super({ ...options, marketData });
     this.marketData = marketData;
-    this.candleFeed = options.candleFeed || new BinanceClosedCandleFeed({
-      WebSocketImpl: options.CandleWebSocketImpl || globalThis.WebSocket,
-      fetchImpl: options.candleFetchImpl || globalThis.fetch,
-      now: options.now || Date.now,
-    });
     this.WebSocketImpl = options.WebSocketImpl || globalThis.WebSocket;
     this.windowTrades = {};
     this.pendingEntries = new Map();
@@ -207,15 +201,11 @@ class IndependentPriceRecoveryBot extends CalibratedBot {
 
   start() {
     super.start();
-    void this.candleFeed.start().catch((error) => {
-      this.candleFeed.error = String(error?.message || error).slice(0, 180);
-    });
   }
 
   stop() {
     super.stop();
     this.closeMarketStream();
-    this.candleFeed.stop();
   }
 
   async refresh(timeframe, now) {
@@ -385,52 +375,6 @@ class IndependentPriceRecoveryBot extends CalibratedBot {
     if (state) state.status = reason;
   }
 
-  resolveCandleGate(market, state, now) {
-    if (state.candleGate?.resolved) return state.candleGate;
-    if (SIDES.includes(state.lockedSide)) {
-      state.candleGate = {
-        resolved: true,
-        status: 'PRESERVED_EXISTING_WINDOW_LOCK',
-        source: 'PERSISTED_WINDOW_STATE',
-        windowStart: market.start,
-        allowedSide: state.lockedSide,
-        fixedAt: now,
-        reason: `The existing ${state.lockedSide} window lock is preserved; the candle filter will not change an active window.`,
-      };
-      this.dirty = true;
-      return state.candleGate;
-    }
-    const gate = this.candleFeed?.gateForWindow?.(market.start) || {
-      resolved: false,
-      status: 'CANDLE_FEED_UNAVAILABLE',
-      source: 'BINANCE_SPOT_5M',
-      windowStart: market.start,
-      allowedSide: null,
-      reason: 'Waiting for Binance BTC 5-minute candle data; no side may arm without it.',
-    };
-    if (gate.resolved) {
-      state.candleGate = { ...gate, fixedAt: now };
-      this.dirty = true;
-      return state.candleGate;
-    }
-    return gate;
-  }
-
-  markCandleBlocked(state, allowedSide, reason) {
-    const allowedSides = Array.isArray(allowedSide)
-      ? allowedSide
-      : SIDES.includes(allowedSide) ? [allowedSide] : [];
-    for (const side of SIDES) {
-      if (allowedSides.includes(side)) continue;
-      for (const rungState of Object.values(state.sides?.[side]?.rungs || {})) {
-        if (rungState.fired) continue;
-        rungState.armed = false;
-        rungState.status = 'CANDLE_FILTERED';
-        rungState.reason = reason;
-      }
-    }
-  }
-
   expirePendingEntries(now) {
     for (const [key, pending] of [...this.pendingEntries.entries()]) {
       const windowEnd = Number(pending.windowEnd) || pending.windowStart + WINDOW_MS;
@@ -462,7 +406,6 @@ class IndependentPriceRecoveryBot extends CalibratedBot {
     }
 
     const state = this.windowState(market.start);
-    const candleGate = this.resolveCandleGate(market, state, now);
     if (now >= market.end) {
       this.setDecision(record, state, 'WINDOW_END',
         'The 5-minute market has ended. Pending entries are cancelled; open positions remain for official resolution.',
@@ -471,30 +414,9 @@ class IndependentPriceRecoveryBot extends CalibratedBot {
       return;
     }
 
-    const allowedSides = Array.isArray(candleGate.allowedSides)
-      ? candleGate.allowedSides.filter((side) => SIDES.includes(side))
-      : SIDES.includes(candleGate.allowedSide) ? [candleGate.allowedSide] : [];
-    if (!candleGate.resolved || !allowedSides.length) {
-      const reason = candleGate.reason || 'No BTC candle direction is available; neither side may arm.';
-      this.markCandleBlocked(state, null, reason);
-      this.setDecision(record, state, 'WAIT', reason, {
-        candleGateStatus: candleGate.status,
-        candleGate,
-      });
-      return;
-    }
-
-    this.markCandleBlocked(
-      state,
-      allowedSides,
-      allowedSides.length === 1
-        ? `${allowedSides[0]} is the only side allowed by the previous closed BTC candle.`
-        : 'Both sides are allowed by the test gate.',
-    );
-
     const sideOrder = SIDES.includes(state.lockedSide)
       ? [state.lockedSide]
-      : allowedSides.slice().sort((a, b) => {
+      : SIDES.slice().sort((a, b) => {
         const aAt = Number(record.quotes?.[a]?.updatedAt);
         const bAt = Number(record.quotes?.[b]?.updatedAt);
         const aHasTime = Number.isFinite(aAt);
@@ -520,14 +442,14 @@ class IndependentPriceRecoveryBot extends CalibratedBot {
         this.setDecision(record, state, 'WAIT',
           state.lockedSide
             ? `Window locked to ${state.lockedSide}; monitoring only that side's remaining recovery levels.`
-            : `${candleGate.reason} Monitoring ${allowedSides.join(' and ')} for recovery triggers.`,
+            : 'Monitoring both UP and DOWN for recovery triggers; the first trigger will lock the window to that side.',
           { entries: state.entries, lockedSide: state.lockedSide });
       }
     } else if (!record.decision || !['WAIT', 'PENDING'].includes(record.decision.action)) {
       this.setDecision(record, state, 'WAIT',
         state.lockedSide
           ? `Window locked to ${state.lockedSide}; waiting for another qualifying recovery on that side.`
-          : `${candleGate.reason} Monitoring ${allowedSides.join(' and ')} for recovery triggers.`,
+          : 'Monitoring both UP and DOWN for recovery triggers; the first trigger will lock the window to that side.',
         { entries: 0, lockedSide: state.lockedSide });
     }
   }
@@ -1143,7 +1065,6 @@ class IndependentPriceRecoveryBot extends CalibratedBot {
       })),
       trades: state,
       decision: record.decision || null,
-      candleGate: state?.candleGate || (market ? this.candleFeed?.gateForWindow?.(market.start) || null : null),
     } : null;
     return {
       now,
@@ -1158,7 +1079,6 @@ class IndependentPriceRecoveryBot extends CalibratedBot {
       pendingEntries: [...this.pendingEntries.values()],
       windowTrades: this.windowTrades,
       websocket: this.websocket,
-      btcCandleFeed: this.candleFeed?.snapshot?.() || null,
       ledgerReset: this.ledgerReset,
       capitalAdjustment: this.capitalAdjustment,
       historyResetRequestId: this.historyResetRequestId,
