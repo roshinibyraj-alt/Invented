@@ -84,6 +84,50 @@ test('snapshot aggregates all entries in each window, including live floating P&
   assert.equal(window.status, 'OPEN');
 });
 
+test('paper history export pages the complete ledger beyond the public snapshot limit', () => {
+  const t = setup();
+  t.bot.accounts['5m'].history = Array.from({ length: 101 }, (_, index) => ({
+    id: `resolved-${index}`,
+    windowStart: t.start,
+    windowEnd: t.start + 300_000,
+    status: 'RESOLVED',
+    openedAt: t.start + index,
+    pnl: index,
+  }));
+  t.bot.accounts['5m'].positions = [{
+    id: 'open-position',
+    windowStart: t.start,
+    windowEnd: t.start + 300_000,
+    status: 'OPEN',
+    openedAt: t.start + 200,
+  }];
+  t.bot.historyResetRequestId = Bot.RESET_REQUEST_ID;
+  t.bot.ledgerReset = {
+    requestId: Bot.RESET_REQUEST_ID,
+    at: t.start,
+    fromStrategyId: 'previous-strategy',
+    toStrategyId: Bot.STRATEGY.id,
+    initialCapital: 5000,
+    archivedClosed: 7,
+    archivedOpen: 1,
+  };
+
+  const first = t.bot.exportPaperHistory({ offset: 0, limit: 100 });
+  const second = t.bot.exportPaperHistory({ offset: first.nextOffset, limit: 100 });
+  assert.equal(first.totalClosed, 101);
+  assert.equal(first.returnedClosed, 100);
+  assert.equal(first.hasMore, true);
+  assert.equal(first.nextOffset, 100);
+  assert.equal(first.history[99].id, 'resolved-99');
+  assert.equal(first.openPositions.length, 1);
+  assert.equal(first.ledgerReset.archivedClosed, 7);
+  assert.equal(second.offset, 100);
+  assert.equal(second.returnedClosed, 1);
+  assert.equal(second.hasMore, false);
+  assert.equal(second.nextOffset, null);
+  assert.equal(second.history[0].id, 'resolved-100');
+});
+
 test('window total stays pending when an open entry cannot be valued', () => {
   const t = setup();
   t.bot.accounts['5m'].positions = [{

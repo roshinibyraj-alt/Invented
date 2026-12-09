@@ -44,6 +44,79 @@ test('health endpoint reports strategy errors as unhealthy', async t => {
   assert.deepEqual(await response.json(), { ok: false, status: 'ERROR', now: 123 });
 });
 
+test('history export stays disabled unless configured with a secret', async t => {
+  let exportCalls = 0;
+  const server = startServer({ exportPaperHistory: () => { exportCalls += 1; return {}; } }, 0, {
+    historyExportToken: '',
+  });
+  await new Promise(resolve => server.once('listening', resolve));
+  t.after(() => new Promise(resolve => server.close(resolve)));
+
+  const response = await fetch(`http://127.0.0.1:${server.address().port}/api/admin/history-export`);
+  assert.equal(response.status, 503);
+  assert.deepEqual(await response.json(), { ok: false, error: 'history_export_disabled' });
+  assert.equal(response.headers.get('cache-control'), 'no-store');
+  assert.equal(exportCalls, 0);
+});
+
+test('history export requires a bearer token and returns paginated no-cache data', async t => {
+  const token = 'test-only-history-export-token';
+  const all = Array.from({ length: 101 }, (_, index) => ({ id: `trade-${index}` }));
+  const calls = [];
+  const server = startServer({
+    exportPaperHistory: ({ offset, limit }) => {
+      calls.push({ offset, limit });
+      const history = all.slice(offset, offset + limit);
+      const nextOffset = offset + history.length < all.length ? offset + history.length : null;
+      return {
+        offset,
+        limit,
+        totalClosed: all.length,
+        returnedClosed: history.length,
+        hasMore: nextOffset != null,
+        nextOffset,
+        history,
+      };
+    },
+  }, 0, { historyExportToken: token });
+  await new Promise(resolve => server.once('listening', resolve));
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  const url = `http://127.0.0.1:${server.address().port}/api/admin/history-export`;
+
+  const missing = await fetch(url);
+  assert.equal(missing.status, 401);
+  assert.equal((await missing.json()).error, 'unauthorized');
+  assert.equal(calls.length, 0);
+
+  const queryToken = await fetch(`${url}?offset=100&limit=10&token=${encodeURIComponent(token)}`);
+  assert.equal(queryToken.status, 401);
+  assert.equal(calls.length, 0);
+
+  const invalidPage = await fetch(`${url}?offset=-1`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  assert.equal(invalidPage.status, 400);
+  assert.equal(calls.length, 0);
+
+  const response = await fetch(`${url}?offset=100&limit=10`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get('cache-control'), 'no-store, max-age=0');
+  assert.equal(response.headers.get('x-content-type-options'), 'nosniff');
+  assert.match(response.headers.get('content-disposition'), /attachment/);
+  assert.deepEqual(await response.json(), {
+    offset: 100,
+    limit: 10,
+    totalClosed: 101,
+    returnedClosed: 1,
+    hasMore: false,
+    nextOffset: null,
+    history: [{ id: 'trade-100' }],
+  });
+  assert.deepEqual(calls, [{ offset: 100, limit: 10 }]);
+});
+
 test('dashboard serves the first-triggered-side price-recovery paper strategy', async t => {
   const server = startServer({ snapshot: () => ({}) }, 0);
   await new Promise(resolve => server.once('listening', resolve));
