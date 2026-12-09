@@ -49,6 +49,7 @@ test('root serves the first-triggered-side price-recovery state, health endpoint
     { at: 1_699_999_990_000, equity: 1498 },
     { at: 1_700_000_000_000, equity: 1523 },
   ];
+  bot.initializeShadowComparison();
   const server = startServer(bot, 0);
   await new Promise(resolve => server.once('listening', resolve));
   t.after(() => new Promise(resolve => server.close(resolve)));
@@ -71,6 +72,9 @@ test('root serves the first-triggered-side price-recovery state, health endpoint
   assert.equal(state.currentWindow.entriesOpen, true);
   assert.equal(state.strategy.fillPolicy, 'ALL_OR_NONE');
   assert.match(state.strategy.executionRule, /fill-or-kill/i);
+  assert.equal(state.shadowCutoffComparison.mode, 'SHADOW_ONLY');
+  assert.equal(state.shadowCutoffComparison.cutoffSeconds, 210);
+  assert.equal(state.shadowCutoffComparison.activeStrategyChanged, false);
   assert.equal(state.account.positions[0].openedAt, 1_699_999_990_000);
   assert.equal(state.account.positions[0].mark.at, 1_700_000_000_000);
   assert.equal(state.account.history[0].closedAt, 1_699_999_995_000);
@@ -80,14 +84,16 @@ test('root serves the first-triggered-side price-recovery state, health endpoint
   assert.match(html, /ask falls strictly below/);
   assert.match(html, /Entries stay open until market resolution/);
   assert.match(html, /Window closes in/);
-  assert.doesNotMatch(html, /150-second cutoff|Entry cutoff|Cutoff in/i);
+  assert.doesNotMatch(html, /150-second cutoff|cutoff blocks all strategy entries|Entry cutoff timer/i);
   assert.match(html, /color-scheme:\s*dark/);
   assert.match(html, /viewport/);
   assert.match(html, /UP ladder/);
   assert.match(html, /DOWN ladder/);
   assert.match(html, /First recovery trigger locks one side/i);
   assert.ok(html.indexOf('<h2>Current 5-minute window</h2>') < html.indexOf('<h2>Equity curve</h2>'));
-  assert.ok(html.indexOf('<h2>Equity curve</h2>') < html.indexOf('<h2>Open positions</h2>'));
+  assert.ok(html.indexOf('<h2>Equity curve</h2>') < html.indexOf('<h2>Shadow test · 3:30 entry cutoff</h2>'));
+  assert.ok(html.indexOf('<h2>Shadow test · 3:30 entry cutoff</h2>') < html.indexOf('<h2>Open positions</h2>'));
+  assert.match(html, /SHADOW ONLY/);
   assert.ok(html.indexOf('<h2>Open positions</h2>') < html.indexOf('<div class="plan-label">Entry</div>'));
   assert.ok(html.indexOf('<h2>Open positions</h2>') < html.indexOf('aria-label="Paper account"'));
   assert.match(html, /id="equityChart"/);
