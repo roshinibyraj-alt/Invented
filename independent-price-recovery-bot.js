@@ -10,7 +10,7 @@ const SIDES = ['UP', 'DOWN'];
 const EPSILON = 1e-8;
 const SHARE_SCALE = 1_000_000;
 const SHARE_SCALE_EPSILON = 1e-8;
-const RESET_REQUEST_ID = 'btc5m-independent-price-recovery-reset-20261210-v4';
+const RESET_REQUEST_ID = 'btc5m-independent-price-recovery-reset-20261210-v5';
 const PREVIOUS_STRATEGY_ID = 'invented-btc5m-independent-price-recovery-ladder-v4';
 const STARTING_CAPITAL = 5000;
 const CAPITAL_ADJUSTMENT_ID = 'btc5m-demo-capital-5000-adjustment-20261209-v1';
@@ -914,7 +914,7 @@ class IndependentPriceRecoveryBot extends CalibratedBot {
       archivedClosed: previous?.history?.length || 0,
       archivedOpen: previous?.positions?.length || 0,
       previousCash: previous?.cash ?? null,
-      reason: 'User approved removal of the separate 30-second dip cutoff; qualifying dips may arm before the +3:30 entry cutoff while preserving the paper ledger.',
+      reason: 'User requested a fresh $5,000 paper ledger and history reset after the strategy and dashboard update; the prior ledger was archived.',
     };
     this.log('Archived the prior paper history and started a fresh $5,000 two-step price-recovery ledger.');
     this.dirty = true;

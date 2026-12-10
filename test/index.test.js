@@ -153,6 +153,57 @@ test('price-recovery deployment archives the old wick ledger and resets to $5,00
   assert.equal(restarted.ledgerReset.requestId, Bot.RESET_REQUEST_ID);
 });
 
+test('explicit reset request archives the current ledger, starts at $5,000, and does not reset twice', async () => {
+  const Bot = require('../independent-price-recovery-bot');
+  let archived = null;
+  let saved = null;
+  const store = {
+    async archive(ledger) {
+      archived = structuredClone(ledger);
+      return '/data/paper-ledger.archive-before-v5-reset.json';
+    },
+    async save(ledger) { saved = structuredClone(ledger); },
+  };
+  const oldLedger = {
+    strategyId: Bot.STRATEGY.id,
+    historyResetRequestId: 'btc5m-independent-price-recovery-reset-20261210-v4',
+    accounts: {
+      '5m': {
+        initialCapital: 5000,
+        cash: 4321.25,
+        positions: [],
+        history: Array.from({ length: 36 }, (_, index) => ({ id: `old-${index + 1}` })),
+        equityCurve: [{ at: 1_800_000_000_000, equity: 6123.45 }],
+      },
+    },
+    ledgerReset: {
+      requestId: 'btc5m-independent-price-recovery-reset-20261210-v4',
+      initialCapital: 5000,
+    },
+  };
+  const bot = new Bot({ now: () => 1_800_000_100_000, marketData: {} });
+  bot.ledgerStore = store;
+
+  assert.equal(await restoreOrResetLedger(bot, oldLedger, Bot.STRATEGY.id), 'reset');
+  assert.equal(archived.accounts['5m'].history.length, 36);
+  assert.equal(saved.accounts['5m'].cash, 5000);
+  assert.equal(saved.accounts['5m'].initialCapital, 5000);
+  assert.deepEqual(saved.accounts['5m'].positions, []);
+  assert.deepEqual(saved.accounts['5m'].history, []);
+  assert.deepEqual(saved.accounts['5m'].equityCurve, []);
+  assert.equal(saved.ledgerReset.archivedClosed, 36);
+  assert.equal(saved.ledgerReset.archivedOpen, 0);
+  assert.equal(saved.ledgerReset.requestId, 'btc5m-independent-price-recovery-reset-20261210-v5');
+  assert.equal(saved.ledgerReset.archiveFile, 'paper-ledger.archive-before-v5-reset.json');
+
+  const restarted = new Bot({ now: () => 1_800_000_100_001, marketData: {} });
+  restarted.ledgerStore = store;
+  assert.equal(await restoreOrResetLedger(restarted, saved, Bot.STRATEGY.id), 'restored');
+  assert.equal(archived.accounts['5m'].history.length, 36, 'restart does not archive/reset a second time');
+  assert.equal(restarted.accounts['5m'].history.length, 0);
+  assert.equal(restarted.accounts['5m'].cash, 5000);
+});
+
 test('unfiltered recovery update archives the active v2 ledger and resets to $5,000', async () => {
   const Bot = require('../independent-price-recovery-bot');
   let archivedLedger = null;
@@ -239,7 +290,7 @@ test('capital increase tops the active $1,500 ledger to $5,000 once without clea
 test('v5 deployment archives the open v3 ledger and resets once, preserving archive/reset marker', async () => {
   const Bot = require('../independent-price-recovery-bot');
   assert.match(Bot.STRATEGY.id, /ladder-v5$/);
-  assert.match(Bot.RESET_REQUEST_ID, /v4$/);
+  assert.match(Bot.RESET_REQUEST_ID, /v5$/);
   let archived = null;
   let saved = null;
   const store = {
