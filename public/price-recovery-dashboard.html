@@ -68,6 +68,17 @@
       <p class="shadow-note" id="shadowNote">Starts at the next complete five-minute window. The shadow filters recorded fills only; it submits no orders and uses no cash or positions.</p>
     </section>
 
+    <section class="card section shadow-card" aria-label="Trigger-price shadow test">
+      <div class="head"><div><h2>Shadow test · $0.50 first / $0.65 add-on</h2><p class="sub" id="triggerShadowStatus">Starting an isolated paper-only comparison.</p></div><span class="pill">SHADOW ONLY</span></div>
+      <div class="grid shadow-metrics">
+        <article class="shadow-metric"><div class="label">Filled-window sample</div><div class="value" id="triggerShadowProgress">0 / 100</div></article>
+        <article class="shadow-metric"><div class="label">New levels · net after fees</div><div class="value" id="triggerShadowNet">—</div></article>
+        <article class="shadow-metric"><div class="label">Active · same windows</div><div class="value" id="triggerShadowActualNet">—</div></article>
+        <article class="shadow-metric"><div class="label">Open · resolved-only drawdown</div><div class="value" id="triggerShadowRisk">—</div></article>
+      </div>
+      <p class="shadow-note" id="triggerShadowNote">Separate $5,000 virtual account; 200/400-share entries use the existing 500 ms fresh-book check, $0.99 ceiling, all-or-none sizing, and market fees. No orders are sent; the active strategy and account ledger stay unchanged.</p>
+    </section>
+
     <section class="card section">
       <div class="head"><div><h2>Open positions</h2><p class="sub">Each entry is settled independently at the market outcome.</p></div><span class="pill" id="positionCount">0 open</span></div>
         <div class="table-wrap"><table><thead><tr><th>Side / level</th><th>Shares</th><th>Entry avg</th><th>Entry time</th><th>Current bid</th><th>Unrealized net</th></tr></thead><tbody id="positions"><tr><td class="empty" colspan="6">No open positions</td></tr></tbody></table></div>
@@ -217,6 +228,29 @@
         : 'Waiting for the paper-only comparison to initialize.';
       $('shadowNote').textContent = `${Number(result.lateResolved) || 0} late fills have resolved; their actual net contribution is ${signedFmt(latePnl)} and is excluded from the shadow. Shadow uses recorded fill time and P&L after fees; it does not submit orders or alter cash, positions, or active entries.`;
     }
+    function renderTriggerPriceShadow(shadow) {
+      const result = shadow || {};
+      const metrics = result.shadow || {};
+      const actual = result.actual || {};
+      const target = Number(result.targetWindows) || 100;
+      const sampled = Number(result.sampledWindows) || 0;
+      $('triggerShadowProgress').textContent = `${sampled} / ${target}`;
+      $('triggerShadowNet').textContent = signedFmt(metrics.realizedNetPnl);
+      $('triggerShadowNet').className = 'value ' + (Number(metrics.realizedNetPnl) >= 0 ? 'good' : 'bad');
+      $('triggerShadowActualNet').textContent = actual.comparableNetPnl == null
+        ? `Pending · ${Number(actual.pendingWindows) || 0} windows`
+        : signedFmt(actual.comparableNetPnl);
+      $('triggerShadowActualNet').className = 'value ' + (Number(actual.comparableNetPnl) >= 0 ? 'good' : 'bad');
+      $('triggerShadowRisk').textContent = `${Number(metrics.openPositions) || 0} open · DD ${cashFmt(metrics.maxDrawdown)}`;
+      $('triggerShadowStatus').textContent = result.startedAt
+        ? `${safe(result.status || 'TRACKING')} · ${Number(metrics.resolved) || 0} fills settled · since ${dateTimeFmt(result.startedAt)}`
+        : 'Waiting for the isolated shadow tracker.';
+      $('triggerShadowNote').textContent = result.persistenceError
+        ? `Shadow save warning: ${safe(result.persistenceError)}. ${result.note || ''}`
+        : result.error
+          ? `Shadow unavailable: ${safe(result.error)}. Active paper strategy continues unchanged.`
+          : `${result.note || ''} Active same-window net stays pending until every matching active position resolves.`;
+    }
     function render(state) {
       const account = state.account || state.accounts?.['5m'] || {};
       $('status').textContent = state.status || 'UNKNOWN';
@@ -228,6 +262,7 @@
       $('fees').textContent = cashFmt(account.fees);
       renderEquityCurve(account);
       renderShadowComparison(state.shadowCutoffComparison);
+      renderTriggerPriceShadow(state.triggerPriceShadow);
       $('open').textContent = account.positions?.length ?? 0;
       $('closedCount').textContent = `${account.totalClosed ?? account.history?.length ?? 0} closed`;
       $('positionCount').textContent = `${account.positions?.length ?? 0} open`;

@@ -31,6 +31,10 @@ test('real process archives the old ledger, resets once, and preserves the reset
  }
  assert.ok(state,'HTTP startup timed out: '+output);
    assert.equal(state.strategy.id,'invented-btc5m-independent-price-recovery-ladder-v3');
+  assert.equal(state.triggerPriceShadow.id,'btc5m-trigger-shadow-050-065-v1');
+  assert.equal(state.triggerPriceShadow.mode,'SHADOW_ONLY');
+  assert.equal(state.triggerPriceShadow.ordersSubmitted,0);
+  assert.ok(fs.existsSync(path.join(dir,'trigger-price-shadow.json')));
   assert.equal(state.accounts['5m'].cash,5000);assert.equal(state.accounts['5m'].initialCapital,5000);assert.equal(state.accounts['5m'].totalClosed,0);
  assert.equal(state.accounts['5m'].history.length,0);
   assert.equal(state.historyResetRequestId,require('../index').PRICE_RECOVERY_RESET_REQUEST_ID);
@@ -44,6 +48,7 @@ test('real process archives the old ledger, resets once, and preserves the reset
   assert.match(state.strategy.entryRule,/until the 5-minute market window ends/);
  assert.equal(fs.readdirSync(dir).filter(n=>n.includes('.archive-')).length,1);
  assert.equal(JSON.parse(fs.readFileSync(file)).strategyId,state.strategy.id);
+ assert.equal(Object.hasOwn(JSON.parse(fs.readFileSync(file)),'triggerPriceShadow'),false);
  child.kill('SIGTERM');
  await new Promise(r=>child.once('exit',r));
  }

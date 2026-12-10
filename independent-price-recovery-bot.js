@@ -184,6 +184,7 @@ class IndependentPriceRecoveryBot extends CalibratedBot {
     this.capitalAdjustment = null;
     this.historyResetRequestId = null;
     this.shadowComparison = null;
+    this.triggerPriceShadow = null;
     this.tokenRefs = new Map();
     this.streamBooks = Object.fromEntries(SIDES.map((side) => [side, { bids: [], asks: [] }]));
     this.bookSnapshotTokens = new Set();
@@ -352,6 +353,10 @@ class IndependentPriceRecoveryBot extends CalibratedBot {
     return Math.max(0, Number(state?.entries) || 0) + this.pendingEntryCount(windowStart);
   }
 
+  attachTriggerPriceShadow(shadow) {
+    this.triggerPriceShadow = shadow || null;
+  }
+
   freshQuote(record, market, side, now) {
     const q = record?.quotes?.[side];
     return !!q
@@ -407,6 +412,13 @@ class IndependentPriceRecoveryBot extends CalibratedBot {
     }
 
     const state = this.windowState(market.start);
+    if (this.triggerPriceShadow) {
+      try {
+        this.triggerPriceShadow.consider(record, market, now);
+      } catch (error) {
+        this.triggerPriceShadow.disable(error);
+      }
+    }
     if (now >= market.end) {
       this.setDecision(record, state, 'WINDOW_END',
         'The 5-minute market has ended. Pending entries are cancelled; open positions remain for official resolution.',
@@ -861,6 +873,13 @@ class IndependentPriceRecoveryBot extends CalibratedBot {
         this.dirty = true;
       }
     }
+    if (this.triggerPriceShadow) {
+      try {
+        await this.triggerPriceShadow.settle(now, this.data, this.accounts['5m']);
+      } catch (error) {
+        this.triggerPriceShadow.disable(error);
+      }
+    }
   }
 
   resetPaperHistory(savedLedger, archiveFile, requestId = RESET_REQUEST_ID) {
@@ -1196,6 +1215,9 @@ class IndependentPriceRecoveryBot extends CalibratedBot {
       pendingEntries: [...this.pendingEntries.values()],
       windowTrades: this.windowTrades,
       shadowCutoffComparison: this.buildShadowCutoffComparison(now),
+      triggerPriceShadow: this.triggerPriceShadow
+        ? this.triggerPriceShadow.snapshot(this.accounts['5m'], now)
+        : null,
       websocket: this.websocket,
       ledgerReset: this.ledgerReset,
       capitalAdjustment: this.capitalAdjustment,
@@ -1216,5 +1238,6 @@ IndependentPriceRecoveryBot.RESET_REQUEST_ID = RESET_REQUEST_ID;
 IndependentPriceRecoveryBot.STARTING_CAPITAL = STARTING_CAPITAL;
 IndependentPriceRecoveryBot.CAPITAL_ADJUSTMENT_ID = CAPITAL_ADJUSTMENT_ID;
 IndependentPriceRecoveryBot.normalizeTimestamp = normalizeTimestamp;
+IndependentPriceRecoveryBot.validFeeSchedule = validFeeSchedule;
 IndependentPriceRecoveryBot.planAllOrNonePurchase = planAllOrNonePurchase;
 module.exports = IndependentPriceRecoveryBot;
