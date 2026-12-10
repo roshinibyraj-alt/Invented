@@ -133,7 +133,8 @@ test('dashboard serves the first-triggered-side price-recovery paper strategy', 
   assert.match(html, /New entries stop at \+3:30/i);
   assert.match(html, /pending 500 ms checks are cancelled at \+3:30/i);
   assert.match(html, /already-filled positions remain through official market resolution/i);
-  assert.match(html, /dip detection stops at \+30 seconds/i);
+  assert.match(html, /Dips can arm throughout the window; there is no separate 30-second cutoff/i);
+  assert.doesNotMatch(html, /first 30 seconds|Dip detection stops at \+30 seconds/i);
   assert.match(html, /best ask/i);
   assert.match(html, /First recovery trigger locks one side/i);
   assert.match(html, /sweeps remaining visible ask depth/i);

@@ -81,13 +81,13 @@
     </section>
 
     <section class="card section">
-      <div class="head"><div><h2>Five-minute window results</h2><p class="sub">Combined P&amp;L for every entry in a window: realized plus any live floating P&amp;L.</p></div><span class="pill" id="windowResultCount">0 windows</span></div>
+      <div class="head"><div><h2>Five-minute window results</h2><p class="sub">Current strategy only; earlier trades remain in the paper ledger.</p></div><span class="pill" id="windowResultCount">0 windows</span></div>
       <div class="table-wrap"><table><thead><tr><th>5-minute window (local time)</th><th>Entries</th><th>Status</th><th>Realized net</th><th>Floating net</th><th>Combined net</th></tr></thead><tbody id="windowResults"><tr><td class="empty" colspan="6">No window results yet</td></tr></tbody></table></div>
       <p class="sub">If any open entry has no fresh mark, its window total stays pending until it can be valued or officially resolved.</p>
     </section>
 
     <section class="card section">
-      <div class="head"><div><h2>Recent resolved trades</h2><p class="sub">Net after entry and exit fees.</p></div><span class="pill" id="closedCount">0 closed</span></div>
+      <div class="head"><div><h2>Recent resolved trades</h2><p class="sub">Current strategy only · net after entry and exit fees. Earlier trades remain in the paper ledger.</p></div><span class="pill" id="closedCount">0 shown</span></div>
       <div class="table-wrap"><table><thead><tr><th>Side / level</th><th>Entry time</th><th>5-minute window</th><th>Shares</th><th>Entry avg</th><th>Outcome</th><th>Resolved at</th><th>Net P&amp;L</th></tr></thead><tbody id="history"><tr><td class="empty" colspan="8">No resolved trades yet</td></tr></tbody></table></div>
     </section>
 
@@ -101,10 +101,10 @@
       <ul>
         <li>Both UP and DOWN sides monitor Polymarket asks; there is no BTC candle filter. The first recovery trigger locks the window to that side, and opposite-side entries are blocked.</li>
         <li>Each side has three dip levels: $0.40, $0.30, and $0.20. A level arms only when its ask falls strictly below that value. Each armed level has a 200-share first trigger at ≥ $0.50 and a separate 400-share add-on at ≥ $0.65.</li>
-        <li>Dip detection stops at +30 seconds. Armed levels can enter only before +3:30; pending 500 ms checks are cancelled at +3:30.</li>
+        <li>Dips can arm throughout the window; there is no separate 30-second cutoff. New entries and pending 500 ms checks stop at +3:30.</li>
         <li>All eligible dip levels may trigger together. If all three levels are armed, that is 600 first-stage shares plus up to 1,200 add-on shares, for a maximum of 1,800 shares in the window.</li>
         <li>After the 500 ms fresh-book check, each order sweeps remaining visible ask depth at prices up to $0.99 per share. Each rung fills all-or-none only when remaining depth and fee-inclusive cash cover its full 200 or 400 shares; otherwise zero shares fill.</li>
-        <li>New entries stop at +3:30. Any pending 500 ms check is cancelled; already-filled positions remain through official market resolution.</li>
+        <li>New entries stop at +3:30. Pending 500 ms checks are cancelled at +3:30; already-filled positions remain through official market resolution.</li>
         <li>The sweep never pays above $0.99 per share. If the full 200 shares cannot fill at or below that cap, zero shares fill.</li>
       </ul>
       <div class="decision"><b>First recovery trigger locks one side; at most 6 entries and 1,800 shares on that side per window.</b> Opposite-side entries are blocked until the next window. This is a paper experiment, not a claim that a recovery predicts the winning outcome.</div>
@@ -180,6 +180,8 @@
     }
     function render(state) {
       const account = state.account || state.accounts?.['5m'] || {};
+      const currentStrategyId = state.strategy?.id;
+      const strategyHistory = (account.history || []).filter(p => !currentStrategyId || p.strategyId === currentStrategyId);
       $('status').textContent = state.status || 'UNKNOWN';
       $('status').className = 'badge ' + (state.status === 'RUNNING' ? '' : state.status === 'ERROR' ? 'err' : 'warn');
       $('equity').textContent = cashFmt(account.equity);
@@ -189,7 +191,7 @@
       $('fees').textContent = cashFmt(account.fees);
       renderEquityCurve(account);
       $('open').textContent = account.positions?.length ?? 0;
-      $('closedCount').textContent = `${account.totalClosed ?? account.history?.length ?? 0} closed`;
+      $('closedCount').textContent = `${strategyHistory.length} shown`;
       $('positionCount').textContent = `${account.positions?.length ?? 0} open`;
       const w = state.currentWindow;
       $('marketTitle').textContent = w?.title || 'Waiting for current 5-minute market';
@@ -209,13 +211,11 @@
         : 0;
       const maxEntries = Number(state.strategy?.maxEntriesPerWindow) || 6;
       const slotsUsed = (Number(windowState?.entries) || 0) + pendingCount;
-      const detectMs = Number(state.strategy?.dipDetectionWindowMs) || 30000;
-      const now = Number(state.now) || Date.now();
-      const detectLeft = w ? Math.max(0, Math.ceil((w.start + detectMs - now) / 1000)) : 0;
       const cutoffText = w?.entryCutoffReached
         ? 'entry cutoff passed · filled positions settle at resolution'
         : `new entries stop in ${entryClock}`;
-      $('windowEntrySlots').textContent = `${Math.min(slotsUsed, maxEntries)}/${maxEntries} entries${pendingCount ? ` · ${pendingCount} pending` : ''} · ${cutoffText} · dip arming ${detectLeft ? detectLeft + 's left' : 'closed'}`;
+       const dipArmingText = w?.entryCutoffReached ? 'dip arming closed' : 'dip arming open';
+       $('windowEntrySlots').textContent = `${Math.min(slotsUsed, maxEntries)}/${maxEntries} entries${pendingCount ? ` · ${pendingCount} pending` : ''} · ${cutoffText} · ${dipArmingText}`;
       const up = w?.quotes?.UP, down = w?.quotes?.DOWN;
       $('upAsk').textContent = priceFmt(up?.bestAsk);
       $('downAsk').textContent = priceFmt(down?.bestAsk);
@@ -234,9 +234,9 @@
         <td>${Number(p.shares).toFixed(2)}</td><td>${priceFmt(p.entryPrice)}</td><td>${dateTimeFmt(p.openedAt)}</td>
         <td>${priceFmt(p.mark?.bid)}</td><td class="${Number(p.unrealizedPnl)>=0?'good':'bad'}">${signedFmt(p.unrealizedPnl)}</td></tr>`).join('')
         : '<tr><td class="empty" colspan="6">No open positions</td></tr>';
-      const summaries = account.windowSummaries || [];
+       const summaries = account.strategyWindowSummaries || account.windowSummaries || [];
       const shownSummaries = summaries.slice(0, 50);
-      $('windowResultCount').textContent = `${shownSummaries.length} of ${summaries.length} windows`;
+       $('windowResultCount').textContent = `${shownSummaries.length} current-strategy windows`;
       $('windowResults').innerHTML = shownSummaries.map(w => {
         const stateLabel = w.status === 'RESOLVED' ? 'Resolved'
           : w.status === 'OPEN' ? 'Open · live mark'
@@ -255,8 +255,7 @@
           <td class="${combinedClass}">${combined}</td>
         </tr>`;
       }).join('') || '<tr><td class="empty" colspan="6">No window results yet</td></tr>';
-      const history = account.history || [];
-      $('history').innerHTML = history.slice(0,30).map(p => `<tr>
+       $('history').innerHTML = strategyHistory.slice(0,30).map(p => `<tr>
         <td class="${p.side === 'UP' ? 'up' : 'down'}">${safe(p.side)} · ${safe(p.rungKey)}</td>
         <td>${dateTimeFmt(p.openedAt)}</td><td>${windowFmt(p.windowStart,p.windowEnd)}</td>
         <td>${Number(p.initialShares ?? p.shares).toFixed(2)}</td><td>${priceFmt(p.entryPrice)}</td>

@@ -10,9 +10,9 @@ test('strategy exposes 200-share first triggers, 400-share add-ons, and a first-
   assert.equal(STRATEGY.entryCutoffSeconds, 210);
   assert.equal(STRATEGY.entryCutoffMs, ENTRY_CUTOFF_MS);
   assert.equal(ENTRY_CUTOFF_MS, 210_000);
-  assert.equal(DIP_DETECTION_WINDOW_MS, 30_000);
-  assert.equal(STRATEGY.dipDetectionWindowMs, 30_000);
-  assert.match(STRATEGY.dipDetectionRule, /strictly before window start \+ 30,000 ms/);
+  assert.equal(DIP_DETECTION_WINDOW_MS, null);
+  assert.equal(STRATEGY.dipDetectionWindowMs, null);
+  assert.match(STRATEGY.dipDetectionRule, /no separate 30-second dip cutoff/i);
   assert.deepEqual(RUNGS.map(({ dipBelow, triggerAtOrAbove, shares }) => ({
     dipBelow, triggerAtOrAbove, shares,
   })), [
@@ -37,7 +37,8 @@ test('strategy exposes 200-share first triggers, 400-share add-ons, and a first-
   assert.match(STRATEGY.sideLockRule, /first UP or DOWN recovery trigger locks that side/i);
   assert.match(STRATEGY.entryRule, /first trigger locks the window/i);
   assert.match(STRATEGY.entryRule, /blocks opposite-side entries/i);
-  assert.match(STRATEGY.entryRule, /strictly before window start \+ 30 seconds/i);
+  assert.match(STRATEGY.entryRule, /may arm whenever.*before the \+3:30 entry cutoff/i);
+  assert.doesNotMatch(STRATEGY.entryRule, /first 30 seconds|30-second cutoff/i);
   assert.match(STRATEGY.entryRule, /no new entry may trigger at or after \+3:30/i);
   assert.match(STRATEGY.entryRule, /pending 500 ms checks are cancelled/i);
   assert.match(STRATEGY.entryRule, /up to six entries totaling 1,800 shares/i);

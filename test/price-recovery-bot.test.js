@@ -548,7 +548,7 @@ test('asks above the $0.99 ceiling cannot make up for insufficient eligible dept
   assert.match(rung.reason, /199\.000000 visible/);
 });
 
-test('entries remain eligible before +3:30 after the +30s dip-detection period', () => {
+test('entries remain eligible until +3:30 while dips can arm throughout the window', () => {
   const t = setup();
   let now = t.start + 10_000;
   t.setNow(now);
@@ -689,51 +689,37 @@ test('WebSocket book and price-change messages drive arm and recovery states', (
 });
 
 
-test('30s dip-detection: dip just before +30s arms and can recover long after +30s', () => {
-  const t = setup();
-  const key = RUNGS[0].key;
-  let now = t.start + 29_999;
-  t.setNow(now);
-  t.setQuotes(0.39, 0.70, now);
-  t.consider();
-  const rung = t.bot.windowState(t.start).sides.UP.rungs[key];
-  assert.equal(rung.armed, true);
-  assert.equal(rung.dipEventAt, now);
-
-  now = t.start + 200_000;
-  t.setNow(now);
-  t.setQuotes(0.55, 0.70, now);
-  t.consider();
-  assert.equal(rung.status, 'PENDING_LATENCY');
-  now += 501;
-  t.setNow(now);
-  t.setQuotes(0.56, 0.70, now);
-  t.consider();
-  assert.equal(rung.status, 'FILLED');
-});
-
-test('30s dip-detection: dip at or after +30s does not arm and cannot trigger', () => {
-  for (const offset of [30_000, 30_001, 120_000]) {
+test('no 30s dip cutoff: qualifying dips arm at +30s and later until the +3:30 entry cutoff', () => {
+  for (const offset of [30_000, 30_001, 120_000, 209_000]) {
     const t = setup();
     const key = RUNGS[0].key;
-    let now = t.start + offset;
+    const now = t.start + offset;
     t.setNow(now);
     t.setQuotes(0.39, 0.70, now);
     t.consider();
     const rung = t.bot.windowState(t.start).sides.UP.rungs[key];
-    assert.equal(rung.armed, false);
-    assert.equal(rung.status, 'DETECTION_CLOSED');
-    assert.match(rung.reason, /Dip detection period ended at \+30s/);
-    now += 1_000;
-    t.setNow(now);
-    t.setQuotes(0.55, 0.70, now);
-    t.consider();
-    assert.equal(t.bot.pendingEntries.size, 0);
-    assert.equal(rung.armed, false);
+    assert.equal(rung.armed, true);
+    assert.equal(rung.status, 'ARMED');
+    assert.equal(rung.dipEventAt, now);
   }
 });
 
-test('30s dip-detection: quote event time (not processing time) decides arming; armed rungs stay armed after a later dip-free period', () => {
+test('v4 DETECTION_CLOSED rung reopens before +3:30 and can arm on a later dip', () => {
+  const t = setup();
+  const key = RUNGS[0].key;
+  const state = t.bot.windowState(t.start);
+  const rung = state.sides.UP.rungs[key];
+  Object.assign(rung, { status: 'DETECTION_CLOSED', reason: 'Legacy 30-second cutoff' });
+  const now = t.start + 120_000;
+  t.setNow(now);
+  assert.equal(t.bot.windowState(t.start).sides.UP.rungs[key].status, 'WAITING_FOR_DIP');
+  t.setQuotes(0.39, 0.70, now);
+  t.consider();
+  assert.equal(rung.armed, true);
+  assert.equal(rung.status, 'ARMED');
+});
+
+test('qualifying dip event time is recorded and armed rungs remain armed until the entry cutoff', () => {
   const t = setup();
   const early = RUNGS[0].key;
   let now = t.start + 10_000;
@@ -747,15 +733,16 @@ test('30s dip-detection: quote event time (not processing time) decides arming; 
   t.consider();
   const rungs = t.bot.windowState(t.start).sides.UP.rungs;
   assert.equal(rungs[early].armed, true);
-  assert.equal(rungs[RUNGS[1].key].armed, false);
-  assert.equal(rungs[RUNGS[1].key].status, 'DETECTION_CLOSED');
+  assert.equal(rungs[RUNGS[1].key].armed, true);
+  assert.equal(rungs[RUNGS[1].key].status, 'ARMED');
+  assert.equal(rungs[RUNGS[1].key].dipEventAt, now);
   now = t.start + 200_000;
   t.setNow(now);
   t.setQuotes(0.55, 0.70, now);
   t.consider();
   assert.equal(rungs[early].status, 'PENDING_LATENCY');
-  assert.equal(rungs[RUNGS[1].key].armed, false);
-  assert.equal(t.bot.pendingEntries.has(`${t.start}:UP:${RUNGS[1].key}`), false);
+  assert.equal(rungs[RUNGS[1].key].status, 'PENDING_LATENCY');
+  assert.equal(t.bot.pendingEntries.has(`${t.start}:UP:${RUNGS[1].key}`), true);
 });
 
 test('new thresholds: FIRST triggers at exactly $0.50, not at $0.499; ADD_ON at exactly $0.65, not at $0.649', () => {

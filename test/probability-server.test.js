@@ -42,9 +42,15 @@ test('root serves the first-triggered-side price-recovery state, health endpoint
   bot.accounts['5m'].history = [{
     id: 'closed-example', strategyId: Bot.STRATEGY.id, timeframe: '5m',
     side: 'DOWN', rungKey: RUNGS[1].key, winner: 'DOWN', initialShares: 100, shares: 100,
-    entryPrice: 0.30, openedAt: 1_699_999_980_000,
+    entryPrice: 0.30, openedAt: 1_699_999_980_000, windowStart: market.start, windowEnd: market.end,
     exitPrice: 1, closedAt: 1_699_999_995_000, pnl: 68, fees: 1,
   }];
+  bot.accounts['5m'].history.push({
+    id: 'legacy-v4-closed', strategyId: Bot.PREVIOUS_STRATEGY_ID, timeframe: '5m',
+    side: 'UP', rungKey: 'legacy-v4-rung', winner: 'DOWN', initialShares: 100, shares: 100,
+    entryPrice: 0.30, openedAt: 1_699_999_680_000, windowStart: 1_699_999_500_000,
+    windowEnd: 1_699_999_800_000, exitPrice: 0, closedAt: 1_699_999_795_000, pnl: -30, fees: 1,
+  });
   bot.accounts['5m'].equityCurve = [
     { at: 1_699_999_990_000, equity: 1498 },
     { at: 1_700_000_000_000, equity: 1523 },
@@ -68,7 +74,7 @@ test('root serves the first-triggered-side price-recovery state, health endpoint
   assert.equal(state.strategy.oneSidePerWindow, true);
   assert.equal(state.currentWindow.trades.lockedSide, null);
   assert.equal(state.strategy.entryCutoffSeconds, 210);
-  assert.equal(state.strategy.dipDetectionWindowMs, 30_000);
+  assert.equal(state.strategy.dipDetectionWindowMs, null);
   assert.equal(state.currentWindow.entriesOpen, true);
   assert.equal(state.currentWindow.entryCutoffReached, false);
   assert.equal(state.currentWindow.entryCutoffAt, market.start + 210_000);
@@ -79,12 +85,16 @@ test('root serves the first-triggered-side price-recovery state, health endpoint
   assert.equal(state.account.positions[0].openedAt, 1_699_999_990_000);
   assert.equal(state.account.positions[0].mark.at, 1_700_000_000_000);
   assert.equal(state.account.history[0].closedAt, 1_699_999_995_000);
+  assert.equal(state.account.history.length, 2, 'the v4 row remains in the full account ledger');
+  assert.equal(state.account.windowSummaries.length, 2, 'full-ledger summaries remain available');
+  assert.equal(state.account.strategyWindowSummaries.length, 1, 'dashboard summaries are scoped to v5');
 
   const html = await (await fetch(url)).text();
   assert.match(html, /BTC 5-minute paper bot/i);
   assert.match(html, /ask falls strictly below/);
+  assert.match(html, /Dips can arm throughout the window; there is no separate 30-second cutoff/i);
   assert.match(html, /new entries stop at \+3:30/i);
-  assert.match(html, /pending 500 ms check is cancelled/i);
+  assert.match(html, /pending 500 ms checks are cancelled at \+3:30/i);
   assert.match(html, /Entry cutoff in/);
   assert.doesNotMatch(html, /150-second cutoff|cutoff blocks all strategy entries|Entry cutoff timer/i);
   assert.match(html, /color-scheme:\s*dark/);
@@ -126,6 +136,10 @@ test('root serves the first-triggered-side price-recovery state, health endpoint
   assert.match(node('positions').innerHTML, /UP/);
   assert.match(node('positions').innerHTML, /dip-040-first-050/);
   assert.match(node('history').innerHTML, /dip-030-first-050/);
+  assert.doesNotMatch(node('history').innerHTML, /legacy-v4-rung/);
+  assert.equal(node('closedCount').textContent, '1 shown');
+  assert.equal(node('windowResultCount').textContent, '1 current-strategy windows');
+  assert.doesNotMatch(node('windowResults').innerHTML, /legacy-v4/);
   assert.equal(node('equityChart').hidden, false);
   assert.match(node('equityLine').d, /^M/);
   assert.match(node('equityCurveNote').textContent, /2 saved samples/);

@@ -202,7 +202,7 @@ async function main() {
   bot.start();
   const server = startServer(bot, process.env.PORT || 3000);
 
-  console.log('MODE: PAPER ONLY -- demo capital $5,000. Dip levels arm only during the first 30 seconds; new entries and pending 500 ms checks stop at +3:30. Filled positions stay open through official resolution. Both UP and DOWN monitor Polymarket asks; the first recovery trigger locks that side. $0.40/$0.30/$0.20 dips arm 200-share entries at $0.50 and 400-share add-ons at $0.65, up to six entries / 1,800 shares. Fills use fresh visible ask depth, all-or-none sizing, fees, cash limits, and a $0.99 ceiling. No shadow strategies are running.');
+  console.log('MODE: PAPER ONLY -- demo capital $5,000. Dip levels may arm on any qualifying ask dip before +3:30; new entries and pending 500 ms checks stop at +3:30. Filled positions stay open through official resolution. Both UP and DOWN monitor Polymarket asks; the first recovery trigger locks that side. $0.40/$0.30/$0.20 dips arm 200-share entries at $0.50 and 400-share add-ons at $0.65, up to six entries / 1,800 shares. Fills use fresh visible ask depth, all-or-none sizing, fees, cash limits, and a $0.99 ceiling. No shadow strategies are running.');
 
   let stopping = false;
   const shutdown = async () => {

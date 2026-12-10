@@ -45,6 +45,8 @@ test('real process archives the old ledger, resets once, and preserves the reset
  assert.equal(state.accounts['5m'].positions.length,0);
    assert.equal(state.strategy.maxEntriesPerWindow,6);
    assert.equal(state.strategy.entryCutoffSeconds,210);
+    assert.equal(state.strategy.dipDetectionWindowMs,null);
+    assert.match(state.strategy.entryRule,/may arm whenever.*before the \+3:30 entry cutoff/i);
    assert.match(state.strategy.entryRule,/no new entry may trigger at or after \+3:30/i);
  assert.equal(fs.readdirSync(dir).filter(n=>n.includes('.archive-')).length,1);
  assert.equal(JSON.parse(fs.readFileSync(file)).strategyId,state.strategy.id);

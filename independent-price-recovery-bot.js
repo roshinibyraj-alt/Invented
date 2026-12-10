@@ -3,7 +3,7 @@
 const { CalibratedBot, quote } = require('./calibrated-bot');
 const defaultMarketData = require('./wick-market-data');
 const {
-  STRATEGY, RUNGS, WINDOW_MS, DIP_DETECTION_WINDOW_MS, ENTRY_CUTOFF_MS,
+  STRATEGY, RUNGS, WINDOW_MS, ENTRY_CUTOFF_MS,
 } = require('./price-recovery-strategy');
 
 const SIDES = ['UP', 'DOWN'];
@@ -223,10 +223,22 @@ class IndependentPriceRecoveryBot extends CalibratedBot {
     const key = String(windowStart);
     if (!this.windowTrades[key]) this.windowTrades[key] = newWindowState(windowStart);
     const state = this.windowTrades[key];
-    if (this.records['5m']?.market?.start === windowStart
-      && this.restoreWindowSideLock(state, windowStart)) {
-      this.blockOtherSideEntries(this.records['5m'].market, state, state.lockedSide);
-      this.dirty = true;
+    const currentMarket = this.records['5m']?.market;
+    if (currentMarket?.start === windowStart) {
+      if (!state.cutoffReached && this.now() < currentMarket.start + ENTRY_CUTOFF_MS) {
+        for (const side of SIDES) {
+          for (const rungState of Object.values(state.sides?.[side]?.rungs || {})) {
+            if (rungState.status !== 'DETECTION_CLOSED' || rungState.armed || rungState.fired) continue;
+            rungState.status = 'WAITING_FOR_DIP';
+            rungState.reason = 'The separate 30-second dip cutoff was removed; this rung may arm on any qualifying dip before +3:30.';
+            this.dirty = true;
+          }
+        }
+      }
+      if (this.restoreWindowSideLock(state, windowStart)) {
+        this.blockOtherSideEntries(currentMarket, state, state.lockedSide);
+        this.dirty = true;
+      }
     }
     const keys = Object.keys(this.windowTrades).sort((a, b) => Number(a) - Number(b));
     for (const old of keys.slice(0, Math.max(0, keys.length - 40))) {
@@ -390,9 +402,9 @@ class IndependentPriceRecoveryBot extends CalibratedBot {
     }
     for (const side of SIDES) {
       for (const rungState of Object.values(state.sides?.[side]?.rungs || {})) {
-        if (rungState.fired || rungState.status !== 'ARMED') continue;
+        if (rungState.fired || rungState.status === 'CANCELLED_AT_CUTOFF') continue;
         rungState.status = 'CANCELLED_AT_CUTOFF';
-        rungState.reason = 'The +3:30 entry cutoff passed; this armed rung cannot open a position in this window.';
+        rungState.reason = 'The +3:30 entry cutoff passed; this rung cannot open a position in this window.';
       }
     }
     state.cutoffAt = cutoffAt;
@@ -478,17 +490,6 @@ class IndependentPriceRecoveryBot extends CalibratedBot {
     }
     const sideState = state.sides[side];
     const q = record.quotes?.[side];
-    if (now >= market.start + DIP_DETECTION_WINDOW_MS) {
-      for (const rung of RUNGS) {
-        const rungState = sideState.rungs[rung.key];
-        if (rungState.fired || rungState.armed
-          || !['WAITING_FOR_DIP', 'DETECTION_CLOSED'].includes(rungState.status)) continue;
-        const reason = `Dip detection period ended at +${DIP_DETECTION_WINDOW_MS / 1000}s without a qualifying dip below $${rung.dipBelow.toFixed(2)}; this rung cannot arm in this window.`;
-        if (rungState.status !== 'DETECTION_CLOSED' || rungState.reason !== reason) this.dirty = true;
-        rungState.status = 'DETECTION_CLOSED';
-        rungState.reason = reason;
-      }
-    }
     if (!this.freshQuote(record, market, side, now)) {
       for (const rung of RUNGS) {
         const rungState = sideState.rungs[rung.key];
@@ -496,7 +497,7 @@ class IndependentPriceRecoveryBot extends CalibratedBot {
         const pending = this.pendingEntries.get(this.pendingKey(market.start, side, rung.key));
         if (pending && now - pending.requestedAt > 5000) {
           this.pendingEntries.delete(this.pendingKey(market.start, side, rung.key));
-          rungState.status = rungState.armed ? 'ARMED' : now >= market.start + DIP_DETECTION_WINDOW_MS ? 'DETECTION_CLOSED' : 'WAITING_FOR_DIP';
+          rungState.status = rungState.armed ? 'ARMED' : 'WAITING_FOR_DIP';
           rungState.reason = 'No fresh post-latency ask book; waiting for another recovery crossing.';
           this.dirty = true;
         }
@@ -504,7 +505,6 @@ class IndependentPriceRecoveryBot extends CalibratedBot {
       return;
     }
 
-    const detectionClosed = (eventAt) => eventAt >= market.start + DIP_DETECTION_WINDOW_MS;
     for (const rung of RUNGS) {
       const rungState = sideState.rungs[rung.key];
       if (rungState.fired) continue;
@@ -539,7 +539,7 @@ class IndependentPriceRecoveryBot extends CalibratedBot {
 
       const previousAsk = rungState.lastAsk;
       const dipEventAt = Number(q.exchangeAt);
-      if (q.bestAsk < rung.dipBelow && (rungState.armed || !detectionClosed(dipEventAt))) {
+      if (q.bestAsk < rung.dipBelow) {
         if (!rungState.armed) {
           rungState.armed = true;
           rungState.dippedAt = now;
@@ -914,7 +914,7 @@ class IndependentPriceRecoveryBot extends CalibratedBot {
       archivedClosed: previous?.history?.length || 0,
       archivedOpen: previous?.positions?.length || 0,
       previousCash: previous?.cash ?? null,
-      reason: 'User approved a 30-second dip-detection period (dips strictly before window start + 30 s arm; armed rungs may recover until market close), a fresh $5,000 paper balance, and reset history; prior PAPER ledger archived.',
+      reason: 'User approved removal of the separate 30-second dip cutoff; qualifying dips may arm before the +3:30 entry cutoff while preserving the paper ledger.',
     };
     this.log('Archived the prior paper history and started a fresh $5,000 two-step price-recovery ledger.');
     this.dirty = true;
@@ -1001,8 +1001,9 @@ class IndependentPriceRecoveryBot extends CalibratedBot {
     }
   }
 
-  buildWindowSummaries(account) {
+  buildWindowSummaries(account, strategyId = null) {
     const groups = new Map();
+    const isIncluded = (position) => !strategyId || position.strategyId === strategyId;
     const getGroup = (position) => {
       const windowStart = Number(position.windowStart);
       if (!Number.isFinite(windowStart)) return null;
@@ -1025,6 +1026,7 @@ class IndependentPriceRecoveryBot extends CalibratedBot {
     };
 
     for (const position of this.accounts['5m'].history) {
+      if (!isIncluded(position)) continue;
       const group = getGroup(position);
       if (!group) continue;
       group.entryCount += 1;
@@ -1037,6 +1039,7 @@ class IndependentPriceRecoveryBot extends CalibratedBot {
     }
 
     for (const position of account.positions) {
+      if (!isIncluded(position)) continue;
       const group = getGroup(position);
       if (!group) continue;
       group.entryCount += 1;
@@ -1109,6 +1112,7 @@ class IndependentPriceRecoveryBot extends CalibratedBot {
     const now = this.now();
     const account = this.account('5m', now);
     account.windowSummaries = this.buildWindowSummaries(account);
+    account.strategyWindowSummaries = this.buildWindowSummaries(account, STRATEGY.id);
     const record = this.records['5m'];
     const market = record?.market;
     const state = market ? this.windowTrades[String(market.start)] || null : null;
