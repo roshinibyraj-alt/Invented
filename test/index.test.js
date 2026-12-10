@@ -26,7 +26,7 @@ function makeStubBot() {
 test('paper startup banner matches the paired UP/DOWN strategy and $0.75 take-profit', () => {
   const source = fs.readFileSync(require.resolve('../index'), 'utf8');
   assert.match(source, /buy 200 UP and 200 DOWN/i);
-  assert.match(source, /actual average prices sum to at most \$1\.01/i);
+  assert.match(source, /sweeping up to \$0\.02 above each side’s best ask/i);
   assert.match(source, /Place a \$0\.75 limit sell/i);
   assert.match(source, /After one side fully takes profit, cancel the opposite take-profit/i);
   assert.match(source, /No live orders are submitted/i);
@@ -293,6 +293,42 @@ test('paired strategy archives the old ladder, clears 41 trades and 2 open posit
   assert.equal(restarted.accounts['5m'].history.length, 0);
   assert.equal(restarted.ledgerReset.requestId, Bot.RESET_REQUEST_ID);
   assert.equal(archived.accounts['5m'].history.length, 41, 'restart does not archive/reset twice');
+});
+
+test('paired-strategy execution update restores the active ledger and open positions without resetting', async () => {
+  const Bot = require('../paired-binary-bot');
+  let archived = 0;
+  let flushed = null;
+  const position = { id: 'active-down', strategyId: Bot.STRATEGY.id, side: 'DOWN', shares: 200 };
+  const closedTrade = { id: 'closed-up', strategyId: Bot.STRATEGY.id, side: 'UP', pnl: 12.5 };
+  const ledger = {
+    strategyId: Bot.STRATEGY.id,
+    historyResetRequestId: Bot.RESET_REQUEST_ID,
+    ledgerReset: { requestId: Bot.RESET_REQUEST_ID, initialCapital: 5000 },
+    accounts: {
+      '5m': {
+        initialCapital: 5000,
+        cash: 4800,
+        positions: [position],
+        history: [closedTrade],
+      },
+    },
+    events: [],
+    windowTrades: { '123': { pairEntryStatus: 'FILLED' } },
+  };
+  const bot = new Bot({ now: () => 1_800_000_100_000, marketData: {} });
+  bot.ledgerStore = {
+    async archive() { archived += 1; throw new Error('execution update must not archive'); },
+    async save(value) { flushed = structuredClone(value); },
+  };
+
+  assert.equal(await restoreOrResetLedger(bot, ledger, Bot.STRATEGY.id), 'restored');
+  assert.equal(archived, 0);
+  assert.deepEqual(bot.accounts['5m'].positions, [position]);
+  assert.deepEqual(bot.accounts['5m'].history, [closedTrade]);
+  assert.deepEqual(bot.windowTrades, { '123': { pairEntryStatus: 'FILLED' } });
+  assert.equal(bot.historyResetRequestId, Bot.RESET_REQUEST_ID);
+  assert.deepEqual(flushed.accounts['5m'].positions, [position]);
 });
 
 test('capital increase tops the active $1,500 ledger to $5,000 once without clearing activity', async () => {

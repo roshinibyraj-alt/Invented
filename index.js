@@ -235,7 +235,7 @@ async function main() {
   bot.start();
   const server = startServer(bot, process.env.PORT || 3000);
 
-  console.log('MODE: PAPER ONLY -- demo capital $5,000. In each new BTC 5-minute window, buy 200 UP and 200 DOWN only when both fresh ask books can fully fill and actual average prices sum to at most $1.01; fees are charged separately. Place a $0.75 limit sell for each side against visible bids at or above the limit. After one side fully takes profit, cancel the opposite take-profit and hold its remaining shares for official resolution. No live orders are submitted.');
+  console.log('MODE: PAPER ONLY -- demo capital $5,000. In each new BTC 5-minute window, buy 200 UP and 200 DOWN only when both fresh ask books can fully fill by sweeping up to $0.02 above each side’s best ask (maximum $0.99 per share); there is no fixed combined-price cap, and fees are charged separately. Place a $0.75 limit sell for each side against visible bids at or above the limit. After one side fully takes profit, cancel the opposite take-profit and hold its remaining shares for official resolution. No live orders are submitted.');
 
   let stopping = false;
   const shutdown = async () => {

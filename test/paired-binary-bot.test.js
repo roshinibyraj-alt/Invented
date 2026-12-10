@@ -67,7 +67,7 @@ function setup(options = {}) {
   };
 }
 
-test('enters both 200-share legs only when actual average prices fit the $1.01 gate', () => {
+test('enters both 200-share legs when each side has full depth within its slippage ceiling', () => {
   const ctx = setup();
   const startingCash = ctx.bot.accounts['5m'].cash;
   ctx.bot.consider('5m', ctx.now);
@@ -89,13 +89,23 @@ test('enters both 200-share legs only when actual average prices fit the $1.01 g
   assert.equal(account.positions.length, 2, 'repeated checks cannot open a second pair');
 });
 
-test('waits without trading when executable pair averages exceed $1.01', () => {
-  const ctx = setup({ down: { ask: 0.54, bid: 0.52 } });
+test('allows a combined average above the illustrative $1.01 when each leg is within its own cap', () => {
+  const ctx = setup({
+    up: {
+      ask: 0.48,
+      asks: [{ price: 0.48, size: 100 }, { price: 0.50, size: 100 }],
+    },
+  });
   ctx.bot.consider('5m', ctx.now);
 
-  assert.equal(ctx.bot.accounts['5m'].positions.length, 0);
-  assert.equal(ctx.bot.accounts['5m'].cash, 5000);
-  assert.equal(ctx.bot.windowTrades[String(START)].pairEntryStatus, 'WAITING_FOR_SPREAD');
+  const state = ctx.bot.windowTrades[String(START)];
+  assert.equal(ctx.bot.accounts['5m'].positions.length, 2);
+  assert.equal(state.pairEntryStatus, 'FILLED');
+  assert.equal(state.pairEntry.upAveragePrice, 0.49);
+  assert.equal(state.pairEntry.downAveragePrice, 0.53);
+  assert.equal(state.pairEntry.combinedAveragePrice, 1.02);
+  assert.equal(state.pairEntry.upPriceCeiling, 0.5);
+  assert.equal(state.pairEntry.downPriceCeiling, 0.55);
 });
 
 test('does not enter one side or partial size when either ask lacks full depth', () => {
@@ -107,18 +117,34 @@ test('does not enter one side or partial size when either ask lacks full depth',
   assert.equal(ctx.bot.windowTrades[String(START)].pairEntryStatus, 'WAITING_FOR_DEPTH');
 });
 
-test('swept average prices, rather than just best asks, must satisfy the pair gate', () => {
+test('uses depth up to two cents above best ask but rejects depth beyond the per-side cap', () => {
   const ctx = setup({
     up: {
       ask: 0.48,
-      asks: [{ price: 0.48, size: 100 }, { price: 0.50, size: 100 }],
+      asks: [{ price: 0.48, size: 100 }, { price: 0.51, size: 100 }],
     },
   });
   ctx.bot.consider('5m', ctx.now);
 
   assert.equal(ctx.bot.accounts['5m'].positions.length, 0);
-  assert.equal(ctx.bot.windowTrades[String(START)].pairEntryStatus, 'WAITING_FOR_SPREAD');
-  assert.ok(ctx.bot.records['5m'].decision.reason.includes('Actual swept averages'));
+  assert.equal(ctx.bot.windowTrades[String(START)].pairEntryStatus, 'WAITING_FOR_DEPTH');
+  assert.equal(ctx.bot.records['5m'].decision.up.priceCeiling, 0.5);
+  assert.equal(ctx.bot.records['5m'].decision.up.visibleShares, 100);
+});
+
+test('fills at the one-cent level when enough shares are available there', () => {
+  const ctx = setup({
+    up: {
+      ask: 0.48,
+      asks: [{ price: 0.48, size: 100 }, { price: 0.49, size: 100 }],
+    },
+  });
+  ctx.bot.consider('5m', ctx.now);
+
+  const state = ctx.bot.windowTrades[String(START)];
+  assert.equal(state.pairEntryStatus, 'FILLED');
+  assert.equal(state.pairEntry.upAveragePrice, 0.485);
+  assert.equal(state.pairEntry.upPriceCeiling, 0.5);
 });
 
 test('charges venue fees on both entry and take-profit fills', () => {

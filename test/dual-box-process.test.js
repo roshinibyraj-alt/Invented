@@ -44,9 +44,11 @@ test('real process archives the old ledger, resets once, and preserves the reset
  assert.equal(state.ledgerReset.at,resetAt);
  assert.equal(state.accounts['5m'].positions.length,0);
     assert.equal(state.strategy.sharesPerSide,200);
-    assert.equal(state.strategy.combinedEntryPriceLimit,1.01);
+     assert.equal(state.strategy.maxSlippagePerSide,0.02);
+     assert.equal(state.strategy.maxPricePerLeg,0.99);
     assert.equal(state.strategy.takeProfitLimitPrice,0.75);
-    assert.match(state.strategy.entryRule,/both fresh executable ask books/i);
+  assert.match(state.strategy.entryRule,/both legs must fully fill/i);
+  assert.match(state.strategy.entryRule,/no fixed combined-price cap/i);
  assert.equal(fs.readdirSync(dir).filter(n=>n.includes('.archive-')).length,1);
  assert.equal(JSON.parse(fs.readFileSync(file)).strategyId,state.strategy.id);
  assert.equal(Object.hasOwn(JSON.parse(fs.readFileSync(file)),'triggerPriceShadow'),false);

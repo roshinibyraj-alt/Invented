@@ -115,7 +115,7 @@
         <strong id="pairPrice">Waiting</strong>
         <span class="badge" id="pairStatus">WAITING</span>
       </div>
-      <div class="gate" id="pairGate">Buy both legs only when actual average entry prices total $1.01 or less.</div>
+      <div class="gate" id="pairGate">Both 200-share legs must fill within $0.02 of each side’s best ask, capped at $0.99 per share. No combined-price cap.</div>
       <div class="statGrid" style="margin-top:17px">
         <div class="stat"><div class="label">Cash</div><div class="value" id="cash">$—</div><div class="small">Free demo balance</div></div>
         <div class="stat"><div class="label">Account equity</div><div class="value" id="equity">$—</div><div class="small" id="equityNote">Including open positions</div></div>
@@ -128,10 +128,10 @@
       <div class="legStats">
         <div class="mini"><div class="label">UP best ask</div><div class="value green" id="upAsk">—</div><div class="small">200 shares planned</div></div>
         <div class="mini"><div class="label">DOWN best ask</div><div class="value violet" id="downAsk">—</div><div class="small">200 shares planned</div></div>
-        <div class="mini"><div class="label">Combined ask</div><div class="value cyan" id="combinedAsk">—</div><div class="small">Maximum $1.01</div></div>
+        <div class="mini"><div class="label">Combined ask</div><div class="value cyan" id="combinedAsk">—</div><div class="small">Context only · no combined cap</div></div>
         <div class="mini"><div class="label">Fees</div><div class="value amber" id="feeTotal">$—</div><div class="small">Charged separately</div></div>
       </div>
-      <div class="rule" style="margin-top:12px">If either leg lacks full visible depth, the bot enters neither side. Both $0.75 take-profit orders are placed only after the full pair fills.</div>
+      <div class="rule" style="margin-top:12px">Sweep each side up to $0.02 above its best ask (maximum $0.99). If either leg lacks full visible depth or fee-inclusive cash, the bot enters neither side. Both $0.75 take-profit orders are placed only after the full pair fills.</div>
     </article>
   </section>
 
@@ -183,7 +183,7 @@
     const status = trades.status || w.pairEntryStatus || 'WAITING';
     $('pairStatus').textContent = orderLabel(status);
     $('pairStatus').className = 'badge ' + (status === 'PAIR_ACTIVE' || status === 'TAKE_PROFITS_RESTING' ? 'good' : status === 'TAKE_PROFIT_FILLED' ? 'good' : 'off');
-    $('pairGate').textContent = state.strategy?.entryRule || 'Both 200-share legs require fresh full-depth asks with actual average prices totaling no more than $1.01.';
+    $('pairGate').textContent = state.strategy?.entryRule || 'Both 200-share legs must fill within $0.02 of each side’s best ask, capped at $0.99 per share. No combined-price cap.';
     $('cash').textContent = money(a.cash);
     $('equity').textContent = a.equity == null ? 'Pending' : money(a.equity);
     $('equityNote').textContent = a.valuationComplete ? 'Open positions marked from fresh bids' : 'At least one open position lacks a complete fresh mark';
@@ -197,8 +197,8 @@
     $('downAsk').textContent = price(quotes.DOWN?.bestAsk);
     const askSum = Number(quotes.UP?.bestAsk) + Number(quotes.DOWN?.bestAsk);
     $('combinedAsk').textContent = Number.isFinite(askSum) ? '$' + askSum.toFixed(3) : '—';
-    $('spreadBadge').textContent = pair ? 'Filled ' + Number(pair.combinedAveragePrice).toFixed(3) : (Number.isFinite(askSum) ? (askSum <= 1.01 ? 'Gate open' : 'Above $1.01') : 'No pair yet');
-    $('spreadBadge').className = 'badge ' + (pair || (Number.isFinite(askSum) && askSum <= 1.01) ? 'good' : 'off');
+    $('spreadBadge').textContent = pair ? 'Filled ' + Number(pair.combinedAveragePrice).toFixed(3) : (Number.isFinite(askSum) ? 'Checking depth' : 'No pair yet');
+    $('spreadBadge').className = 'badge ' + (pair ? 'good' : 'off');
     $('feeTotal').textContent = pair ? money(pair.combinedFees) : '$—';
     $('legs').innerHTML = positions.length ? positions.map(p => {
       const side = titleSide(p.side), color = side === 'UP' ? 'up' : 'down';

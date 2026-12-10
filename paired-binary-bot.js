@@ -178,16 +178,6 @@ class PairedBinaryBot extends IndependentPriceRecoveryBot {
     if (state.lastPairQuoteKey === quoteKey) return;
     state.lastPairQuoteKey = quoteKey;
     state.pairAttempts += 1;
-    const bestAskSum = Number(up.bestAsk) + Number(down.bestAsk);
-    if (bestAskSum > STRATEGY.combinedEntryPriceLimit + EPSILON) {
-      state.status = 'WAITING_FOR_SPREAD';
-      state.pairEntryStatus = 'WAITING_FOR_SPREAD';
-      this.decide(record, state, 'WAIT',
-        `Combined best asks are $${bestAskSum.toFixed(3)}; waiting for $${STRATEGY.combinedEntryPriceLimit.toFixed(2)} or less.`,
-        { upAsk: up.bestAsk, downAsk: down.bestAsk, combinedBestAsk: bestAskSum }, now);
-      return;
-    }
-
     const fees = PairedBinaryBot.validFeeSchedule(market);
     if (!fees) {
       state.status = 'WAITING_FOR_FEES';
@@ -197,10 +187,18 @@ class PairedBinaryBot extends IndependentPriceRecoveryBot {
       return;
     }
     const account = this.accounts['5m'];
+    const upPriceCeiling = Math.min(
+      Number(up.bestAsk) + STRATEGY.maxSlippagePerSide,
+      STRATEGY.maxPricePerLeg,
+    );
+    const downPriceCeiling = Math.min(
+      Number(down.bestAsk) + STRATEGY.maxSlippagePerSide,
+      STRATEGY.maxPricePerLeg,
+    );
     const upPlan = PairedBinaryBot.planAllOrNonePurchase({
       asks: up.asks,
       cash: account.cash,
-      maxPrice: STRATEGY.maxPricePerLeg,
+      maxPrice: upPriceCeiling,
       requestedShares: STRATEGY.sharesPerSide,
       fees,
     });
@@ -208,7 +206,7 @@ class PairedBinaryBot extends IndependentPriceRecoveryBot {
     const downPlan = upPlan.filled ? PairedBinaryBot.planAllOrNonePurchase({
       asks: down.asks,
       cash: downCash,
-      maxPrice: STRATEGY.maxPricePerLeg,
+      maxPrice: downPriceCeiling,
       requestedShares: STRATEGY.sharesPerSide,
       fees,
     }) : null;
@@ -218,8 +216,18 @@ class PairedBinaryBot extends IndependentPriceRecoveryBot {
       this.decide(record, state, 'WAIT',
         'Both legs must have full visible ask depth and fee-inclusive cash; no one-sided or partial pair was entered.',
         {
-          up: { filled: upPlan.filled, visibleShares: upPlan.visibleShares, affordableShares: upPlan.shares },
-          down: downPlan ? { filled: downPlan.filled, visibleShares: downPlan.visibleShares, affordableShares: downPlan.shares } : null,
+          maxSlippagePerSide: STRATEGY.maxSlippagePerSide,
+          maxPricePerLeg: STRATEGY.maxPricePerLeg,
+          up: {
+            filled: upPlan.filled, visibleShares: upPlan.visibleShares,
+            affordableShares: upPlan.shares, startingAsk: Number(up.bestAsk),
+            priceCeiling: upPriceCeiling,
+          },
+          down: downPlan ? {
+            filled: downPlan.filled, visibleShares: downPlan.visibleShares,
+            affordableShares: downPlan.shares, startingAsk: Number(down.bestAsk),
+            priceCeiling: downPriceCeiling,
+          } : null,
         }, now);
       return;
     }
@@ -227,15 +235,6 @@ class PairedBinaryBot extends IndependentPriceRecoveryBot {
     const combinedAveragePrice = upPlan.entryPrice + downPlan.entryPrice;
     const combinedFees = upPlan.entryFees + downPlan.entryFees;
     const combinedCost = upPlan.cost + downPlan.cost;
-    if (combinedAveragePrice > STRATEGY.combinedEntryPriceLimit + EPSILON) {
-      state.status = 'WAITING_FOR_SPREAD';
-      state.pairEntryStatus = 'WAITING_FOR_SPREAD';
-      this.decide(record, state, 'WAIT',
-        `Actual swept averages total $${combinedAveragePrice.toFixed(4)}; this exceeds the $${STRATEGY.combinedEntryPriceLimit.toFixed(2)} pair-price limit.`,
-        { upAverage: upPlan.entryPrice, downAverage: downPlan.entryPrice, combinedAveragePrice }, now);
-      return;
-    }
-
     const plans = { UP: upPlan, DOWN: downPlan };
     for (const side of SIDES) {
       const plan = plans[side];
@@ -266,7 +265,7 @@ class PairedBinaryBot extends IndependentPriceRecoveryBot {
         openedAt: now,
         mark: null,
         status: 'OPEN',
-        entryReason: `Bought ${STRATEGY.sharesPerSide} ${side} shares as the paired entry; combined executed averages were $${combinedAveragePrice.toFixed(4)} (limit $${STRATEGY.combinedEntryPriceLimit.toFixed(2)}).`,
+        entryReason: `Bought ${STRATEGY.sharesPerSide} ${side} shares as the paired entry; swept from $${Number(side === 'UP' ? up.bestAsk : down.bestAsk).toFixed(4)} up to $${(side === 'UP' ? upPriceCeiling : downPriceCeiling).toFixed(4)} maximum.`,
         fillModel: 'PAPER_PAIRED_VISIBLE_ASK_ALL_OR_NONE',
         takeProfitOrder: {
           type: 'LIMIT_SELL',
@@ -295,6 +294,11 @@ class PairedBinaryBot extends IndependentPriceRecoveryBot {
       upAveragePrice: upPlan.entryPrice,
       downAveragePrice: downPlan.entryPrice,
       combinedAveragePrice,
+      upStartingAsk: Number(up.bestAsk),
+      downStartingAsk: Number(down.bestAsk),
+      upPriceCeiling,
+      downPriceCeiling,
+      maxSlippagePerSide: STRATEGY.maxSlippagePerSide,
       combinedCost,
       combinedFees,
       combinedCashOutlay: combinedCost + combinedFees,
@@ -304,7 +308,7 @@ class PairedBinaryBot extends IndependentPriceRecoveryBot {
       positionIds: { UP: `paired-${market.start}-UP`, DOWN: `paired-${market.start}-DOWN` },
     };
     this.decide(record, state, 'PAIR_FILLED',
-      `Bought 200 UP and 200 DOWN at combined average $${combinedAveragePrice.toFixed(4)}; both $0.75 limit-sell orders are active.`,
+      `Bought 200 UP and 200 DOWN at combined average $${combinedAveragePrice.toFixed(4)} using up to $${STRATEGY.maxSlippagePerSide.toFixed(2)} ask slippage per side; both $0.75 limit-sell orders are active.`,
       state.pairEntry, now);
     state.status = 'PAIR_ACTIVE';
     this.log(`Paired entry: 200 UP at $${upPlan.entryPrice.toFixed(4)} and 200 DOWN at $${downPlan.entryPrice.toFixed(4)}; combined $${combinedAveragePrice.toFixed(4)}, fees $${combinedFees.toFixed(4)}.`);
@@ -603,7 +607,8 @@ class PairedBinaryBot extends IndependentPriceRecoveryBot {
       secondsRemaining: Math.max(0, Math.ceil((market.end - now) / 1000)),
       pairEntryStatus: state.pairEntryStatus,
       pairEntry: state.pairEntry,
-      combinedEntryPriceLimit: STRATEGY.combinedEntryPriceLimit,
+      maxSlippagePerSide: STRATEGY.maxSlippagePerSide,
+      maxPricePerLeg: STRATEGY.maxPricePerLeg,
       takeProfitLimitPrice: STRATEGY.takeProfitLimitPrice,
       takeProfitWinner: state.takeProfitWinner,
       takeProfitOrders: state.takeProfitOrders,

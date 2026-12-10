@@ -48,7 +48,8 @@ test('paired dashboard is separate at /paired while the existing root dashboard 
   const state = await (await fetch(`${url}/api/state`)).json();
   assert.equal(state.strategy.id, PairedBinaryBot.STRATEGY.id);
   assert.equal(state.strategy.sharesPerSide, 200);
-  assert.equal(state.strategy.combinedEntryPriceLimit, 1.01);
+  assert.equal(state.strategy.maxSlippagePerSide, 0.02);
+  assert.equal(state.strategy.maxPricePerLeg, 0.99);
   assert.equal(state.strategy.takeProfitLimitPrice, 0.75);
   assert.equal(state.account.positions.length, 2);
   assert.equal(state.currentWindow.pairEntryStatus, 'FILLED');
@@ -83,4 +84,3 @@ test('paired dashboard is separate at /paired while the existing root dashboard 
   assert.match(node('legs').innerHTML, /UP position/);
   assert.match(node('orders').innerHTML, /0\.750 limit sell/);
 });
-
