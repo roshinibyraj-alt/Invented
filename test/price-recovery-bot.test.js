@@ -222,7 +222,7 @@ test('window total stays pending when an open entry cannot be valued', () => {
   assert.equal(window.status, 'PENDING_RESOLUTION');
 });
 
-test('first trigger locks one side; 400-share add-ons fill after $0.70', () => {
+test('first trigger locks one side; 400-share add-ons fill after $0.65', () => {
   const t = setup();
   let now = t.start + 5_000;
   t.setNow(now);
@@ -235,18 +235,18 @@ test('first trigger locks one side; 400-share add-ons fill after $0.70', () => {
 
   now += 1_000;
   t.setNow(now);
-  t.setQuotes(0.55, 0.55, now);
+  t.setQuotes(0.50, 0.50, now);
   t.consider();
   assert.equal(t.bot.accounts['5m'].positions.length, 0);
   assert.equal(state.lockedSide, 'UP');
   assert.equal(t.bot.pendingEntries.size, 3);
-  assert.ok([...t.bot.pendingEntries.values()].every((entry) => entry.rungKey.includes('first-055')));
+  assert.ok([...t.bot.pendingEntries.values()].every((entry) => entry.rungKey.includes('first-050')));
   assert.ok([...t.bot.pendingEntries.values()].every((entry) => entry.side === 'UP'));
   assert.equal(state.entries + t.bot.pendingEntryCount(t.start), 3);
 
   now += 501;
   t.setNow(now);
-  t.setQuotes(0.56, 0.56, now);
+  t.setQuotes(0.51, 0.51, now);
   t.consider();
   assert.equal(t.bot.accounts['5m'].positions.length, 3);
   assert.equal(state.entries, 3);
@@ -264,13 +264,13 @@ test('first trigger locks one side; 400-share add-ons fill after $0.70', () => {
   t.consider();
   now += 1_000;
   t.setNow(now);
-  t.setQuotes(0.70, 0.70, now);
+  t.setQuotes(0.65, 0.65, now);
   t.consider();
   assert.equal(t.bot.pendingEntries.size, 3);
-  assert.ok([...t.bot.pendingEntries.values()].every((entry) => entry.rungKey.includes('add-070')));
+  assert.ok([...t.bot.pendingEntries.values()].every((entry) => entry.rungKey.includes('add-065')));
   now += 501;
   t.setNow(now);
-  t.setQuotes(0.71, 0.71, now, 2000);
+  t.setQuotes(0.66, 0.66, now, 2000);
   t.consider();
   assert.equal(t.bot.accounts['5m'].positions.length, 6);
   assert.equal(state.entries, 6);
@@ -311,7 +311,7 @@ test('simultaneous 200-share triggers consume shared visible depth without doubl
   assert.equal(rungStates.find((rung) => rung.status === 'BLOCKED').lastSweep.visibleShares, 100);
 });
 
-test('a jump to $0.70 can queue both triggers for all armed dip levels together', () => {
+test('a jump to $0.65 can queue both triggers for all armed dip levels together', () => {
   const t = setup();
   let now = t.start + 5_000;
   t.setNow(now);
@@ -759,4 +759,74 @@ test('30s dip-detection: quote event time (not processing time) decides arming; 
   assert.equal(rungs[early].status, 'PENDING_LATENCY');
   assert.equal(rungs[RUNGS[1].key].armed, false);
   assert.equal(t.bot.pendingEntries.has(`${t.start}:UP:${RUNGS[1].key}`), false);
+});
+
+test('new thresholds: FIRST triggers at exactly $0.50, not at $0.499; ADD_ON at exactly $0.65, not at $0.649', () => {
+  assert.deepEqual([...new Set(RUNGS.filter((r) => r.stage === 'FIRST').map((r) => r.triggerAtOrAbove))], [0.50]);
+  assert.deepEqual([...new Set(RUNGS.filter((r) => r.stage === 'ADD_ON').map((r) => r.triggerAtOrAbove))], [0.65]);
+  assert.deepEqual([...new Set(RUNGS.map((r) => r.dipBelow))], [0.40, 0.30, 0.20]);
+  assert.deepEqual([...new Set(RUNGS.map((r) => r.shares))], [200, 400]);
+
+  const t = setup();
+  let now = t.start + 5_000;
+  t.setNow(now);
+  t.setQuotes(0.19, 0.70, now);
+  t.consider();
+  now += 1_000;
+  t.setNow(now);
+  t.setQuotes(0.499, 0.70, now);
+  t.consider();
+  assert.equal(t.bot.pendingEntries.size, 0, '$0.499 is below the FIRST trigger');
+  now += 1_000;
+  t.setNow(now);
+  t.setQuotes(0.50, 0.70, now);
+  t.consider();
+  const pending = [...t.bot.pendingEntries.values()];
+  assert.equal(pending.length, 3);
+  assert.ok(pending.every((entry) => entry.rungKey.includes('first-050')));
+
+  now += 501;
+  t.setNow(now);
+  t.setQuotes(0.52, 0.70, now);
+  t.consider();
+  const positions = t.bot.accounts['5m'].positions;
+  assert.equal(positions.length, 3);
+  assert.ok(positions.every((p) => p.shares === 200 && p.triggerAtOrAbove === 0.50 && p.triggerStage === 'FIRST'));
+
+  now += 1_000;
+  t.setNow(now);
+  t.setQuotes(0.649, 0.70, now, 2000);
+  t.consider();
+  assert.equal(t.bot.pendingEntries.size, 0, '$0.649 is below the ADD_ON trigger');
+  now += 1_000;
+  t.setNow(now);
+  t.setQuotes(0.65, 0.70, now, 2000);
+  t.consider();
+  assert.equal(t.bot.pendingEntries.size, 3);
+  assert.ok([...t.bot.pendingEntries.values()].every((entry) => entry.rungKey.includes('add-065')));
+  now += 501;
+  t.setNow(now);
+  t.setQuotes(0.66, 0.70, now, 2000);
+  t.consider();
+  const adds = t.bot.accounts['5m'].positions.filter((p) => p.triggerStage === 'ADD_ON');
+  assert.equal(adds.length, 3);
+  assert.ok(adds.every((p) => p.shares === 400 && p.triggerAtOrAbove === 0.65));
+});
+
+test('new thresholds: a rung armed before +30s recovers at $0.50 after +30s; a late dip still cannot arm', () => {
+  const t = setup();
+  let now = t.start + 29_999;
+  t.setNow(now);
+  t.setQuotes(0.39, 0.70, now);
+  t.consider();
+  now = t.start + 100_000;
+  t.setNow(now);
+  t.setQuotes(0.30, 0.70, now); // late deeper dip: dip-030 must not arm
+  t.consider();
+  now += 1_000;
+  t.setNow(now);
+  t.setQuotes(0.50, 0.70, now);
+  t.consider();
+  const keys = [...t.bot.pendingEntries.values()].map((e) => e.rungKey);
+  assert.deepEqual(keys, [RUNGS[0].key]);
 });

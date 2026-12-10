@@ -67,7 +67,7 @@ function setup({ targetWindows = 1 } = {}) {
   };
 }
 
-test('the $0.50 shadow trigger fills independently without changing the active $0.55 strategy or ledger', async () => {
+test('the $0.50 shadow trigger fills independently and now matches the active $0.50 strategy without changing the active ledger', async () => {
   const t = setup();
   await t.shadow.initialize();
   const originalCash = t.bot.accounts['5m'].cash;
@@ -79,7 +79,7 @@ test('the $0.50 shadow trigger fills independently without changing the active $
   t.setQuotes(0.50, 0.39, t.now());
   t.consider();
   assert.equal(t.shadow.state.positions.length, 0, 'shadow waits for the 500 ms fresh-book check');
-  assert.equal(t.bot.accounts['5m'].positions.length, 0, 'active strategy has not reached $0.55');
+  assert.equal(t.bot.accounts['5m'].positions.length, 0, 'active strategy also waits for the 500 ms check');
 
   t.setNow(t.start + 2501);
   t.consider();
@@ -92,8 +92,9 @@ test('the $0.50 shadow trigger fills independently without changing the active $
   assert.equal(t.shadow.state.positions[0].shares, 200);
   assert.equal(t.shadow.state.positions[0].triggerAtOrAbove, 0.50);
   assert.equal(t.shadow.state.positions[0].entryFees > 0, true);
-  assert.equal(t.bot.accounts['5m'].positions.length, 0);
-  assert.equal(t.bot.accounts['5m'].cash, originalCash);
+  assert.equal(t.bot.accounts['5m'].positions.length, 1, 'active strategy now uses the same $0.50 trigger');
+  assert.equal(t.bot.accounts['5m'].positions[0].triggerAtOrAbove, 0.50);
+  assert.ok(t.bot.accounts['5m'].cash < originalCash);
   assert.equal(t.bot.accounts['5m'].history.length, 0);
   const state = t.bot.snapshot();
   assert.equal(state.strategy.id, Bot.STRATEGY.id);
@@ -106,7 +107,7 @@ test('the $0.50 shadow trigger fills independently without changing the active $
   assert.equal(Object.hasOwn(savedMainLedger, 'triggerPriceShadow'), false);
 });
 
-test('the $0.65 add-on threshold allows six shadow fills while active remains at three first rungs', async () => {
+test('the $0.65 add-on threshold allows six shadow fills, matching the active strategy', async () => {
   const t = setup();
   await t.shadow.initialize();
   t.setNow(t.start + 1000);
@@ -120,7 +121,7 @@ test('the $0.65 add-on threshold allows six shadow fills while active remains at
   t.setQuotes(0.51, 0.19, t.now());
   t.consider();
   assert.equal(t.shadow.state.positions.length, 3);
-  assert.equal(t.bot.accounts['5m'].positions.length, 0);
+  assert.equal(t.bot.accounts['5m'].positions.length, 3);
 
   t.setNow(t.start + 3000);
   t.setQuotes(0.65, 0.19, t.now());
@@ -133,7 +134,7 @@ test('the $0.65 add-on threshold allows six shadow fills while active remains at
   assert.equal(t.shadow.state.positions.filter((position) => position.stage === 'FIRST').length, 3);
   assert.equal(t.shadow.state.positions.filter((position) => position.stage === 'ADD_ON').length, 3);
   assert.equal(t.shadow.state.positions.filter((position) => position.triggerAtOrAbove === 0.65).length, 3);
-  assert.equal(t.bot.accounts['5m'].positions.length, 3);
+  assert.equal(t.bot.accounts['5m'].positions.length, 6);
   assert.equal(t.shadow.state.windows[String(t.start)].entries, 6);
 });
 
@@ -153,8 +154,8 @@ test('shadow fills remain all-or-none when visible asks cannot cover the rung', 
   assert.equal(t.shadow.state.positions.length, 0);
   assert.equal(t.shadow.state.cash, 5000);
   const up = t.shadow.state.windows[String(t.start)].sides.UP.rungs;
-  assert.equal(up['dip-040-first-055'].status, 'BLOCKED');
-  assert.equal(up['dip-040-first-055'].lastSweep.shortfallShares, 100);
+  assert.equal(up['dip-040-first-050'].status, 'BLOCKED');
+  assert.equal(up['dip-040-first-050'].lastSweep.shortfallShares, 100);
 });
 
 test('shadow resolution records fee-net P&L and saves separately from the active ledger', async () => {

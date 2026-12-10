@@ -27,7 +27,7 @@ test('paper startup banner matches unfiltered two-stage entries and the $0.99 as
   const source = fs.readFileSync(require.resolve('../index'), 'utf8');
   assert.match(source, /both UP and DOWN monitor Polymarket asks without a BTC candle filter/i);
   assert.match(source, /first recovery trigger locks the window/);
-  assert.match(source, /200-share first trigger at >=\s*\$0\.55 and a separate 400-share add-on at >=\s*\$0\.70/i);
+  assert.match(source, /200-share first trigger at >=\s*\$0\.50 and a separate 400-share add-on at >=\s*\$0\.65/i);
   assert.match(source, /up to six entries totaling 1,800 shares per window/i);
   assert.match(source, /shared fresh visible ask depth/i);
   assert.doesNotMatch(source, /Binance BTCUSDT closed 5-minute candle gates entries/i);
