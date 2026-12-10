@@ -79,6 +79,8 @@ test('paired dashboard is separate at /paired while the existing root dashboard 
   assert.match(separate, /BTC Pair Paper Bot/);
   assert.match(separate, /Upcoming market pre-entry/i);
   assert.match(separate, /take-profit orders stay unplaced until that window opens/i);
+  assert.match(separate, /After a full take-profit, positive realized net profit after fees is used as a dollar buy on the opposite side/i);
+  assert.match(separate, /Profit-funded add/i);
   assert.match(separate, /color-scheme:\s*dark/i);
   assert.match(separate, /viewport-fit=cover/i);
   assert.ok(separate.indexOf('Open positions') < separate.indexOf('Recent transactions'));

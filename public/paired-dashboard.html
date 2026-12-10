@@ -144,6 +144,7 @@
   <section class="section">
     <div class="sectionHead"><h2>Take-profit orders</h2><span class="sub">Limit sell at $0.75</span></div>
     <div id="orders" class="orders"></div>
+    <div id="profitReinvestmentStatus" class="orderStatus">After a full take-profit, positive net profit is used to buy the opposite side.</div>
   </section>
 
   <section class="section">
@@ -176,6 +177,7 @@
     const quotes = w.quotes || {};
     const pair = w.pairEntry || trades.pairEntry;
     const upcoming = state.upcomingWindow || {};
+    const reinvestment = w.profitReinvestment || trades.profitReinvestment;
     const positions = a.positions || [];
     const history = a.history || [];
     $('mode').innerHTML = '<span class="dot"></span>' + (state.mode === 'PAPER' ? 'PAPER ONLY' : esc(state.mode || 'UNKNOWN'));
@@ -213,6 +215,8 @@
       const realizedLeg = Number(p.proceeds || 0)
         - sold * Number(p.cost || 0) / Number(p.initialShares || p.shares || 1)
         - sold * Number(p.entryFees || 0) / Number(p.initialShares || p.shares || 1);
+      const reinvestNote = p.triggerStage === 'PROFIT_REINVESTMENT'
+        ? `<div class="small amber">Profit-funded add · ${money(p.reinvestedProfitUSD)} realized net TP profit</div>` : '';
       return `<article class="panel leg ${color}">
         <div class="legTitle"><h2>${side} position</h2><span class="sideBadge">${side}</span></div>
         <div class="legStats">
@@ -221,6 +225,7 @@
           <div class="mini"><div class="label">Realized on leg</div><div class="value ${cls(realizedLeg)}">${money(realizedLeg)}</div></div>
           <div class="mini"><div class="label">Floating P&amp;L</div><div class="value ${cls(net)}">${money(net)}</div></div>
         </div>
+        ${reinvestNote}
         <div class="orderStatus">Position: ${esc(orderLabel(p.status))} · TP: ${esc(orderLabel(tp.status))}${tp.cancelReason ? ' · ' + esc(tp.cancelReason) : ''}</div>
       </article>`;
     }).join('') : '<article class="panel empty">No open positions. The bot is waiting for both qualifying ask books, or the current window is resolving.</article>';
@@ -228,6 +233,11 @@
       const o = orders[side] || {};
       return `<div class="order"><div><b class="${side==='UP'?'green':'violet'}">${side} · ${price(o.limitPrice ?? .75)} limit sell</b><small>${Number(o.filledShares||0).toFixed(2)} filled · ${Number(o.remainingShares||0).toFixed(2)} remaining</small></div><span class="badge ${o.status==='FILLED'?'good':String(o.status||'').startsWith('CANCELLED')?'off':''}">${esc(orderLabel(o.status || 'NOT PLACED'))}</span></div>`;
     }).join('');
+    $('profitReinvestmentStatus').textContent = reinvestment
+      ? reinvestment.status === 'FILLED'
+        ? `${reinvestment.sourceSide} TP net profit ${money(reinvestment.realizedNetProfit)} reinvested in ${reinvestment.targetSide}: ${Number(reinvestment.shares||0).toFixed(2)} shares · ${money(reinvestment.actualNotionalUSD)} notional · ${money(reinvestment.entryFees)} entry fees`
+        : `${orderLabel(reinvestment.status)} · ${esc(reinvestment.reason || 'Waiting to reinvest realized net profit on the opposite side.')}`
+      : 'After a full take-profit, positive realized net profit after fees is used as a dollar buy on the opposite side.';
     $('historyCount').textContent = `${a.totalClosed ?? history.length} closed · ${Number(a.wins||0)} wins / ${Number(a.losses||0)} losses`;
     $('history').innerHTML = history.length ? `<div class="row head"><div>Window / side</div><div class="right">Status</div><div class="right">Net P&amp;L</div><div class="right">Exit</div></div>` + history.slice(0,12).map(p => {
       const when = p.closedAt ? new Date(p.closedAt).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'}) : '—';

@@ -38,7 +38,90 @@ function newWindowState(windowStart) {
     pairAttempts: 0,
     takeProfitWinner: null,
     takeProfitOrders: Object.fromEntries(SIDES.map((side) => [side, emptyTakeProfitOrder(side)])),
+    profitReinvestment: null,
     lastDecision: null,
+  };
+}
+
+function planDollarBudgetPurchase({ asks, cash, maxPrice, budgetUSD, fees }) {
+  const budget = Number(budgetUSD);
+  const cashAvailable = Number(cash);
+  const ceiling = Number(maxPrice);
+  const valid = Number.isFinite(budget) && budget > 0
+    && Number.isFinite(cashAvailable) && cashAvailable >= 0
+    && Number.isFinite(ceiling) && ceiling > 0
+    && fees && Number.isFinite(fees.rate) && fees.rate >= 0
+    && Number.isFinite(fees.exponent) && fees.exponent >= 0;
+  if (!valid) {
+    return {
+      requestedBudgetUSD: Number.isFinite(budget) ? budget : 0,
+      budgetUSD: 0,
+      shares: 0,
+      cost: 0,
+      entryFees: 0,
+      fills: [],
+      entryPrice: null,
+      visibleCost: 0,
+      shortfallUSD: Number.isFinite(budget) ? Math.max(0, budget) : 0,
+      filled: false,
+      maxPrice: Number.isFinite(ceiling) ? ceiling : null,
+    };
+  }
+
+  const eligible = (Array.isArray(asks) ? asks : [])
+    .map((level) => ({ price: Number(level.price), size: Number(level.size) }))
+    .filter((level) => Number.isFinite(level.price) && level.price > 0
+      && level.price <= ceiling + 1e-12
+      && Number.isFinite(level.size) && level.size > 0)
+    .sort((a, b) => a.price - b.price);
+  const visibleCost = eligible.reduce((sum, level) => sum + level.price * level.size, 0);
+  const fills = [];
+  let cost = 0;
+  let entryFees = 0;
+
+  for (const level of eligible) {
+    let remainingBudget = budget - cost;
+    if (remainingBudget <= 0.00001) break;
+    const perShareFee = fees.rate * Math.pow(
+      level.price * (1 - level.price), fees.exponent,
+    );
+    const cashRemaining = Math.max(0, cashAvailable - cost - entryFees);
+    let units = Math.floor(Math.min(
+      level.size,
+      remainingBudget / level.price,
+      cashRemaining / (level.price + perShareFee),
+    ) * 1_000_000 + 1e-7);
+    if (units <= 0) continue;
+    let shares = units / 1_000_000;
+    let fee = Number((shares * perShareFee).toFixed(5));
+    while (units > 0 && (cost + shares * level.price > budget + 1e-12
+      || cost + shares * level.price + entryFees + fee > cashAvailable + 1e-8)) {
+      units -= 1;
+      shares = units / 1_000_000;
+      fee = Number((shares * perShareFee).toFixed(5));
+    }
+    if (units <= 0) continue;
+    fills.push({ price: level.price, shares, fee, allocation: 'PROFIT_REINVESTMENT' });
+    cost += shares * level.price;
+    entryFees += fee;
+  }
+
+  const shares = fills.reduce((sum, fill) => sum + fill.shares, 0);
+  const shortfallUSD = Math.max(0, budget - cost);
+  return {
+    requestedBudgetUSD: budget,
+    budgetUSD: cost,
+    shares,
+    cost,
+    entryFees,
+    fees: entryFees,
+    fills,
+    entryPrice: shares > EPSILON ? cost / shares : null,
+    visibleCost,
+    shortfallUSD,
+    filled: shares > EPSILON && shortfallUSD <= 0.00001,
+    maxPrice: ceiling,
+    cashAvailable,
   };
 }
 
@@ -500,9 +583,169 @@ class PairedBinaryBot extends IndependentPriceRecoveryBot {
     }
   }
 
+  startProfitReinvestment(record, market, state, sourcePosition, now) {
+    if (state.profitReinvestment) return;
+    const sourceSide = sourcePosition.side;
+    const targetSide = SIDES.find((side) => side !== sourceSide);
+    const realizedNetProfit = Number(sourcePosition.pnl || 0);
+    const requestedBudgetUSD = Math.floor(Math.max(0, realizedNetProfit) * 100 + 1e-8) / 100;
+    state.profitReinvestment = {
+      sourceSide,
+      sourcePositionId: sourcePosition.id,
+      targetSide,
+      realizedNetProfit,
+      requestedBudgetUSD,
+      status: requestedBudgetUSD > EPSILON ? 'PENDING' : 'SKIPPED_NO_NET_PROFIT',
+      createdAt: now,
+      attempts: 0,
+      reason: requestedBudgetUSD > EPSILON
+        ? 'Using only the fully closed TP leg’s realized P&L after entry and exit fees.'
+        : 'The fully closed TP leg had less than one cent of positive net profit to reinvest.',
+    };
+    state.status = 'TAKE_PROFIT_FILLED';
+    this.dirty = true;
+    this.processProfitReinvestment(record, market, state, now);
+  }
+
+  processProfitReinvestment(record, market, state, now) {
+    const reinvestment = state.profitReinvestment;
+    if (!reinvestment || !['PENDING', 'WAITING_FOR_QUOTES', 'WAITING_FOR_FEES', 'WAITING_FOR_DEPTH', 'WAITING_FOR_CASH'].includes(reinvestment.status)) {
+      return;
+    }
+    if (now >= Number(market.end)) {
+      reinvestment.status = 'SKIPPED_WINDOW_ENDED';
+      reinvestment.reason = 'The window ended before a full profit-funded add could be filled.';
+      reinvestment.updatedAt = now;
+      this.dirty = true;
+      return;
+    }
+    const q = this.freshBook(record, market, reinvestment.targetSide, now, true);
+    if (!q) {
+      this.updateReinvestmentWait(state, 'WAITING_FOR_QUOTES',
+        `Waiting for a fresh ${reinvestment.targetSide} ask book; no profit-funded add was assumed.`, now);
+      return;
+    }
+    const fees = PairedBinaryBot.validFeeSchedule(market);
+    if (!fees) {
+      this.updateReinvestmentWait(state, 'WAITING_FOR_FEES',
+        'The official fee schedule is unavailable; no fee-free profit-funded add was assumed.', now);
+      return;
+    }
+    const priceCeiling = Math.min(
+      Number(q.bestAsk) + STRATEGY.maxSlippagePerSide,
+      STRATEGY.maxPricePerLeg,
+    );
+    const account = this.accounts['5m'];
+    const plan = planDollarBudgetPurchase({
+      asks: q.asks,
+      cash: account.cash,
+      maxPrice: priceCeiling,
+      budgetUSD: reinvestment.requestedBudgetUSD,
+      fees,
+    });
+    reinvestment.attempts += 1;
+    reinvestment.lastAttemptAt = now;
+    reinvestment.bestAsk = Number(q.bestAsk);
+    reinvestment.priceCeiling = priceCeiling;
+    reinvestment.visibleCost = plan.visibleCost;
+    if (!plan.filled) {
+      const status = plan.visibleCost + 0.00001 < reinvestment.requestedBudgetUSD
+        ? 'WAITING_FOR_DEPTH' : 'WAITING_FOR_CASH';
+      this.updateReinvestmentWait(state, status,
+        `The $${reinvestment.requestedBudgetUSD.toFixed(2)} notional could not be fully filled within visible asks up to $${priceCeiling.toFixed(2)}; no partial add was entered.`, now);
+      return;
+    }
+
+    const positionId = `paired-reinvest-${market.start}-${reinvestment.targetSide}`;
+    const position = {
+      id: positionId,
+      strategyId: STRATEGY.id,
+      timeframe: '5m',
+      marketId: market.id,
+      marketSlug: market.slug,
+      title: market.title,
+      tokenId: String(market.tokens[reinvestment.targetSide]),
+      side: reinvestment.targetSide,
+      windowStart: market.start,
+      windowEnd: market.end,
+      rungKey: 'profit-reinvestment',
+      triggerStage: 'PROFIT_REINVESTMENT',
+      requestedShares: plan.shares,
+      shares: plan.shares,
+      initialShares: plan.shares,
+      cost: plan.cost,
+      initialCost: plan.cost,
+      entryPrice: plan.entryPrice,
+      cashAvailable: account.cash,
+      entryFees: plan.entryFees,
+      fees: plan.entryFees,
+      exitFees: 0,
+      proceeds: 0,
+      payout: 0,
+      fills: plan.fills,
+      sales: [],
+      feeRate: fees.rate,
+      feeExponent: fees.exponent,
+      openedAt: now,
+      mark: null,
+      status: 'HOLD_TO_RESOLUTION_AFTER_OPPOSITE_TP',
+      reinvestedProfitUSD: reinvestment.realizedNetProfit,
+      entryReason: `Reinvested $${reinvestment.realizedNetProfit.toFixed(2)} realized net ${reinvestment.sourceSide} TP profit into ${plan.shares.toFixed(6)} ${reinvestment.targetSide} shares; $${plan.cost.toFixed(4)} notional plus $${plan.entryFees.toFixed(4)} entry fees.`,
+      fillModel: 'PAPER_PROFIT_REINVESTMENT_VISIBLE_ASK_ALL_OR_NONE',
+      priceCeiling,
+      worstFillPrice: plan.fills.at(-1)?.price ?? null,
+      visibleShares: q.asks
+        .filter((level) => Number(level.price) <= priceCeiling + 1e-12)
+        .reduce((sum, level) => sum + Number(level.size || 0), 0),
+      takeProfitOrder: {
+        ...emptyTakeProfitOrder(reinvestment.targetSide),
+        requestedShares: plan.shares,
+        remainingShares: plan.shares,
+        status: 'CANCELLED_AFTER_OPPOSITE_TP',
+        cancelledAt: now,
+        cancelReason: `${reinvestment.sourceSide} take-profit filled first; added ${reinvestment.targetSide} shares are held for resolution.`,
+      },
+    };
+    account.cash -= plan.cost + plan.entryFees;
+    position.mark = this.mark(position, q, now);
+    account.positions.unshift(position);
+    reinvestment.status = 'FILLED';
+    reinvestment.filledAt = now;
+    reinvestment.positionId = positionId;
+    reinvestment.shares = plan.shares;
+    reinvestment.averagePrice = plan.entryPrice;
+    reinvestment.actualNotionalUSD = plan.cost;
+    reinvestment.entryFees = plan.entryFees;
+    reinvestment.quoteAt = q.updatedAt;
+    reinvestment.exchangeAt = q.exchangeAt;
+    reinvestment.reason = `Bought ${plan.shares.toFixed(6)} ${reinvestment.targetSide} shares for $${plan.cost.toFixed(4)} notional using the $${reinvestment.realizedNetProfit.toFixed(2)} realized net profit budget; entry fees were charged separately.`;
+    state.status = 'TAKE_PROFIT_FILLED';
+    this.decide(record, state, 'PROFIT_REINVESTMENT_FILLED', reinvestment.reason, reinvestment, now);
+    this.log(`${reinvestment.sourceSide} TP net profit $${reinvestment.realizedNetProfit.toFixed(4)} reinvested: ${plan.shares.toFixed(6)} ${reinvestment.targetSide} shares for $${plan.cost.toFixed(4)} plus $${plan.entryFees.toFixed(4)} fees.`);
+    this.dirty = true;
+  }
+
+  updateReinvestmentWait(state, status, reason, now) {
+    const reinvestment = state.profitReinvestment;
+    const changed = reinvestment.status !== status || reinvestment.reason !== reason;
+    reinvestment.status = status;
+    reinvestment.reason = reason;
+    reinvestment.updatedAt = now;
+    if (changed) {
+      const record = this.records['5m'];
+      this.decide(record, state, 'PROFIT_REINVESTMENT_WAITING', reason, {
+        side: reinvestment.targetSide,
+        budgetUSD: reinvestment.requestedBudgetUSD,
+        status,
+      }, now);
+    }
+    this.dirty = true;
+  }
+
   processTakeProfits(record, market, state, now) {
     if (state.takeProfitWinner) {
       this.cancelOppositeTakeProfit(state, market, state.takeProfitWinner, now);
+      this.processProfitReinvestment(record, market, state, now);
       return;
     }
     const order = ['UP', 'DOWN']
@@ -585,8 +828,9 @@ class PairedBinaryBot extends IndependentPriceRecoveryBot {
         state.takeProfitWinner = side;
         state.status = 'TAKE_PROFIT_FILLED';
         this.cancelOppositeTakeProfit(state, market, side, now);
+        this.startProfitReinvestment(record, market, state, position, now);
         this.decide(record, state, 'TAKE_PROFIT_FILLED',
-          `${side} filled its $0.75 take-profit; the opposite take-profit was cancelled and its remaining shares are held for official resolution.`,
+          `${side} filled its $0.75 take-profit; the opposite take-profit was cancelled, its shares are held for resolution, and positive net profit is reinvested on that opposite side.`,
           { side, filledShares: tp.filledShares, averageFillPrice: tp.averageFillPrice, grossProceeds, fees }, now);
         state.status = 'TAKE_PROFIT_FILLED';
         this.log(`${side} $0.75 take-profit filled ${tp.filledShares.toFixed(2)} shares at $${tp.averageFillPrice.toFixed(4)} average; exit fees $${Number(position.exitFees || 0).toFixed(4)}.`);
@@ -645,7 +889,16 @@ class PairedBinaryBot extends IndependentPriceRecoveryBot {
   async settle(now) {
     await super.settle(now);
     for (const state of Object.values(this.windowTrades)) {
-      if (now < Number(state.windowEnd || state.windowStart + STRATEGY.windowMs)) continue;
+      const windowEnd = Number(state.windowEnd || state.windowStart + STRATEGY.windowMs);
+      if (now < windowEnd) continue;
+      if (state.profitReinvestment
+        && ['PENDING', 'WAITING_FOR_QUOTES', 'WAITING_FOR_FEES', 'WAITING_FOR_DEPTH', 'WAITING_FOR_CASH']
+          .includes(state.profitReinvestment.status)) {
+        state.profitReinvestment.status = 'SKIPPED_WINDOW_ENDED';
+        state.profitReinvestment.updatedAt = now;
+        state.profitReinvestment.reason = 'The window ended before a full profit-funded add could be filled.';
+        this.dirty = true;
+      }
       const remaining = this.accounts['5m'].positions.some((position) =>
         Number(position.windowStart) === Number(state.windowStart));
       if (!remaining && state.pairEntryStatus === 'FILLED' && state.status !== 'TAKE_PROFIT_FILLED') {
@@ -780,6 +1033,7 @@ class PairedBinaryBot extends IndependentPriceRecoveryBot {
       takeProfitLimitPrice: STRATEGY.takeProfitLimitPrice,
       takeProfitWinner: state.takeProfitWinner,
       takeProfitOrders: state.takeProfitOrders,
+      profitReinvestment: state.profitReinvestment,
       pairActive: state.pairEntryStatus === 'FILLED',
       quotes,
       trades: state,
@@ -847,5 +1101,6 @@ PairedBinaryBot.PREVIOUS_STRATEGY_ID = PREVIOUS_STRATEGY_ID;
 PairedBinaryBot.STARTING_CAPITAL = STARTING_CAPITAL;
 PairedBinaryBot.validFeeSchedule = IndependentPriceRecoveryBot.validFeeSchedule;
 PairedBinaryBot.planAllOrNonePurchase = IndependentPriceRecoveryBot.planAllOrNonePurchase;
+PairedBinaryBot.planDollarBudgetPurchase = planDollarBudgetPurchase;
 
 module.exports = PairedBinaryBot;

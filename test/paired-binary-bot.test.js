@@ -141,6 +141,39 @@ test('prebuys the upcoming window by T-minus 30 seconds and activates sell order
   assert.equal(state.takeProfitsActivatedAt, now);
 });
 
+test('dollar-budget reinvestment fills the exact net-profit notional across visible asks', () => {
+  const plan = PairedBinaryBot.planDollarBudgetPurchase({
+    asks: [
+      { price: 0.50, size: 50 },
+      { price: 0.51, size: 100 },
+    ],
+    cash: 100,
+    maxPrice: 0.52,
+    budgetUSD: 44,
+    fees: { rate: 0.02, exponent: 1 },
+  });
+  assert.equal(plan.filled, true);
+  assert.ok(plan.cost <= 44);
+  assert.ok(44 - plan.cost < 0.00001);
+  assert.equal(plan.fills[0].shares, 50);
+  assert.ok(plan.fills[1].shares > 0);
+  assert.ok(plan.entryFees > 0);
+  assert.ok(plan.cost + plan.entryFees <= 100);
+});
+
+test('dollar-budget reinvestment waits rather than entering a partial notional', () => {
+  const plan = PairedBinaryBot.planDollarBudgetPurchase({
+    asks: [{ price: 0.50, size: 50 }],
+    cash: 100,
+    maxPrice: 0.52,
+    budgetUSD: 44,
+    fees: { rate: 0, exponent: 1 },
+  });
+  assert.equal(plan.filled, false);
+  assert.equal(plan.cost, 25);
+  assert.equal(plan.shortfallUSD, 19);
+});
+
 test('enters both 200-share legs when each side has full depth within its slippage ceiling', () => {
   const ctx = setup();
   const startingCash = ctx.bot.accounts['5m'].cash;
@@ -246,6 +279,11 @@ test('charges venue fees on both entry and take-profit fills', () => {
   assert.equal(closed.status, 'TAKE_PROFIT_FILLED');
   assert.ok(closed.exitFees > 0);
   assert.ok(closed.fees >= closed.entryFees + closed.exitFees - 1e-9);
+  const reinvestment = ctx.bot.windowTrades[String(START)].profitReinvestment;
+  assert.equal(reinvestment.status, 'FILLED');
+  assert.ok(reinvestment.realizedNetProfit > 0);
+  assert.ok(reinvestment.entryFees > 0);
+  assert.ok(reinvestment.actualNotionalUSD <= reinvestment.realizedNetProfit);
 });
 
 test('first full $0.75 take-profit cancels the other order and holds that leg for resolution', () => {
@@ -265,10 +303,61 @@ test('first full $0.75 take-profit cancels the other order and holds that leg fo
   assert.equal(state.takeProfitOrders.DOWN.status, 'CANCELLED_AFTER_OPPOSITE_TP');
   assert.equal(account.history.length, 1);
   assert.equal(account.history[0].status, 'TAKE_PROFIT_FILLED');
-  assert.equal(account.positions.length, 1);
-  assert.equal(account.positions[0].side, 'DOWN');
-  assert.equal(account.positions[0].shares, 200);
-  assert.equal(account.positions[0].status, 'HOLD_TO_RESOLUTION_AFTER_OPPOSITE_TP');
+  assert.equal(account.positions.length, 2);
+  const originalOpposite = account.positions.find((position) => position.id === `paired-${START}-DOWN`);
+  const reinvestment = account.positions.find((position) => position.triggerStage === 'PROFIT_REINVESTMENT');
+  assert.equal(originalOpposite.side, 'DOWN');
+  assert.equal(originalOpposite.shares, 200);
+  assert.equal(originalOpposite.status, 'HOLD_TO_RESOLUTION_AFTER_OPPOSITE_TP');
+  assert.equal(reinvestment.side, 'DOWN');
+  assert.ok(reinvestment.cost <= state.profitReinvestment.realizedNetProfit);
+  assert.equal(reinvestment.reinvestedProfitUSD, state.profitReinvestment.realizedNetProfit);
+  assert.equal(state.profitReinvestment.status, 'FILLED');
+  const snapshot = ctx.bot.snapshot();
+  assert.equal(snapshot.currentWindow.profitReinvestment.status, 'FILLED');
+  assert.equal(snapshot.currentWindow.profitReinvestment.targetSide, 'DOWN');
+  assert.equal(snapshot.account.positions.find((position) =>
+    position.triggerStage === 'PROFIT_REINVESTMENT').reinvestedProfitUSD,
+  state.profitReinvestment.realizedNetProfit);
+});
+
+test('DOWN take-profit symmetrically reinvests its positive net profit into UP', () => {
+  const ctx = setup();
+  enterPair(ctx);
+  openWindow(ctx);
+  ctx.advance(1000);
+  ctx.setQuote('UP', { bid: 0.47, bidSize: 500 });
+  ctx.setQuote('DOWN', { bid: 0.76, bidSize: 200 });
+  ctx.bot.consider('5m', ctx.now);
+
+  const state = ctx.bot.windowTrades[String(START)];
+  const added = ctx.bot.accounts['5m'].positions.find((position) =>
+    position.triggerStage === 'PROFIT_REINVESTMENT');
+  assert.equal(state.takeProfitWinner, 'DOWN');
+  assert.equal(state.profitReinvestment.sourceSide, 'DOWN');
+  assert.equal(state.profitReinvestment.targetSide, 'UP');
+  assert.equal(state.profitReinvestment.status, 'FILLED');
+  assert.equal(added.side, 'UP');
+  assert.equal(added.takeProfitOrder.status, 'CANCELLED_AFTER_OPPOSITE_TP');
+  assert.ok(added.reinvestedProfitUSD > 0);
+  assert.ok(added.cost <= added.reinvestedProfitUSD);
+});
+
+test('non-positive net take-profit result does not create an opposite-side add', () => {
+  const ctx = setup({ up: { ask: 0.98, bid: 0.97, askSize: 500 } });
+  enterPair(ctx);
+  openWindow(ctx);
+  ctx.advance(1000);
+  ctx.setQuote('UP', { bid: 0.76, bidSize: 200 });
+  ctx.setQuote('DOWN', { bid: 0.52, bidSize: 500 });
+  ctx.bot.consider('5m', ctx.now);
+
+  const state = ctx.bot.windowTrades[String(START)];
+  assert.ok(ctx.bot.accounts['5m'].history[0].pnl < 0);
+  assert.equal(state.profitReinvestment.status, 'SKIPPED_NO_NET_PROFIT');
+  assert.equal(ctx.bot.accounts['5m'].positions.length, 1);
+  assert.equal(ctx.bot.accounts['5m'].positions[0].side, 'DOWN');
+  assert.equal(ctx.bot.accounts['5m'].positions[0].triggerStage, 'PAIRED_ENTRY');
 });
 
 test('limit sells fill only at or above $0.75 and do not reuse a book snapshot', () => {
@@ -303,6 +392,7 @@ test('limit sells fill only at or above $0.75 and do not reuse a book snapshot',
   assert.equal(state.takeProfitOrders.UP.filledShares, 200);
   assert.equal(state.takeProfitOrders.UP.status, 'FILLED');
   assert.equal(state.takeProfitOrders.DOWN.status, 'CANCELLED_AFTER_OPPOSITE_TP');
+  assert.equal(state.profitReinvestment.status, 'FILLED');
 });
 
 test('remaining shares settle at the official window result when take-profits do not fill', async () => {
