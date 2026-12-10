@@ -50,6 +50,22 @@ function setup() {
   };
 }
 
+function fillFirst040Rung(t) {
+  let now = t.start + 1_000;
+  t.setNow(now);
+  t.setQuotes(0.39, 0.70, now);
+  t.consider();
+  now = t.start + 2_000;
+  t.setNow(now);
+  t.setQuotes(0.50, 0.70, now);
+  t.consider();
+  now += 501;
+  t.setNow(now);
+  t.setQuotes(0.51, 0.70, now);
+  t.consider();
+  return t.bot.accounts['5m'].positions.find((position) => position.rungKey === 'dip-040-first-050');
+}
+
 test('snapshot aggregates all entries in each window, including live floating P&L', () => {
   const t = setup();
   t.bot.accounts['5m'].history = Array.from({ length: 101 }, (_, index) => ({
@@ -213,7 +229,7 @@ test('first trigger locks one side; 400-share add-ons fill after $0.65', () => {
 
   now += 1_000;
   t.setNow(now);
-  t.setQuotes(0.19, 0.19, now);
+  t.setQuotes(0.35, 0.35, now);
   t.consider();
   now += 1_000;
   t.setNow(now);
@@ -743,6 +759,119 @@ test('qualifying dip event time is recorded and armed rungs remain armed until t
   assert.equal(rungs[early].status, 'PENDING_LATENCY');
   assert.equal(rungs[RUNGS[1].key].status, 'PENDING_LATENCY');
   assert.equal(t.bot.pendingEntries.has(`${t.start}:UP:${RUNGS[1].key}`), true);
+});
+
+test('a post-fill same-side ask below $0.30 closes the window and sells the open position after a fresh-book delay', () => {
+  const t = setup();
+  const position = fillFirst040Rung(t);
+  assert.ok(position);
+  assert.equal(position.side, 'UP');
+  assert.equal(position.rungKey, 'dip-040-first-050');
+
+  let now = t.start + 3_000;
+  t.setNow(now);
+  t.setQuotes(0.299, 0.70, now);
+  t.consider();
+  const state = t.bot.windowState(t.start);
+  assert.equal(state.windowDone, true);
+  assert.equal(state.secondDipExitStatus, 'PENDING_FRESH_BOOK');
+  assert.equal(t.bot.pendingEntries.size, 0);
+  assert.equal(t.bot.snapshot().currentWindow.entriesOpen, false);
+  assert.equal(state.sides.UP.rungs['dip-040-add-065-400'].status, 'CANCELLED_SECOND_DIP');
+  assert.equal(t.bot.accounts['5m'].positions.length, 1, 'exit waits for the 500 ms fresh-book check');
+
+  now = t.start + 3_501;
+  t.setNow(now);
+  t.setQuotes(0.29, 0.70, now);
+  t.consider();
+  assert.equal(t.bot.accounts['5m'].positions.length, 0);
+  assert.equal(t.bot.accounts['5m'].history.length, 1);
+  const closed = t.bot.accounts['5m'].history[0];
+  assert.equal(closed.status, 'EXITED_SECOND_DIP');
+  assert.equal(closed.shares, 200);
+  assert.equal(closed.sales.reduce((sum, sale) => sum + sale.shares, 0), 200);
+  assert.ok(closed.exitFees > 0);
+  assert.ok(closed.pnl < 0, 'the exit records the realized loss net of both sides of fees');
+  assert.equal(state.secondDipExitStatus, 'COMPLETE');
+
+  now += 1_000;
+  t.setNow(now);
+  t.setQuotes(0.51, 0.70, now);
+  t.consider();
+  assert.equal(t.bot.accounts['5m'].positions.length, 0);
+  assert.equal(t.bot.accounts['5m'].history.length, 1);
+  assert.equal(t.bot.windowState(t.start).entries, 1, 'no more buys can occur in the ended window');
+});
+
+test('second-dip exit sells only available bid depth and retries the remainder on a newer book', () => {
+  const t = setup();
+  assert.ok(fillFirst040Rung(t));
+  let now = t.start + 3_000;
+  t.setNow(now);
+  t.setQuotes(0.29, 0.70, now);
+  t.consider();
+
+  now = t.start + 3_501;
+  t.setNow(now);
+  t.setQuotes(0.29, 0.70, now, 50);
+  t.consider();
+  assert.equal(t.bot.accounts['5m'].positions[0].shares, 150);
+  assert.equal(t.bot.windowState(t.start).secondDipExitStatus, 'PARTIAL');
+
+  t.setNow(now + 500);
+  t.consider();
+  assert.equal(t.bot.accounts['5m'].positions[0].shares, 150, 'the same quote depth is not reused');
+
+  now += 1_000;
+  t.setNow(now);
+  t.setQuotes(0.29, 0.70, now, 150);
+  t.consider();
+  assert.equal(t.bot.accounts['5m'].positions.length, 0);
+  assert.equal(t.bot.accounts['5m'].history[0].sales.reduce((sum, sale) => sum + sale.shares, 0), 200);
+  assert.equal(t.bot.windowState(t.start).secondDipExitStatus, 'COMPLETE');
+});
+
+test('second-dip exit closes every filled position on the locked side', () => {
+  const t = setup();
+  let now = t.start + 1_000;
+  t.setNow(now);
+  t.setQuotes(0.29, 0.70, now);
+  t.consider();
+  now += 1_000;
+  t.setNow(now);
+  t.setQuotes(0.50, 0.70, now);
+  t.consider();
+  now += 501;
+  t.setNow(now);
+  t.setQuotes(0.51, 0.70, now);
+  t.consider();
+  assert.equal(t.bot.accounts['5m'].positions.length, 2);
+
+  now += 1_000;
+  t.setNow(now);
+  t.setQuotes(0.29, 0.70, now);
+  t.consider();
+  now += 501;
+  t.setNow(now);
+  t.setQuotes(0.29, 0.70, now);
+  t.consider();
+  assert.equal(t.bot.accounts['5m'].positions.length, 0);
+  assert.equal(t.bot.accounts['5m'].history.length, 2);
+  assert.equal(t.bot.accounts['5m'].history.reduce((sum, position) => sum + position.initialShares, 0), 400);
+  assert.ok(t.bot.accounts['5m'].history.every((position) => position.status === 'EXITED_SECOND_DIP'));
+});
+
+test('a below-$0.30 dip before the $0.40 first rung fills does not activate the exit', () => {
+  const t = setup();
+  const now = t.start + 1_000;
+  t.setNow(now);
+  t.setQuotes(0.29, 0.70, now);
+  t.consider();
+  const state = t.bot.windowState(t.start);
+  assert.equal(state.sides.UP.rungs['dip-040-first-050'].armed, true);
+  assert.equal(state.sides.UP.rungs['dip-040-first-050'].fired, false);
+  assert.equal(state.windowDone, false);
+  assert.equal(t.bot.accounts['5m'].positions.length, 0);
 });
 
 test('new thresholds: FIRST triggers at exactly $0.50, not at $0.499; ADD_ON at exactly $0.65, not at $0.649', () => {

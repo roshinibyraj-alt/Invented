@@ -35,6 +35,11 @@ test('strategy exposes 200-share first triggers, 400-share add-ons, and a first-
   assert.equal(STRATEGY.maxEntriesPerWindow, 6);
   assert.equal(STRATEGY.oneSidePerWindow, true);
   assert.match(STRATEGY.sideLockRule, /first UP or DOWN recovery trigger locks that side/i);
+  assert.match(STRATEGY.secondDipExitRule, /after the \$0\.40 first rung has filled/i);
+  assert.match(STRATEGY.secondDipExitRule, /strictly below \$0\.30/i);
+  assert.match(STRATEGY.secondDipExitRule, /cancel pending entry checks/i);
+  assert.match(STRATEGY.secondDipExitRule, /official market fee schedule/i);
+  assert.match(STRATEGY.secondDipExitRule, /retry any unsold shares/i);
   assert.match(STRATEGY.entryRule, /first trigger locks the window/i);
   assert.match(STRATEGY.entryRule, /blocks opposite-side entries/i);
   assert.match(STRATEGY.entryRule, /may arm whenever.*before the \+3:30 entry cutoff/i);

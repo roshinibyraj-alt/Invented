@@ -102,6 +102,9 @@ test('root serves the first-triggered-side price-recovery state, health endpoint
   assert.match(html, /UP ladder/);
   assert.match(html, /DOWN ladder/);
   assert.match(html, /First recovery trigger locks one side/i);
+  assert.match(html, /After the \$0\.40 first rung fills, a later same-side ask below \$0\.30 ends the window/i);
+  assert.match(html, /fresh-book delay/i);
+  assert.match(html, /available bids with fees/i);
   assert.ok(html.indexOf('aria-label="Paper account"') < html.indexOf('<h2>Current 5-minute window</h2>'));
   assert.ok(html.indexOf('<h2>Current 5-minute window</h2>') < html.indexOf('<h2>Open positions</h2>'));
   assert.ok(html.indexOf('<h2>Open positions</h2>') < html.indexOf('<h2>Equity curve</h2>'));

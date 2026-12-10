@@ -33,6 +33,7 @@ test('paper startup banner matches unfiltered two-stage entries and the $0.99 as
   assert.doesNotMatch(source, /Binance BTCUSDT closed 5-minute candle gates entries/i);
   assert.match(source, /demo capital \$5,000/i);
   assert.match(source, /Dip levels may arm on any qualifying ask dip before \+3:30/i);
+  assert.match(source, /After the \$0\.40 first rung fills, a later same-side ask below \$0\.30 cancels buys/i);
   assert.match(source, /new entries and pending 500 ms checks stop at \+3:30/);
   assert.match(source, /a \$0\.99 ceiling/i);
   assert.doesNotMatch(source, /first 30 seconds/i);

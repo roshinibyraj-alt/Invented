@@ -165,6 +165,12 @@ function newWindowState(windowStart) {
     lockedByRungKey: null,
     lockSource: null,
     status: 'WATCHING',
+    windowDone: false,
+    secondDipExitTriggeredAt: null,
+    secondDipExitTriggerAsk: null,
+    secondDipExitTriggerBookAt: null,
+    secondDipExitStatus: null,
+    secondDipExitLastBookAt: null,
     lastEntryAt: null,
     sides: Object.fromEntries(SIDES.map((side) => [side, {
       side,
@@ -438,8 +444,11 @@ class IndependentPriceRecoveryBot extends CalibratedBot {
       state.status = 'WINDOW_ENDED';
       return;
     }
-    if (now >= market.start + ENTRY_CUTOFF_MS) {
+    if (now >= market.start + ENTRY_CUTOFF_MS && !state.cutoffReached) {
       this.applyEntryCutoff(record, market, state, now);
+    }
+    if (this.manageSecondDipExit(record, market, state, now)) return;
+    if (now >= market.start + ENTRY_CUTOFF_MS) {
       return;
     }
 
@@ -483,7 +492,188 @@ class IndependentPriceRecoveryBot extends CalibratedBot {
     }
   }
 
+  manageSecondDipExit(record, market, state, now) {
+    const account = this.accounts['5m'];
+    const rungKey = 'dip-040-first-050';
+    let triggerSide = SIDES.find((side) => state.sides?.[side]?.rungs?.[rungKey]?.fired);
+
+    if (!state.windowDone && triggerSide) {
+      const firstRung = state.sides[triggerSide].rungs[rungKey];
+      const firstPositionId = firstRung.positionIds?.[0];
+      const firstPosition = account.positions.find((position) =>
+        position.id === firstPositionId
+        && position.windowStart === market.start
+        && position.rungKey === rungKey);
+      const q = record.quotes?.[triggerSide];
+      if (firstPosition && this.freshQuote(record, market, triggerSide, now)
+        && q.bestAsk < 0.30
+        && Number(q.updatedAt) > Number(firstPosition.openedAt)) {
+        state.windowDone = true;
+        state.secondDipExitTriggeredAt = now;
+        state.secondDipExitTriggerAsk = q.bestAsk;
+        state.secondDipExitTriggerBookAt = q.updatedAt;
+        state.secondDipExitStatus = 'PENDING_FRESH_BOOK';
+        state.secondDipExitLastBookAt = null;
+        state.status = 'SECOND_DIP_EXIT_PENDING';
+        state.secondDipExitReason = `The ${triggerSide} ask fell below $0.30 after the $0.40 first rung filled; all further entries are blocked and open positions are being sold.`;
+        for (const [key, pending] of [...this.pendingEntries.entries()]) {
+          if (pending.windowStart !== market.start) continue;
+          this.pendingEntries.delete(key);
+          const pendingRung = state.sides?.[pending.side]?.rungs?.[pending.rungKey];
+          if (pendingRung && !pendingRung.fired) {
+            pendingRung.status = 'CANCELLED_SECOND_DIP';
+            pendingRung.reason = 'The post-fill second dip below $0.30 ended this window; no further entries are allowed.';
+          }
+        }
+        for (const side of SIDES) {
+          for (const rungState of Object.values(state.sides?.[side]?.rungs || {})) {
+            if (rungState.fired || rungState.status === 'CANCELLED_SECOND_DIP') continue;
+            rungState.status = 'CANCELLED_SECOND_DIP';
+            rungState.reason = 'The post-fill second dip below $0.30 ended this window; no further entries are allowed.';
+          }
+        }
+        this.setDecision(record, state, 'EXIT_PENDING', state.secondDipExitReason, {
+          side: triggerSide,
+          triggerAsk: q.bestAsk,
+          triggerAt: now,
+          pendingEntriesCancelled: true,
+        });
+        state.status = 'SECOND_DIP_EXIT_PENDING';
+        this.log(`${triggerSide} second-dip exit triggered below $0.30 after the $0.40 first rung filled; entries stopped for this window.`);
+        this.dirty = true;
+      }
+    }
+
+    if (!state.windowDone) return false;
+    if (state.secondDipExitStatus === 'COMPLETE') {
+      state.status = 'SECOND_DIP_EXIT_COMPLETE';
+      return true;
+    }
+    triggerSide = SIDES.find((side) => state.sides?.[side]?.rungs?.[rungKey]?.fired)
+      || state.lockedSide;
+    const openPositions = account.positions
+      .filter((position) => position.windowStart === market.start
+        && (!triggerSide || position.side === triggerSide))
+      .sort((a, b) => Number(a.openedAt) - Number(b.openedAt));
+
+    if (!openPositions.length) {
+      state.secondDipExitStatus = 'COMPLETE';
+      state.status = 'SECOND_DIP_EXIT_COMPLETE';
+      const reason = `${state.secondDipExitReason || 'The second-dip exit is active.'} No open position remains; the window is done.`;
+      this.setDecision(record, state, 'EXITED', reason, {
+        side: triggerSide,
+        exitStatus: 'COMPLETE',
+        entries: state.entries,
+      });
+      state.status = 'SECOND_DIP_EXIT_COMPLETE';
+      return true;
+    }
+
+    const q = triggerSide ? record.quotes?.[triggerSide] : null;
+    if (!q || !this.freshQuote(record, market, triggerSide, now)
+      || !Array.isArray(q.bids) || !q.bids.length) {
+      state.secondDipExitStatus = 'WAITING_FOR_BIDS';
+      state.status = 'SECOND_DIP_EXIT_PENDING';
+      this.setDecision(record, state, 'EXIT_PENDING',
+        'Second-dip exit is active; waiting for a fresh bid book. No further entries will be allowed this window.',
+        { side: triggerSide, exitStatus: state.secondDipExitStatus, openPositions: openPositions.length });
+      state.status = 'SECOND_DIP_EXIT_PENDING';
+      return true;
+    }
+    if (now - state.secondDipExitTriggeredAt < STRATEGY.submissionLatencyMs
+      || q.updatedAt <= state.secondDipExitTriggerBookAt
+      || q.updatedAt <= state.secondDipExitLastBookAt) {
+      state.secondDipExitStatus = 'PENDING_FRESH_BOOK';
+      return true;
+    }
+
+    const fees = validFeeSchedule(market);
+    if (!fees) {
+      state.secondDipExitStatus = 'WAITING_FOR_FEE_SCHEDULE';
+      state.status = 'SECOND_DIP_EXIT_PENDING';
+      this.setDecision(record, state, 'EXIT_PENDING',
+        'Second-dip exit is active, but the official market fee schedule is unavailable; no fee-free sale was assumed.',
+        { side: triggerSide, exitStatus: state.secondDipExitStatus, openPositions: openPositions.length });
+      state.status = 'SECOND_DIP_EXIT_PENDING';
+      return true;
+    }
+
+    state.secondDipExitLastBookAt = q.updatedAt;
+    const remainingBids = q.bids
+      .map((level) => ({ price: Number(level.price), size: Number(level.size) }))
+      .filter((level) => Number.isFinite(level.price) && level.price > 0
+        && level.price < 1 && Number.isFinite(level.size) && level.size > 0)
+      .sort((a, b) => b.price - a.price);
+    let soldShares = 0;
+    let exitFees = 0;
+    for (const position of openPositions) {
+      for (const level of remainingBids) {
+        if (position.shares <= EPSILON || level.size <= EPSILON) break;
+        const shares = Math.floor(Math.min(position.shares, level.size) * SHARE_SCALE + 1e-7) / SHARE_SCALE;
+        if (shares <= EPSILON) continue;
+        const fee = Number((shares * Number(position.feeRate ?? fees.rate)
+          * Math.pow(level.price * (1 - level.price), Number(position.feeExponent ?? fees.exponent))).toFixed(5));
+        const proceeds = shares * level.price - fee;
+        position.shares -= shares;
+        position.exitFees = Number(position.exitFees || 0) + fee;
+        position.fees = Number(position.entryFees ?? position.fees ?? 0) + position.exitFees;
+        position.proceeds = Number(position.proceeds || 0) + proceeds;
+        position.sales = Array.isArray(position.sales) ? position.sales : [];
+        position.sales.push({ price: level.price, shares, fee, at: now, reason: 'SECOND_DIP_EXIT' });
+        position.status = 'EXIT_PARTIAL_SECOND_DIP';
+        level.size -= shares;
+        account.cash += proceeds;
+        soldShares += shares;
+        exitFees += fee;
+      }
+
+      if (position.shares <= 1 / SHARE_SCALE) {
+        position.shares = 0;
+        position.closedAt = now;
+        position.exitPrice = (Number(position.proceeds || 0) + Number(position.exitFees || 0))
+          / Number(position.initialShares || position.shares);
+        position.pnl = Number(position.proceeds || 0) - Number(position.cost || 0)
+          - Number(position.entryFees ?? position.fees ?? 0);
+        position.payout = Number(position.proceeds || 0);
+        position.status = 'EXITED_SECOND_DIP';
+        position.exitReason = 'Post-fill same-side ask fell below $0.30 after the $0.40 first rung; sold at available bids.';
+        position.mark = null;
+        position.shares = Number(position.initialShares || position.shares);
+        account.positions = account.positions.filter((open) => open.id !== position.id);
+        account.history.unshift(position);
+      } else {
+        position.mark = this.mark(position, q, now);
+      }
+    }
+
+    const remainingShares = account.positions
+      .filter((position) => position.windowStart === market.start
+        && (!triggerSide || position.side === triggerSide))
+      .reduce((sum, position) => sum + Number(position.shares || 0), 0);
+    state.secondDipExitStatus = remainingShares <= EPSILON ? 'COMPLETE' : soldShares > 0 ? 'PARTIAL' : 'WAITING_FOR_DEPTH';
+    state.secondDipExitSoldShares = Number(state.secondDipExitSoldShares || 0) + soldShares;
+    state.secondDipExitFees = Number(state.secondDipExitFees || 0) + exitFees;
+    state.status = remainingShares <= EPSILON ? 'SECOND_DIP_EXIT_COMPLETE' : 'SECOND_DIP_EXIT_PENDING';
+    const detail = remainingShares <= EPSILON
+      ? `Sold all open ${triggerSide} shares at available bids; exit fees were $${exitFees.toFixed(2)}. No further entries this window.`
+      : `Sold ${soldShares.toFixed(2)} ${triggerSide} shares at available bids; ${remainingShares.toFixed(2)} remain and will be retried on a fresh book. No further entries this window.`;
+    this.setDecision(record, state, remainingShares <= EPSILON ? 'EXITED' : 'EXIT_PENDING', detail, {
+      side: triggerSide,
+      exitStatus: state.secondDipExitStatus,
+      soldShares,
+      remainingShares,
+      exitFees,
+    });
+    state.status = remainingShares <= EPSILON ? 'SECOND_DIP_EXIT_COMPLETE' : 'SECOND_DIP_EXIT_PENDING';
+    if (soldShares > 0) {
+      this.log(`${triggerSide} second-dip exit sold ${soldShares.toFixed(2)} shares at available bids; fees $${exitFees.toFixed(4)}.`);
+    }
+    this.dirty = true;
+    return true;
+  }
+
   manageSide(record, market, state, side, now) {
+    if (state.windowDone) return;
     if (SIDES.includes(state.lockedSide) && state.lockedSide !== side) {
       this.blockOtherSideEntries(market, state, state.lockedSide);
       return;
@@ -1125,7 +1315,9 @@ class IndependentPriceRecoveryBot extends CalibratedBot {
       entryCutoffAt: market.start + ENTRY_CUTOFF_MS,
       secondsUntilEntryCutoff: Math.max(0, Math.ceil((market.start + ENTRY_CUTOFF_MS - now) / 1000)),
       entryCutoffReached: now >= market.start + ENTRY_CUTOFF_MS || !!state?.cutoffReached,
-      entriesOpen: now >= market.start && now < market.start + ENTRY_CUTOFF_MS && now < market.end,
+      entriesOpen: !state?.windowDone && now >= market.start && now < market.start + ENTRY_CUTOFF_MS && now < market.end,
+      windowDone: !!state?.windowDone,
+      secondDipExitStatus: state?.secondDipExitStatus || null,
       quotes: Object.fromEntries(SIDES.map((side) => {
         const q = record.quotes?.[side];
         return [side, q ? {

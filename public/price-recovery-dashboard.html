@@ -102,6 +102,7 @@
         <li>Both UP and DOWN sides monitor Polymarket asks; there is no BTC candle filter. The first recovery trigger locks the window to that side, and opposite-side entries are blocked.</li>
         <li>Each side has three dip levels: $0.40, $0.30, and $0.20. A level arms only when its ask falls strictly below that value. Each armed level has a 200-share first trigger at ≥ $0.50 and a separate 400-share add-on at ≥ $0.65.</li>
         <li>Dips can arm throughout the window; there is no separate 30-second cutoff. New entries and pending 500 ms checks stop at +3:30.</li>
+        <li>After the $0.40 first rung fills, a later same-side ask below $0.30 ends the window and cancels remaining buys. After a 500 ms fresh-book delay, the bot sells open shares at available bids with fees; any unsold shares retry on newer books, then settle officially if the market closes first.</li>
         <li>All eligible dip levels may trigger together. If all three levels are armed, that is 600 first-stage shares plus up to 1,200 add-on shares, for a maximum of 1,800 shares in the window.</li>
         <li>After the 500 ms fresh-book check, each order sweeps remaining visible ask depth at prices up to $0.99 per share. Each rung fills all-or-none only when remaining depth and fee-inclusive cash cover its full 200 or 400 shares; otherwise zero shares fill.</li>
         <li>New entries stop at +3:30. Pending 500 ms checks are cancelled at +3:30; already-filled positions remain through official market resolution.</li>
@@ -203,7 +204,9 @@
           : w.entryCutoffReached ? `ENTRY CUTOFF · resolution in ${closeClock}`
             : `Entry cutoff in ${entryClock} · market closes in ${closeClock}`;
        const windowState = w?.trades;
-      $('sideLock').textContent = windowState?.lockedSide
+       $('sideLock').textContent = windowState?.windowDone
+         ? 'Second-dip exit fired · no further entries this window.'
+         : windowState?.lockedSide
         ? `Locked to ${windowState.lockedSide} · opposite entries blocked`
         : 'No side locked; first recovery trigger selects the side.';
       const pendingCount = w
@@ -211,10 +214,14 @@
         : 0;
       const maxEntries = Number(state.strategy?.maxEntriesPerWindow) || 6;
       const slotsUsed = (Number(windowState?.entries) || 0) + pendingCount;
-      const cutoffText = w?.entryCutoffReached
+       const cutoffText = windowState?.windowDone
+         ? 'window ended by second-dip exit'
+         : w?.entryCutoffReached
         ? 'entry cutoff passed · filled positions settle at resolution'
         : `new entries stop in ${entryClock}`;
-       const dipArmingText = w?.entryCutoffReached ? 'dip arming closed' : 'dip arming open';
+       const dipArmingText = windowState?.windowDone
+         ? 'all entries blocked'
+         : w?.entryCutoffReached ? 'dip arming closed' : 'dip arming open';
        $('windowEntrySlots').textContent = `${Math.min(slotsUsed, maxEntries)}/${maxEntries} entries${pendingCount ? ` · ${pendingCount} pending` : ''} · ${cutoffText} · ${dipArmingText}`;
       const up = w?.quotes?.UP, down = w?.quotes?.DOWN;
       $('upAsk').textContent = priceFmt(up?.bestAsk);
@@ -259,7 +266,7 @@
         <td class="${p.side === 'UP' ? 'up' : 'down'}">${safe(p.side)} · ${safe(p.rungKey)}</td>
         <td>${dateTimeFmt(p.openedAt)}</td><td>${windowFmt(p.windowStart,p.windowEnd)}</td>
         <td>${Number(p.initialShares ?? p.shares).toFixed(2)}</td><td>${priceFmt(p.entryPrice)}</td>
-        <td>${safe(p.winner || p.status || '—')}</td><td>${dateTimeFmt(p.closedAt)}</td>
+         <td>${safe(String(p.winner || p.status || '—').replaceAll('_',' '))}</td><td>${dateTimeFmt(p.closedAt)}</td>
         <td class="${Number(p.pnl)>=0?'good':'bad'}">${signedFmt(p.pnl)}</td></tr>`).join('')
         || '<tr><td class="empty" colspan="8">No resolved trades yet</td></tr>';
       const ws = state.websocket || {};
