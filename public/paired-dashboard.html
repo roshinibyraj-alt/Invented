@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#0b1220">
-  <title>BTC 5m · $0.70–$0.73 Market Trigger Paper Bot</title>
+  <title>BTC 5m · $0.30 Stop + Recovery Flip Paper Bot</title>
   <style>
     :root{color-scheme:dark;--bg:#0b1220;--panel:#131f33;--panel2:#192943;--line:#2b3b57;--text:#f4f7ff;--muted:#a6b5cd;--green:#3fe0a1;--red:#ff7185;--amber:#ffd166;--blue:#78a9ff;--violet:#b79bff}
     *{box-sizing:border-box}body{margin:0;background:linear-gradient(145deg,#101c31,var(--bg) 46%);color:var(--text);font:500 15px/1.45 system-ui,-apple-system,Segoe UI,sans-serif}
@@ -33,7 +33,7 @@
 <body>
 <main>
   <header class="top">
-      <div><h1>BTC 5-minute · Market Trigger</h1><div id="updated" class="sub">Connecting to paper state…</div></div>
+      <div><h1>BTC 5-minute · Stop + Recovery Flip</h1><div id="updated" class="sub">Connecting to paper state…</div></div>
     <div id="mode" class="badge warn">PAPER</div>
   </header>
   <section class="grid metrics">
@@ -66,9 +66,9 @@
         <div id="windowNotice" class="notice">Waiting for live market state.</div>
         <div class="line"></div>
         <div class="signal">
-          <div class="tile"><label>First qualifying side</label><strong id="initialSignal">None yet</strong></div>
-          <div class="tile"><label>Initial market order</label><strong id="entryStatus">Not placed</strong></div>
-          <div class="tile"><label>Opposite-side add</label><strong id="oppositeStatus">Waiting for initial fill</strong></div>
+          <div class="tile"><label>Initial side</label><strong id="initialSignal">None yet</strong></div>
+          <div class="tile"><label>Initial entry</label><strong id="entryStatus">Not placed</strong></div>
+          <div class="tile"><label>Recovery flip</label><strong id="oppositeStatus">Waiting for initial fill</strong></div>
           <div class="tile"><label>Window time</label><strong id="windowTime">—</strong></div>
         </div>
         <div class="line"></div>
@@ -88,16 +88,18 @@
     </div>
     <div class="stack">
       <section class="card">
-        <div class="head"><div><h2>How this strategy works</h2><div class="sub">One initial buy, then at most one opposite-side buy.</div></div></div>
+        <div class="head"><div><h2>How this strategy works</h2><div class="sub">One initial position, one stop, and at most one recovery flip.</div></div></div>
         <div class="list">
           <div class="row"><div class="rowMain"><b>Wait one minute</b><small>No orders in the first 60 seconds. A pre-minute signal must still be in the trigger band at +60 seconds.</small></div><span class="badge blue">60 SEC</span></div>
           <div class="row"><div class="rowMain"><b>Initial market buy</b><small>Buy 200 shares on the first side with a fresh best ask in $0.70–$0.73. No-cap market FOK; taker fees apply.</small></div><span class="badge">200</span></div>
-          <div class="row"><div class="rowMain"><b>Opposite-side market buy</b><small>After the initial fill, buy 200 on the other side when its fresh best ask later enters $0.70–$0.73. No-cap market FOK; taker fees apply.</small></div><span class="badge">200</span></div>
-          <div class="row"><div class="rowMain"><b>No stop loss</b><small>Unsold shares remain open for take-profit or official market resolution.</small></div><span class="badge warn">NONE</span></div>
-          <div class="row"><div class="rowMain"><b>Take profit</b><small>Each leg has a $0.99 limit; paper ledger credits synthetic $1 per share.</small></div><span class="badge good">$1 PAPER</span></div>
+          <div class="row"><div class="rowMain"><b>Stop at $0.30</b><small>Market-sell the full position with fees. The FOK waits if the full remaining size is not visible; execution can be below $0.30.</small></div><span class="badge warn">$0.30</span></div>
+          <div class="row"><div class="rowMain"><b>One recovery flip</b><small>Only after the first stop fully closes, market-buy the opposite side. Size it for +$10 whole-window net at TP after entry fees. No third entry.</small></div><span class="badge">MAX 1</span></div>
+          <div class="row"><div class="rowMain"><b>Same stop on the flip</b><small>If the recovery position also hits $0.30, close it and finish that window.</small></div><span class="badge warn">NO RE-FLIP</span></div>
+          <div class="row"><div class="rowMain"><b>Take profit</b><small>$0.99 limit; paper ledger credits synthetic $1 per share. The recovery target is projected, not guaranteed.</small></div><span class="badge good">$1 PAPER</span></div>
+          <div class="row"><div class="rowMain"><b>Window close</b><small>Any remaining shares settle against the official market resolution.</small></div><span class="badge">5 MIN</span></div>
         </div>
         <div class="line"></div>
-        <div id="modelNotice" class="notice warn">The $0.70–$0.73 band is a trigger only, not a fill cap. If the best ask gaps above $0.73, it does not trigger; once triggered, a no-cap market order can fill above $0.73. Paper fills are estimates.</div>
+        <div id="modelNotice" class="notice warn">PAPER ONLY. Market orders have no price cap/floor; stop fills can be below $0.30. The recovery buy is not sent unless the full size is available and affordable. Synthetic $1 TP credits are not real proceeds.</div>
       </section>
       <section class="card">
         <div class="head"><div><h2>Decision log</h2><div class="sub">Signals, market buys, take-profits and window events.</div></div></div>
@@ -105,33 +107,50 @@
       </section>
     </div>
   </div>
-  <footer class="foot">PAPER ONLY · Market buys include taker fees and have no price cap · No stop loss · Synthetic $1 TP credit is not a real $0.99 sale.</footer>
+  <footer class="foot">PAPER ONLY · $0.30 full-position market FOK stop · One dynamically sized opposite recovery flip · Synthetic $1 TP credit is not a real $0.99 sale.</footer>
 </main>
 <script>
   const $ = (id) => document.getElementById(id);
-  const money = (value) => Number.isFinite(Number(value)) ? '$' + Number(value).toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2}) : '—';
-  const price = (value) => Number.isFinite(Number(value)) ? '$' + Number(value).toFixed(2) : '—';
+  const numeric = (value) => value == null || value === '' || !Number.isFinite(Number(value)) ? null : Number(value);
+  const money = (value) => numeric(value) == null ? '—' : '$' + numeric(value).toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2});
+  const price = (value) => numeric(value) == null ? '—' : '$' + numeric(value).toFixed(2);
   const esc = (value) => String(value ?? '').replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const time = (value) => value ? new Date(Number(value)).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit',second:'2-digit'}) : '—';
   const phaseLabel = (value) => String(value || 'WAITING').replaceAll('_',' ');
   function renderEquity(account, now) {
-    const points = (Array.isArray(account.equityCurve) ? account.equityCurve : [])
-      .map((point) => ({ at: Number(point.at), equity: Number(point.equity) }))
-      .filter((point) => Number.isFinite(point.at) && Number.isFinite(point.equity))
+    const rawPoints = Array.isArray(account.equityCurve) ? account.equityCurve : [];
+    const points = rawPoints
+      .map((point) => ({ at: numeric(point?.at), equity: numeric(point?.equity) }))
+      .filter((point) => point.at != null && point.equity != null)
       .sort((a,b) => a.at - b.at);
-    if (!points.length) {
-      const value = Number.isFinite(Number(account.equity)) ? Number(account.equity) : Number(account.cash);
-      if (Number.isFinite(value)) points.push({ at: Number(now) || Date.now(), equity: value });
+    const current = numeric(account.equity);
+    if (current != null) {
+      const at = numeric(now) ?? Date.now();
+      const last = points[points.length - 1];
+      if (last && last.at === at) last.equity = current;
+      else points.push({ at, equity: current });
     }
     if (!points.length) {
+      $('equityLine').setAttribute('d', '');
+      $('equityArea').setAttribute('d', '');
+      $('equityDot').setAttribute('cx', '-20');
+      $('equityDot').setAttribute('cy', '-20');
       $('curveSamples').textContent = 'No samples';
-      $('curveFoot').textContent = 'Waiting for the first saved equity sample.';
+      $('curveCurrent').textContent = money(account.cash);
+      $('maxDrawdown').textContent = '—';
+      $('currentDrawdown').textContent = '—';
+      $('equityLow').textContent = '—';
+      $('equityHigh').textContent = '—';
+      $('equityTimeRange').textContent = '—';
+      $('curveFoot').textContent = 'No valid equity sample is available yet.';
       return;
     }
     const values = points.map((point) => point.equity);
     const dataMin = Math.min(...values), dataMax = Math.max(...values);
-    const low = Math.min(0, dataMin);
-    const high = Math.max(1, dataMax + Math.max(Math.abs(dataMax) * 0.05, 1));
+    const padding = Math.max((dataMax - dataMin) * 0.10,
+      Math.max(Math.abs(dataMin), Math.abs(dataMax)) * 0.002, 1);
+    const low = dataMin - padding;
+    const high = dataMax + padding;
     const left = 36, right = 964, top = 14, bottom = 208;
     const firstAt = points[0].at, lastAt = points[points.length - 1].at;
     const span = Math.max(1, lastAt - firstAt);
@@ -141,14 +160,12 @@
       equity: point.equity,
     }));
     const path = coords.map((point, index) => `${index ? 'L' : 'M'} ${point.x.toFixed(2)} ${point.y.toFixed(2)}`).join(' ');
-    const zeroY = bottom - ((0 - low) / (high - low)) * (bottom - top);
-    const area = `${path} L ${coords[coords.length - 1].x.toFixed(2)} ${zeroY.toFixed(2)} L ${coords[0].x.toFixed(2)} ${zeroY.toFixed(2)} Z`;
+    const area = `${path} L ${coords[coords.length - 1].x.toFixed(2)} ${bottom} L ${coords[0].x.toFixed(2)} ${bottom} Z`;
     $('equityLine').setAttribute('d', path);
     $('equityArea').setAttribute('d', area);
     $('equityDot').setAttribute('cx', coords[coords.length - 1].x.toFixed(2));
     $('equityDot').setAttribute('cy', coords[coords.length - 1].y.toFixed(2));
-    const currentEquity = Number.isFinite(Number(account.equity))
-      ? Number(account.equity) : points[points.length - 1].equity;
+    const currentEquity = current ?? points[points.length - 1].equity;
     $('curveCurrent').textContent = money(currentEquity);
     let peak = values[0], maxDrawdown = 0, maxDrawdownPct = 0;
     for (const value of values) {
@@ -165,11 +182,16 @@
     $('maxDrawdown').className = maxDrawdown > 0 ? 'red' : 'green';
     $('currentDrawdown').textContent = money(currentDrawdown);
     $('currentDrawdown').className = currentDrawdown > 0 ? 'red' : 'green';
-    $('curveSamples').textContent = `${points.length} samples`;
+    $('curveSamples').textContent = `${points.length} points`;
     $('equityLow').textContent = money(low);
     $('equityHigh').textContent = money(high);
     $('equityTimeRange').textContent = `${time(firstAt)} – ${time(lastAt)}`;
-    $('curveFoot').textContent = 'Drawdown uses sampled equity peaks; the curve includes floating P&L when the bot can value open positions.';
+    const validRawPoints = rawPoints.filter((point) =>
+      numeric(point?.at) != null && numeric(point?.equity) != null).length;
+    const skipped = rawPoints.length - validRawPoints;
+    $('curveFoot').textContent = skipped
+      ? `Skipped ${skipped} samples with missing equity (never plotted as $0). Drawdown uses valid samples plus current marked equity; gaps may understate missed peaks.`
+      : 'Drawdown uses valid saved samples plus current marked equity, including floating P&L when available.';
   }
   function render(state) {
     const account = state.account || {};
@@ -191,21 +213,34 @@
     if (rule) {
       const seconds = Number(window.secondsElapsed || 0);
       const remaining = Math.max(0, Math.ceil((Number(rule.observationEndsAt || 0) - Number(state.now || 0)) / 1000));
-      const notice = rule.phase === 'INITIAL_OBSERVATION'
-        ? `No orders for the first minute. ${remaining}s remain.`
-        : rule.firstSide
-          ? `${rule.firstSide} is in the $0.70–$0.73 trigger band at ${time(rule.firstSideAt)}.`
-          : rule.phase === 'WAITING_FOR_FIRST_BAND'
-            ? 'Waiting for a fresh best ask to enter the $0.70–$0.73 trigger band.'
-            : 'Waiting for the first qualifying side.';
+      let notice;
+      if (rule.phase === 'INITIAL_OBSERVATION') {
+        notice = `No orders for the first minute. ${remaining}s remain.`;
+      } else if (rule.phase === 'RECOVERY_FLIP_PENDING') {
+        notice = 'Initial leg stopped. Waiting for a full, affordable opposite recovery FOK sized for +$10 window net at TP.';
+      } else if (rule.phase === 'STOPPED_AFTER_FLIP') {
+        notice = 'Recovery flip also stopped. No third entry will be opened this window.';
+      } else if (Number(rule.flipCount) > 0) {
+        notice = 'Recovery flip is open · stop $0.30 · target +$10 window net at synthetic TP.';
+      } else if (rule.phase === 'POSITION_OPEN') {
+        notice = `${rule.firstSide || 'Initial side'} is open · stop at $0.30 · TP at $0.99.`;
+      } else if (rule.firstSide) {
+        notice = `${rule.firstSide} was the first qualifying side at ${time(rule.firstSideAt)}.`;
+      } else if (rule.phase === 'WAITING_FOR_FIRST_BAND') {
+        notice = 'Waiting for a fresh best ask to enter the $0.70–$0.73 trigger band.';
+      } else {
+        notice = 'Waiting for the first qualifying side.';
+      }
       $('windowNotice').textContent = notice;
       $('windowNotice').className = `notice ${rule.phase === 'POSITION_OPEN' ? 'good' : ''}`;
       $('initialSignal').textContent = rule.firstSide ? `${rule.firstSide} · ask ${price(rule.firstSideAsk)}` : 'None yet';
       $('entryStatus').textContent = rule.entryOrder ? phaseLabel(rule.entryOrder.status) : 'Not placed';
       const opposite = rule.oppositeEntryOrder || {};
       $('oppositeStatus').textContent = opposite.status === 'FILLED'
-        ? `Filled · ${Number(opposite.filledShares || 0)} shares`
-        : phaseLabel(opposite.status || 'WAITING_FOR_INITIAL_FILL');
+        ? `Bought · ${Number(opposite.filledShares || 0).toFixed(2)} shares`
+        : opposite.status === 'WAITING_FOR_STOP'
+          ? 'Armed · stop at $0.30'
+          : phaseLabel(opposite.status || 'WAITING_FOR_INITIAL_FILL');
       $('windowTime').textContent = `${seconds}s elapsed · ${Number(window.secondsRemaining || 0)}s left`;
     } else {
       $('windowNotice').textContent = 'Waiting for current strategy window data.';
@@ -222,7 +257,7 @@
     }
     const positions = account.positions || [];
     $('positions').innerHTML = positions.length ? positions.map((p) => {
-      return `<div class="row"><div class="rowMain"><b class="${p.side === 'UP' ? 'green' : 'violet'}">${esc(p.side)} · ${Number(p.shares || 0).toFixed(2)} shares</b><small>${esc(p.entryCycle || 'Initial')} · entered ${time(p.openedAt)} · ${esc(p.status || 'OPEN')}</small></div><div class="value">${price(p.entryPrice)}<small class="muted"><br>entry</small></div></div>`;
+      return `<div class="row"><div class="rowMain"><b class="${p.side === 'UP' ? 'green' : 'violet'}">${esc(p.side)} · ${Number(p.shares || 0).toFixed(2)} shares</b><small>${esc(p.entryCycle || 'Initial')} · entered ${time(p.openedAt)} · stop ${price(p.stopLossPrice)} · ${esc(p.status || 'OPEN')}</small></div><div class="value">${price(p.entryPrice)}<small class="muted"><br>entry</small></div></div>`;
     }).join('') : '<div class="empty">No open positions</div>';
     const history = account.history || [];
     $('history').innerHTML = history.length ? history.slice(0,12).map((p) => {

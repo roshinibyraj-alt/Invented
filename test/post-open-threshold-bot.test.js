@@ -169,60 +169,138 @@ test('market FOK does not assume a partial 200-share entry', () => {
   assert.ok(ctx.bot.accounts['5m'].positions[0].entryFees > 0);
 });
 
-test('no stop-loss acts at low prices; opposite side buys on a later in-band trigger', () => {
+test('the opposite side does not enter on a band touch before the initial stop', () => {
   const ctx = setup();
   const state = fillInitial(ctx);
   const initial = ctx.bot.accounts['5m'].positions[0];
   assert.equal(initial.side, 'UP');
-  assert.equal(initial.stopLoss, undefined);
 
   ctx.setNow(START + 90_000);
   ctx.setQuote('UP', { bid: 0.50, ask: 0.52 });
-  ctx.setQuote('DOWN', { bid: 0.68, ask: 0.69 });
+  ctx.setQuote('DOWN', { bid: 0.71, ask: 0.72 });
   ctx.consider();
   assert.equal(ctx.bot.accounts['5m'].positions.length, 1);
   assert.equal(ctx.bot.accounts['5m'].history.length, 0);
+  assert.equal(state.oppositeEntryOrder.status, 'WAITING_FOR_STOP');
+});
 
-  ctx.setNow(START + 100_000);
-  ctx.setQuote('UP', { bid: 0.50, ask: 0.52 });
-  ctx.setQuote('DOWN', { bid: 0.71, ask: 0.72 });
+test('the initial $0.30 stop closes with fees and dynamically sizes one opposite recovery buy', () => {
+  const ctx = setup();
+  const state = fillInitial(ctx);
+  ctx.setNow(START + 80_000);
+  ctx.setQuote('UP', {
+    bid: 0.30, ask: 0.31, bids: [{ price: 0.30, size: 500 }],
+  });
+  ctx.setQuote('DOWN', {
+    bid: 0.41, ask: 0.42, asks: [{ price: 0.42, size: 10_000 }],
+  });
   ctx.consider();
-  assert.equal(ctx.bot.accounts['5m'].positions.length, 2);
+  assert.equal(ctx.bot.accounts['5m'].history.length, 1);
+  const stopped = ctx.bot.accounts['5m'].history[0];
+  assert.equal(stopped.exitReason, 'STOP_LOSS');
+  assert.equal(stopped.status, 'STOP_LOSS_FILLED');
+  assert.equal(stopped.stopOrder.status, 'FILLED');
+  assert.ok(stopped.exitFees > 0);
   const opposite = ctx.bot.accounts['5m'].positions.find((position) => position.entryCycle === 'OPPOSITE');
+  assert.ok(opposite);
   assert.equal(opposite.side, 'DOWN');
-  assert.equal(opposite.shares, 200);
+  assert.ok(opposite.shares > 0);
+  assert.notEqual(opposite.shares, 200);
   assert.equal(opposite.execution, 'MARKET_FOK_NO_PRICE_CAP');
   assert.ok(opposite.entryFees > 0);
+  assert.equal(opposite.recoveryTargetNetProfit, 10);
+  const netAtTp = stopped.pnl + opposite.shares
+    * Bot.STRATEGY.takeProfitPaperCreditPerShare - opposite.cost - opposite.entryFees;
+  assert.ok(netAtTp >= 10 - 1e-6, `projected window net ${netAtTp} should reach $10`);
+  assert.ok(netAtTp < 10.01, `recovery sizing should not overshoot materially: ${netAtTp}`);
+  assert.equal(state.oppositeEntryOrder.status, 'FILLED');
+  assert.equal(state.flipCount, 1);
+});
+
+test('a stop waits for full bid depth before closing or opening the recovery flip', () => {
+  const ctx = setup();
+  const state = fillInitial(ctx);
+  ctx.setNow(START + 80_000);
+  ctx.setQuote('UP', {
+    bid: 0.30, ask: 0.31, bids: [{ price: 0.30, size: 100 }],
+  });
+  ctx.setQuote('DOWN', {
+    bid: 0.41, ask: 0.42, asks: [{ price: 0.42, size: 10_000 }],
+  });
+  ctx.consider();
+  assert.equal(ctx.bot.accounts['5m'].positions.length, 1);
+  assert.equal(ctx.bot.accounts['5m'].history.length, 0);
+  assert.equal(ctx.bot.accounts['5m'].positions[0].stopOrder.status, 'WAITING_FOR_STOP_DEPTH');
+  assert.notEqual(state.oppositeEntryOrder.status, 'FILLED');
+
+  ctx.setNow(START + 90_000);
+  ctx.setQuote('UP', {
+    bid: 0.35, ask: 0.36, bids: [{ price: 0.35, size: 500 }],
+  });
+  ctx.setQuote('DOWN', {
+    bid: 0.41, ask: 0.42, asks: [{ price: 0.42, size: 10_000 }],
+  });
+  ctx.consider();
+  assert.equal(ctx.bot.accounts['5m'].positions.length, 1);
+  assert.equal(ctx.bot.accounts['5m'].history.length, 1);
   assert.equal(state.oppositeEntryOrder.status, 'FILLED');
 });
 
-test('one leg reaching TP leaves the other open without a stop loss', () => {
+test('market stop sweeps lower bid levels and includes their fees in realized loss', () => {
+  const ctx = setup();
+  fillInitial(ctx);
+  ctx.setNow(START + 80_000);
+  ctx.setQuote('UP', {
+    bid: 0.30, ask: 0.31,
+    bids: [{ price: 0.30, size: 100 }, { price: 0.29, size: 100 }],
+  });
+  ctx.setQuote('DOWN', {
+    bid: 0.41, ask: 0.42, asks: [{ price: 0.42, size: 10_000 }],
+  });
+  ctx.consider();
+  const stopped = ctx.bot.accounts['5m'].history[0];
+  assert.equal(stopped.exitPrice, 0.295);
+  assert.ok(stopped.exitFees > 0);
+  assert.ok(stopped.pnl < -80);
+  assert.equal(ctx.bot.accounts['5m'].positions[0].entryCycle, 'OPPOSITE');
+});
+
+test('the recovery flip has the same stop and cannot create a third entry', () => {
+  const ctx = setup();
+  const state = fillInitial(ctx);
+  ctx.setNow(START + 80_000);
+  ctx.setQuote('UP', { bid: 0.30, ask: 0.31, bids: [{ price: 0.30, size: 500 }] });
+  ctx.setQuote('DOWN', { bid: 0.41, ask: 0.42, asks: [{ price: 0.42, size: 10_000 }] });
+  ctx.consider();
+  assert.equal(ctx.bot.accounts['5m'].positions.length, 1);
+  const flip = ctx.bot.accounts['5m'].positions[0];
+  assert.equal(flip.entryCycle, 'OPPOSITE');
+  assert.equal(flip.stopLossPrice, 0.30);
+
+  ctx.setNow(START + 100_000);
+  ctx.setQuote('DOWN', {
+    bid: 0.30, ask: 0.31, bids: [{ price: 0.30, size: 10_000 }],
+  });
+  ctx.setQuote('UP', { bid: 0.20, ask: 0.22 });
+  ctx.consider();
+  assert.equal(ctx.bot.accounts['5m'].positions.length, 0);
+  assert.equal(ctx.bot.accounts['5m'].history.length, 2);
+  assert.equal(state.phase, 'STOPPED_AFTER_FLIP');
+  assert.equal(state.flipCount, 1);
+  assert.equal(state.oppositeEntryOrder.status, 'FLIP_STOPPED');
+});
+
+test('initial take-profit completes the window without opening an opposite position', () => {
   const ctx = setup({ feesEnabled: false });
   const state = fillInitial(ctx);
   ctx.setNow(START + 90_000);
-  ctx.setQuote('UP', { bid: 0.71, ask: 0.72 });
-  ctx.setQuote('DOWN', { bid: 0.69, ask: 0.70 });
-  ctx.consider();
-  ctx.setNow(START + 100_000);
-  ctx.setQuote('UP', { bid: 0.71, ask: 0.72 });
+  ctx.setQuote('UP', { bid: 0.99, ask: 1, bids: [{ price: 0.99, size: 200 }] });
   ctx.setQuote('DOWN', { bid: 0.71, ask: 0.72 });
   ctx.consider();
-  assert.equal(ctx.bot.accounts['5m'].positions.length, 2);
-
-  ctx.setNow(START + 110_000);
-  ctx.setQuote('UP', { bid: 0.99, ask: 1, bids: [{ price: 0.99, size: 200 }] });
-  ctx.setQuote('DOWN', { bid: 0.20, ask: 0.22 });
-  ctx.consider();
   assert.equal(ctx.bot.accounts['5m'].history.length, 1);
-  assert.equal(ctx.bot.accounts['5m'].positions.length, 1);
-  assert.equal(state.phase, 'POSITION_OPEN');
-  assert.equal(ctx.bot.accounts['5m'].positions[0].side, 'DOWN');
-
-  ctx.setNow(START + 120_000);
-  ctx.setQuote('DOWN', { bid: 0.10, ask: 0.12 });
-  ctx.consider();
-  assert.equal(ctx.bot.accounts['5m'].positions.length, 1);
-  assert.equal(ctx.bot.accounts['5m'].history.length, 1);
+  assert.equal(ctx.bot.accounts['5m'].positions.length, 0);
+  assert.equal(state.phase, 'COMPLETE_TP');
+  assert.equal(state.oppositeEntryOrder.status, 'CANCELLED_INITIAL_TP');
 });
 
 test('take-profit closes at 0.99 but credits the synthetic $1 per share', () => {
@@ -266,9 +344,8 @@ test('unfilled market FOK is canceled at window end and no pre-window entry rema
 test('new strategy archives and resets to $5,000 once on deployment', async () => {
   const { restoreOrResetLedger } = require('../index');
   const oldStrategyId = Bot.PREVIOUS_STRATEGY_ID;
-  const oldResetRequestId = 'btc5m-postopen-80-rearm-reset-20261210-v1';
+  const oldResetRequestId = 'btc5m-postopen-070-market-reset-20261211-v1';
   assert.notEqual(Bot.STRATEGY.id, oldStrategyId);
-  assert.notEqual(Bot.RESET_REQUEST_ID, oldResetRequestId);
   assert.notEqual(Bot.RESET_REQUEST_ID, oldResetRequestId);
   assert.equal(Bot.STARTING_CAPITAL, 5000);
 

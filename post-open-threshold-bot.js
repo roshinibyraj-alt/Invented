@@ -8,9 +8,10 @@ const EPSILON = 1e-8;
 const SHARES = STRATEGY.sharesPerEntry;
 const TRIGGER_PRICE = STRATEGY.triggerPrice;
 const TRIGGER_MAX_PRICE = STRATEGY.triggerMaxPrice;
+const STOP_PRICE = STRATEGY.stopLossTrigger;
 const TP_PRICE = STRATEGY.takeProfitLimitPrice;
-const RESET_REQUEST_ID = 'btc5m-postopen-070-market-reset-20261211-v1';
-const PREVIOUS_STRATEGY_ID = 'invented-btc5m-post-open-threshold-rearm-v1';
+const RESET_REQUEST_ID = 'btc5m-postopen-070-stop-flip-reset-20261211-v1';
+const PREVIOUS_STRATEGY_ID = 'invented-btc5m-post-open-dual-trigger-market-v2';
 const PREVIOUS_PAIRED_STRATEGY_ID = 'invented-btc5m-paired-binary-tp-v1';
 const STARTING_CAPITAL = 5000;
 
@@ -31,17 +32,22 @@ function emptyState(windowStart) {
     initialPositionId: null,
     oppositePositionId: null,
     initialTakeProfitComplete: false,
+    stopLossTriggeredAt: null,
+    flipCount: 0,
+    recoveryTargetNetProfit: STRATEGY.recoveryTargetNetProfit,
     oppositeEntryOrder: {
       cycle: 'OPPOSITE',
       type: 'MARKET_BUY_FOK_NO_PRICE_CAP',
-      triggerPrice: TRIGGER_PRICE,
-      triggerMaxPrice: TRIGGER_MAX_PRICE,
+      triggerPrice: STOP_PRICE,
       priceCap: null,
-      requestedShares: SHARES,
+      requestedShares: null,
       filledShares: 0,
       status: 'WAITING_FOR_INITIAL_FILL',
       side: null,
       triggeredAt: null,
+      recoveryRequiredProfit: null,
+      realizedWindowPnlBeforeFlip: null,
+      expectedWindowNetAtTakeProfit: null,
       lastAttemptBookAt: null,
       fills: [],
     },
@@ -127,6 +133,89 @@ function marketFokPurchase({ asks, cash, requestedShares, fees }) {
   };
 }
 
+function marketFokSale({ bids, requestedShares, fees }) {
+  const scale = 1_000_000;
+  const requestedUnits = Math.round(Number(requestedShares) * scale);
+  if (!(requestedUnits > 0) || !fees || !Number.isFinite(fees.rate) || fees.rate < 0
+    || !Number.isFinite(fees.exponent) || fees.exponent < 0) {
+    return { filled: false, shares: 0, grossProceeds: 0, exitFees: 0, proceeds: 0,
+      fills: [], visibleShares: 0, shortfallShares: Number(requestedShares) || 0 };
+  }
+  const levels = (Array.isArray(bids) ? bids : [])
+    .map((level) => ({ price: Number(level.price), size: Number(level.size) }))
+    .filter((level) => Number.isFinite(level.price) && level.price > 0 && level.price <= 1
+      && Number.isFinite(level.size) && level.size > 0)
+    .sort((a, b) => b.price - a.price);
+  const visibleUnits = levels.reduce((sum, level) => (
+    sum + Math.max(0, Math.floor(level.size * scale + 1e-7))
+  ), 0);
+  let remainingUnits = requestedUnits;
+  let grossProceeds = 0;
+  let exitFees = 0;
+  const fills = [];
+  for (const level of levels) {
+    if (remainingUnits <= 0) break;
+    const units = Math.min(remainingUnits, Math.floor(level.size * scale + 1e-7));
+    if (!units) continue;
+    const shares = units / scale;
+    const gross = shares * level.price;
+    const perShareFee = fees.rate * Math.pow(level.price * (1 - level.price), fees.exponent);
+    const fee = Number((shares * perShareFee).toFixed(5));
+    fills.push({ price: level.price, shares, grossProceeds: gross, fee, allocation: 'MARKET_FOK' });
+    grossProceeds += gross;
+    exitFees += fee;
+    remainingUnits -= units;
+  }
+  if (remainingUnits > 0) {
+    return {
+      filled: false, shares: 0, grossProceeds: 0, exitFees: 0, proceeds: 0, fills: [],
+      visibleShares: visibleUnits / scale, shortfallShares: remainingUnits / scale,
+    };
+  }
+  const shares = requestedUnits / scale;
+  return {
+    filled: true, shares, grossProceeds, exitFees, proceeds: grossProceeds - exitFees,
+    fills, visibleShares: visibleUnits / scale, shortfallShares: 0,
+    averagePrice: grossProceeds / shares,
+  };
+}
+
+function recoverySharesForTarget({ asks, targetProfit, fees, takeProfitCredit }) {
+  const scale = 1_000_000;
+  let remainingProfit = Number(targetProfit);
+  if (!(remainingProfit > 0) || !fees) {
+    return { filled: false, shares: 0, visibleShares: 0, projectedNetProfit: 0 };
+  }
+  const levels = (Array.isArray(asks) ? asks : [])
+    .map((level) => ({ price: Number(level.price), size: Number(level.size) }))
+    .filter((level) => Number.isFinite(level.price) && level.price > 0 && level.price <= 1
+      && Number.isFinite(level.size) && level.size > 0)
+    .sort((a, b) => a.price - b.price);
+  const visibleShares = levels.reduce((sum, level) => (
+    sum + Math.floor(level.size * scale + 1e-7) / scale
+  ), 0);
+  let unitsTotal = 0;
+  let projectedNetProfit = 0;
+  for (const level of levels) {
+    const perShareFee = fees.rate * Math.pow(level.price * (1 - level.price), fees.exponent);
+    const netPerShare = Number(takeProfitCredit) - level.price - perShareFee;
+    if (!(netPerShare > 0)) continue;
+    const availableUnits = Math.max(0, Math.floor(level.size * scale + 1e-7));
+    const neededUnits = Math.max(1, Math.ceil((remainingProfit / netPerShare) * scale - 1e-7));
+    const usedUnits = Math.min(availableUnits, neededUnits);
+    if (!usedUnits) continue;
+    const shares = usedUnits / scale;
+    unitsTotal += usedUnits;
+    const levelProfit = shares * netPerShare;
+    projectedNetProfit += levelProfit;
+    remainingProfit -= levelProfit;
+    if (remainingProfit <= EPSILON) {
+      return { filled: true, shares: unitsTotal / scale, visibleShares, projectedNetProfit };
+    }
+  }
+  return { filled: false, shares: unitsTotal / scale, visibleShares, projectedNetProfit };
+}
+
 class PostOpenThresholdBot extends IndependentPriceRecoveryBot {
   constructor(options = {}) {
     super(options);
@@ -151,11 +240,11 @@ class PostOpenThresholdBot extends IndependentPriceRecoveryBot {
       archivedClosed: previous?.history?.length || 0,
       archivedOpen: previous?.positions?.length || 0,
       previousCash: previous?.cash ?? null,
-      reason: 'User requested an archive and fresh $5,000 ledger for the delayed $0.70–$0.73 market-trigger strategy with no stop loss.',
+      reason: 'User requested an archive and fresh $5,000 ledger for the $0.30 stop, one recovery flip, and +$10 whole-window net target strategy.',
     };
     this.historyResetRequestId = requestId;
     this.capitalAdjustment = null;
-    this.log(`Archived ${previous?.history?.length || 0} closed trades and ${previous?.positions?.length || 0} open positions; started a fresh $${STARTING_CAPITAL.toFixed(2)} post-open threshold paper ledger.`);
+    this.log(`Archived ${previous?.history?.length || 0} closed trades and ${previous?.positions?.length || 0} open positions; started a fresh $${STARTING_CAPITAL.toFixed(2)} stop-and-recovery paper ledger.`);
     this.dirty = true;
   }
 
@@ -180,11 +269,25 @@ class PostOpenThresholdBot extends IndependentPriceRecoveryBot {
     if (active.length) {
       state.phase = 'POSITION_OPEN';
       state.status = active.length > 1 ? 'BOTH_SIDES_OPEN' : 'POSITION_OPEN';
-      if (initial && openIds.has(initial.id) && state.oppositeEntryOrder?.status === 'WAITING_FOR_INITIAL_FILL') {
+      if (initial && openIds.has(initial.id)
+        && ['WAITING_FOR_INITIAL_FILL', 'WAITING_FOR_LATER_TRIGGER'].includes(state.oppositeEntryOrder?.status)) {
         const oppositeSide = initial.side === 'UP' ? 'DOWN' : 'UP';
-        state.oppositeEntryOrder.status = 'WAITING_FOR_LATER_TRIGGER';
+        state.oppositeEntryOrder.status = 'WAITING_FOR_STOP';
         state.oppositeEntryOrder.side = oppositeSide;
       }
+      if (opposite && openIds.has(opposite.id)) state.flipCount = Math.max(1, Number(state.flipCount) || 0);
+    } else {
+      const initialStopped = positions.some((position) =>
+        position.exitReason === 'STOP_LOSS' && position.entryCycle === 'INITIAL');
+      const flipStopped = positions.some((position) =>
+        position.exitReason === 'STOP_LOSS' && position.entryCycle === 'OPPOSITE');
+      if (flipStopped) state.phase = 'STOPPED_AFTER_FLIP';
+      else if (state.initialTakeProfitComplete) state.phase = 'COMPLETE_TP';
+      else if (initialStopped && state.oppositeEntryOrder?.status !== 'FILLED') {
+        state.phase = 'RECOVERY_FLIP_PENDING';
+      }
+      if (state.phase === 'STOPPED_AFTER_FLIP' || state.phase === 'RECOVERY_FLIP_PENDING'
+        || state.phase === 'COMPLETE_TP') state.status = state.phase;
     }
     const keys = Object.keys(this.windowTrades).sort((a, b) => Number(a) - Number(b));
     for (const old of keys.slice(0, Math.max(0, keys.length - 40))) delete this.windowTrades[old];
@@ -331,21 +434,21 @@ class PostOpenThresholdBot extends IndependentPriceRecoveryBot {
 
     const openPositions = this.findWindowPositions(state);
     if (openPositions.length) {
-      let initialBookReady = false;
       for (const position of openPositions) {
-        const result = this.managePosition(record, market, state, position, now);
-        if (position.entryCycle === 'INITIAL' && result !== 'WAITING_FOR_BOOK') {
-          initialBookReady = true;
-        }
+        this.managePosition(record, market, state, position, now);
       }
-      const initialPosition = this.findWindowPositions(state)
-        .find((position) => position.entryCycle === 'INITIAL');
-      if (initialPosition && initialBookReady && !state.initialTakeProfitComplete) {
-        this.considerOppositeEntry(record, market, state, initialPosition, now);
+      if (!this.findWindowPositions(state).length && state.phase === 'RECOVERY_FLIP_PENDING') {
+        this.tryRecoveryFlip(record, market, state, now);
       }
       return;
     }
-    if (state.initialTakeProfitComplete || ['COMPLETE_TP', 'WINDOW_ENDED', 'RESOLVED'].includes(state.phase)) {
+    if (state.phase === 'RECOVERY_FLIP_PENDING') {
+      this.tryRecoveryFlip(record, market, state, now);
+      return;
+    }
+    if (state.initialTakeProfitComplete
+      || ['COMPLETE_TP', 'STOPPED_AFTER_FLIP', 'RECOVERY_TARGET_MET', 'WINDOW_ENDED', 'RESOLVED']
+        .includes(state.phase)) {
       state.phase = state.initialTakeProfitComplete ? 'COMPLETE_TP' : state.phase;
       state.status = state.phase;
       return;
@@ -469,47 +572,122 @@ class PostOpenThresholdBot extends IndependentPriceRecoveryBot {
     this.executeMarketEntry(record, market, state, order, q, now);
   }
 
-  considerOppositeEntry(record, market, state, initialPosition, now) {
+  tryRecoveryFlip(record, market, state, now) {
     const order = state.oppositeEntryOrder;
-    const side = initialPosition.side === 'UP' ? 'DOWN' : 'UP';
-    if (!order || order.status === 'FILLED' || order.status === 'CANCELLED_AT_WINDOW_END') return;
+    if (!order || state.flipCount >= STRATEGY.maxFlipsPerWindow
+      || ['FILLED', 'FLIP_STOPPED', 'CANCELLED_AT_WINDOW_END', 'CANCELLED_INITIAL_TP',
+        'NOT_NEEDED'].includes(order.status)) return;
+    const initial = this.accounts['5m'].history.find((position) =>
+      position.id === state.initialPositionId
+      && Number(position.windowStart) === Number(state.windowStart));
+    const initialSide = initial?.side || state.firstSide;
+    if (!initialSide) return;
+    const side = initialSide === 'UP' ? 'DOWN' : 'UP';
     const q = this.freshBook(record, market, side, now, true);
-    if (!q) return;
+    if (!q) {
+      order.status = 'WAITING_FOR_RECOVERY_BOOK';
+      state.status = order.status;
+      return;
+    }
+    if (Number(q.updatedAt) <= Number(order.lastAttemptBookAt || 0)) return;
     order.side = side;
-    if (order.status === 'WAITING_FOR_INITIAL_FILL') {
-      order.status = 'WAITING_FOR_LATER_TRIGGER';
-      order.armedAt = now;
-      order.lastObservedAsk = Number(q.bestAsk);
-      order.armedBookAt = Number(q.updatedAt);
-      this.dirty = true;
-      return;
-    }
-    const newBook = Number(q.updatedAt) > Number(order.armedBookAt || 0)
-      && Number(q.updatedAt) > Number(order.lastAttemptBookAt || 0);
-    if (!newBook) return;
-    const wasInBand = this.askInTriggerBand(order.lastObservedAsk);
-    const isInBand = this.askInTriggerBand(q.bestAsk);
-    if (!this.askInTriggerBand(q.bestAsk)) {
-      if (order.triggeredAt) {
-        order.triggeredAt = null;
-        order.status = 'WAITING_FOR_LATER_TRIGGER';
-      }
-      order.lastObservedAsk = Number(q.bestAsk);
-      order.lastObservedBookAt = Number(q.updatedAt);
-      this.dirty = true;
-      return;
-    }
-    if (!order.triggeredAt && !wasInBand && isInBand) {
-      order.triggeredAt = Number(q.exchangeAt) || now;
-      this.addStateEvent(state, 'OPPOSITE_SIDE_ENTERED_TRIGGER_BAND', {
-        side, ask: Number(q.bestAsk), at: order.triggeredAt,
-      });
-    }
+    order.triggeredAt ||= now;
     order.lastObservedAsk = Number(q.bestAsk);
-    if (!order.triggeredAt) {
-      order.lastObservedBookAt = Number(q.updatedAt);
+    order.lastAttemptBookAt = Number(q.updatedAt);
+    const fees = IndependentPriceRecoveryBot.validFeeSchedule(market);
+    if (!fees) {
+      order.status = 'WAITING_FOR_FEES';
+      state.status = order.status;
+      this.decide(record, state, order.status,
+        'The taker fee schedule is unavailable; the recovery market buy is not sized or assumed fee-free.',
+        { side, stopPrice: STOP_PRICE }, now);
+      this.dirty = true;
       return;
     }
+    const realizedWindowPnl = this.accounts['5m'].history
+      .filter((position) => Number(position.windowStart) === Number(state.windowStart)
+        && position.strategyId === STRATEGY.id)
+      .reduce((sum, position) => sum + Number(position.pnl || 0), 0);
+    const requiredProfit = STRATEGY.recoveryTargetNetProfit - realizedWindowPnl;
+    order.realizedWindowPnlBeforeFlip = realizedWindowPnl;
+    order.recoveryRequiredProfit = requiredProfit;
+    if (requiredProfit <= EPSILON) {
+      order.status = 'NOT_NEEDED';
+      state.phase = 'RECOVERY_TARGET_MET';
+      state.status = state.phase;
+      this.decide(record, state, state.phase,
+        'The window already meets the configured net recovery target; no opposite entry is needed.',
+        { realizedWindowPnl, recoveryTargetNetProfit: STRATEGY.recoveryTargetNetProfit }, now);
+      this.addStateEvent(state, 'RECOVERY_FLIP_NOT_NEEDED', {
+        realizedWindowPnl, targetNetProfit: STRATEGY.recoveryTargetNetProfit, at: now,
+      });
+      return;
+    }
+
+    const sizing = recoverySharesForTarget({
+      asks: q.asks,
+      targetProfit: requiredProfit,
+      fees,
+      takeProfitCredit: STRATEGY.takeProfitPaperCreditPerShare,
+    });
+    order.visibleShares = sizing.visibleShares;
+    order.projectedNetProfit = sizing.projectedNetProfit;
+    if (!sizing.filled) {
+      order.status = 'WAITING_FOR_RECOVERY_DEPTH';
+      state.status = order.status;
+      this.decide(record, state, order.status,
+        'Visible profitable asks cannot size the full recovery target; no partial recovery buy is recorded.',
+        { side, requiredProfit, visibleShares: sizing.visibleShares,
+          projectedNetProfit: sizing.projectedNetProfit, bestAsk: q.bestAsk }, now);
+      this.dirty = true;
+      return;
+    }
+
+    let requestedShares = sizing.shares;
+    let plan = null;
+    let expectedWindowNetAtTakeProfit = null;
+    for (let attempt = 0; attempt < 100; attempt += 1) {
+      plan = marketFokPurchase({
+        asks: q.asks,
+        cash: this.accounts['5m'].cash,
+        requestedShares,
+        fees,
+      });
+      if (!plan.filled) break;
+      expectedWindowNetAtTakeProfit = realizedWindowPnl
+        + plan.shares * STRATEGY.takeProfitPaperCreditPerShare
+        - plan.cost - plan.entryFees;
+      if (expectedWindowNetAtTakeProfit + EPSILON >= STRATEGY.recoveryTargetNetProfit) break;
+      requestedShares = Math.ceil((requestedShares + 0.000001) * 1_000_000) / 1_000_000;
+    }
+    if (!plan?.filled || expectedWindowNetAtTakeProfit == null
+      || expectedWindowNetAtTakeProfit + EPSILON < STRATEGY.recoveryTargetNetProfit) {
+      order.status = plan?.cashShortfall ? 'WAITING_FOR_CASH' : 'WAITING_FOR_RECOVERY_DEPTH';
+      order.requestedShares = requestedShares;
+      order.visibleShares = plan?.visibleShares ?? sizing.visibleShares;
+      order.shortfallShares = plan?.shortfallShares ?? null;
+      state.status = order.status;
+      this.decide(record, state, order.status,
+        'The full recovery buy cannot reach the +$10 window target with current visible depth and cash; no partial order was recorded.',
+        { side, requestedShares, requiredProfit, visibleShares: order.visibleShares,
+          shortfallShares: order.shortfallShares, expectedWindowNetAtTakeProfit }, now);
+      this.dirty = true;
+      return;
+    }
+
+    Object.assign(order, {
+      status: 'SUBMITTED',
+      requestedShares,
+      recoveryTargetNetProfit: STRATEGY.recoveryTargetNetProfit,
+      expectedWindowNetAtTakeProfit,
+      feeSchedule: fees,
+      priceCap: null,
+    });
+    this.addStateEvent(state, 'RECOVERY_FLIP_SIZED', {
+      side, shares: requestedShares, realizedWindowPnl,
+      expectedWindowNetAtTakeProfit,
+      targetNetProfit: STRATEGY.recoveryTargetNetProfit, at: now,
+    });
     this.executeMarketEntry(record, market, state, order, q, now);
   }
 
@@ -524,29 +702,31 @@ class PostOpenThresholdBot extends IndependentPriceRecoveryBot {
       state.status = 'WAITING_FOR_FEES';
       this.decide(record, state, 'WAITING_FOR_FEES',
         'The official taker fee schedule is unavailable; no fee-free market buy is assumed.',
-        { side: order.side, cycle: order.cycle, triggerPrice: TRIGGER_PRICE,
-          triggerMaxPrice: TRIGGER_MAX_PRICE, priceCap: null }, now);
+        { side: order.side, cycle: order.cycle, triggerPrice: order.triggerPrice,
+          triggerMaxPrice: order.triggerMaxPrice ?? null, priceCap: null }, now);
       this.dirty = true;
       return;
     }
+    const requestedShares = Number(order.requestedShares || SHARES);
     const plan = marketFokPurchase({
       asks: q.asks,
       cash: this.accounts['5m'].cash,
-      requestedShares: SHARES,
+      requestedShares,
       fees,
     });
     if (!plan.filled) {
-      const status = plan.cashShortfall ? 'WAITING_FOR_CASH' : 'WAITING_FOR_FULL_SIZE';
+      const status = plan.cashShortfall ? 'WAITING_FOR_CASH'
+        : order.cycle === 'OPPOSITE' ? 'WAITING_FOR_RECOVERY_DEPTH' : 'WAITING_FOR_FULL_SIZE';
       order.status = status;
       order.visibleShares = plan.visibleShares;
       order.shortfallShares = plan.shortfallShares;
       order.worstVisibleAsk = plan.worstVisibleAsk ?? null;
       state.status = status;
       this.decide(record, state, status,
-        `The no-cap market FOK could not fill all ${SHARES} shares with fee-inclusive cash; no partial fill was recorded.`,
+        `The no-cap market FOK could not fill all ${requestedShares} shares with fee-inclusive cash; no partial fill was recorded.`,
         { side: order.side, cycle: order.cycle, visibleShares: plan.visibleShares,
           shortfallShares: plan.shortfallShares, cashShortfall: plan.cashShortfall,
-          triggerPrice: TRIGGER_PRICE, triggerMaxPrice: TRIGGER_MAX_PRICE,
+          triggerPrice: order.triggerPrice, triggerMaxPrice: order.triggerMaxPrice ?? null,
           priceCap: null }, now);
       this.dirty = true;
       return;
@@ -560,6 +740,10 @@ class PostOpenThresholdBot extends IndependentPriceRecoveryBot {
       fills: plan.fills.map((fill) => ({ ...fill, liquidity: 'TAKER_MARKET', at: now })),
       execution: 'MARKET_FOK_NO_PRICE_CAP',
       quote: q,
+      recoveryTargetNetProfit: order.recoveryTargetNetProfit ?? null,
+      recoveryRequiredProfit: order.recoveryRequiredProfit ?? null,
+      realizedWindowPnlBeforeFlip: order.realizedWindowPnlBeforeFlip ?? null,
+      expectedWindowNetAtTakeProfit: order.expectedWindowNetAtTakeProfit ?? null,
     }, now);
     order.status = 'FILLED';
     order.filledShares = plan.shares;
@@ -571,7 +755,7 @@ class PostOpenThresholdBot extends IndependentPriceRecoveryBot {
     order.worstFillPrice = plan.worstVisibleAsk;
     order.priceCap = null;
     this.finishEntryState(record, state, position, order, now);
-    this.log(`${position.side} ${cycle.toLowerCase()} no-cap market FOK filled ${SHARES} shares at $${plan.entryPrice.toFixed(4)} average; fees $${plan.entryFees.toFixed(4)}.`);
+    this.log(`${position.side} ${cycle.toLowerCase()} no-cap market FOK filled ${plan.shares} shares at $${plan.entryPrice.toFixed(4)} average; fees $${plan.entryFees.toFixed(4)}.`);
   }
 
   createPosition(record, market, state, side, cycle, plan, now) {
@@ -589,7 +773,7 @@ class PostOpenThresholdBot extends IndependentPriceRecoveryBot {
       windowStart: Number(market.start),
       windowEnd: Number(market.end),
       entryCycle: cycle,
-      triggerStage: cycle === 'OPPOSITE' ? 'POST_OPEN_070_OPPOSITE' : 'POST_OPEN_070_INITIAL',
+      triggerStage: cycle === 'OPPOSITE' ? 'POST_OPEN_030_RECOVERY_FLIP' : 'POST_OPEN_070_INITIAL',
       initialShares: plan.shares,
       shares: plan.shares,
       cost: plan.cost,
@@ -609,8 +793,23 @@ class PostOpenThresholdBot extends IndependentPriceRecoveryBot {
       mark: null,
       unrealizedPnl: null,
       execution: plan.execution,
+      stopLossPrice: STOP_PRICE,
+      stopOrder: {
+        type: 'MARKET_SELL_FOK_NO_PRICE_CAP',
+        triggerPrice: STOP_PRICE,
+        status: 'ARMED',
+        requestedShares: plan.shares,
+        filledShares: 0,
+        remainingShares: plan.shares,
+        lastAttemptBookAt: null,
+        fills: [],
+      },
+      recoveryTargetNetProfit: plan.recoveryTargetNetProfit,
+      recoveryRequiredProfit: plan.recoveryRequiredProfit,
+      realizedWindowPnlBeforeFlip: plan.realizedWindowPnlBeforeFlip,
+      expectedWindowNetAtTakeProfit: plan.expectedWindowNetAtTakeProfit,
       entryReason: cycle === 'OPPOSITE'
-        ? `${side} best ask entered $0.70–$0.73 after the initial fill; 200-share market FOK with no price cap.`
+        ? `Recovery flip after the first leg's $0.30 stop; dynamically sized for +$${Number(plan.recoveryTargetNetProfit).toFixed(2)} whole-window net at the synthetic $1 take-profit, after entry fees.`
         : `${side} best ask entered $0.70–$0.73 after the no-order minute; 200-share market FOK with no price cap.`,
       syntheticTakeProfitCreditPerShare: 1,
       takeProfitOrder: {
@@ -650,7 +849,7 @@ class PostOpenThresholdBot extends IndependentPriceRecoveryBot {
       const oppositeSide = position.side === 'UP' ? 'DOWN' : 'UP';
       const oppositeQuote = this.freshBook(record, record.market, oppositeSide, now, true);
       Object.assign(state.oppositeEntryOrder, {
-        status: 'WAITING_FOR_LATER_TRIGGER',
+        status: 'WAITING_FOR_STOP',
         side: oppositeSide,
         armedAt: now,
         armedBookAt: Number(oppositeQuote?.updatedAt) || now,
@@ -658,12 +857,13 @@ class PostOpenThresholdBot extends IndependentPriceRecoveryBot {
       });
     } else {
       state.oppositePositionId = position.id;
+      state.flipCount = 1;
     }
     state.lastDecision = {
       at: now,
       windowStart: state.windowStart,
       action: 'ENTRY_FILLED',
-      reason: `${position.entryCycle} ${position.side} 200-share entry filled.`,
+      reason: `${position.entryCycle} ${position.side} ${position.shares.toFixed(3)}-share entry filled.`,
       side: position.side,
       shares: position.shares,
       averagePrice: position.entryPrice,
@@ -682,6 +882,10 @@ class PostOpenThresholdBot extends IndependentPriceRecoveryBot {
   managePosition(record, market, state, position, now) {
     const q = this.freshBook(record, market, position.side, now, false);
     if (!q) return 'WAITING_FOR_BOOK';
+    if (position.stopOrder?.triggeredAt
+      || Number(q.bestBid) <= STOP_PRICE + EPSILON) {
+      return this.stopLossPosition(record, market, state, position, q, now);
+    }
     if (Number(q.bestBid) + EPSILON >= TP_PRICE) {
       this.limitTakeProfit(record, state, position, q, now);
       return position.shares <= EPSILON ? 'TP_FILLED' : 'TP_ACTIVE';
@@ -690,11 +894,110 @@ class PostOpenThresholdBot extends IndependentPriceRecoveryBot {
     position.unrealizedPnl = Number(position.mark?.unrealizedPnl ?? 0);
     state.status = 'POSITION_OPEN';
     this.decide(record, state, 'POSITION_OPEN',
-      `${position.side} ${position.shares.toFixed(2)} shares remain open; no stop loss. This leg has a $0.99 take-profit (synthetic $1 paper credit).`,
+      `${position.side} ${position.shares.toFixed(2)} shares remain open. Stop at $${STOP_PRICE.toFixed(2)}; take-profit at $${TP_PRICE.toFixed(2)} (synthetic $1 paper credit).`,
       { side: position.side, shares: position.shares, bestBid: q.bestBid,
-        stopLoss: 'NONE', takeProfitPrice: TP_PRICE }, now);
+        stopLossPrice: STOP_PRICE, takeProfitPrice: TP_PRICE }, now);
     this.dirty = true;
     return 'OPEN';
+  }
+
+  stopLossPosition(record, market, state, position, q, now) {
+    const stopOrder = position.stopOrder || {
+      type: 'MARKET_SELL_FOK_NO_PRICE_CAP',
+      triggerPrice: STOP_PRICE,
+      status: 'ARMED',
+      requestedShares: position.shares,
+      filledShares: 0,
+      remainingShares: position.shares,
+      fills: [],
+    };
+    position.stopOrder = stopOrder;
+    if (!stopOrder.triggeredAt) {
+      stopOrder.triggeredAt = Number(q.exchangeAt) || now;
+      stopOrder.triggerBestBid = Number(q.bestBid);
+      stopOrder.status = 'TRIGGERED';
+      position.stopLossTriggeredAt = stopOrder.triggeredAt;
+      state.stopLossTriggeredAt = stopOrder.triggeredAt;
+      this.addStateEvent(state, 'STOP_LOSS_TRIGGERED', {
+        side: position.side, cycle: position.entryCycle, bestBid: Number(q.bestBid),
+        triggerPrice: STOP_PRICE, at: stopOrder.triggeredAt,
+      });
+    }
+    if (Number(q.updatedAt) <= Number(stopOrder.lastAttemptBookAt || 0)) return 'WAITING_FOR_STOP_BOOK';
+    stopOrder.lastAttemptBookAt = Number(q.updatedAt);
+    const fees = IndependentPriceRecoveryBot.validFeeSchedule(market);
+    if (!fees) {
+      stopOrder.status = 'WAITING_FOR_FEES';
+      state.status = stopOrder.status;
+      this.decide(record, state, stopOrder.status,
+        'The market-sell fee schedule is unavailable; the triggered stop remains open until it can be modeled.',
+        { side: position.side, shares: position.shares, triggerPrice: STOP_PRICE }, now);
+      this.dirty = true;
+      return stopOrder.status;
+    }
+    const plan = marketFokSale({
+      bids: q.bids,
+      requestedShares: position.shares,
+      fees,
+    });
+    if (!plan.filled) {
+      stopOrder.status = 'WAITING_FOR_STOP_DEPTH';
+      stopOrder.visibleShares = plan.visibleShares;
+      stopOrder.shortfallShares = plan.shortfallShares;
+      state.status = stopOrder.status;
+      this.decide(record, state, stopOrder.status,
+        'The $0.30 stop is active, but visible bids cannot fill the entire remaining position; no partial stop sale or flip is recorded.',
+        { side: position.side, shares: position.shares, visibleShares: plan.visibleShares,
+          shortfallShares: plan.shortfallShares, triggerPrice: STOP_PRICE }, now);
+      this.dirty = true;
+      return stopOrder.status;
+    }
+
+    position.proceeds = Number(position.proceeds || 0) + plan.grossProceeds;
+    position.exitFees = Number(position.exitFees || 0) + plan.exitFees;
+    this.accounts['5m'].cash += plan.proceeds;
+    position.sales.push(...plan.fills.map((fill) => ({
+      ...fill, at: now, liquidity: 'TAKER_MARKET_STOP',
+    })));
+    stopOrder.filledShares += plan.shares;
+    stopOrder.remainingShares = 0;
+    stopOrder.fills.push(...plan.fills.map((fill) => ({ ...fill, at: now })));
+    stopOrder.averageFillPrice = plan.averagePrice;
+    stopOrder.exitFees = Number(stopOrder.exitFees || 0) + plan.exitFees;
+    stopOrder.status = 'FILLED';
+    position.shares = Math.max(0, position.shares - plan.shares);
+    position.takeProfitOrder.status = 'CANCELLED_STOP_LOSS';
+    position.takeProfitOrder.remainingShares = 0;
+    this.closePosition(state, position, now, 'STOP_LOSS_FILLED', 'STOP_LOSS', q);
+    if (position.entryCycle === 'INITIAL') {
+      state.phase = 'RECOVERY_FLIP_PENDING';
+      state.status = state.phase;
+      state.oppositeEntryOrder.status = 'WAITING_FOR_RECOVERY_BOOK';
+      state.oppositeEntryOrder.side = position.side === 'UP' ? 'DOWN' : 'UP';
+      state.oppositeEntryOrder.triggeredAt = stopOrder.triggeredAt;
+      state.oppositeEntryOrder.lastAttemptBookAt = null;
+      state.oppositeEntryOrder.stopLossPnl = position.pnl;
+      this.addStateEvent(state, 'INITIAL_STOP_CLOSED', {
+        side: position.side, pnl: position.pnl, exitFees: position.exitFees, at: now,
+      });
+      this.decide(record, state, state.phase,
+        `The initial leg closed at the $0.30 stop with net ${position.pnl < 0 ? 'loss' : 'P&L'} ${position.pnl.toFixed(2)}; sizing the one opposite recovery buy for +$${STRATEGY.recoveryTargetNetProfit.toFixed(2)} whole-window net at TP.`,
+        { side: state.oppositeEntryOrder.side, stoppedPnl: position.pnl,
+          recoveryTargetNetProfit: STRATEGY.recoveryTargetNetProfit }, now);
+    } else {
+      state.flipCount = STRATEGY.maxFlipsPerWindow;
+      state.phase = 'STOPPED_AFTER_FLIP';
+      state.status = state.phase;
+      state.oppositeEntryOrder.status = 'FLIP_STOPPED';
+      this.addStateEvent(state, 'RECOVERY_FLIP_STOPPED', {
+        side: position.side, pnl: position.pnl, exitFees: position.exitFees, at: now,
+      });
+      this.decide(record, state, state.phase,
+        'The recovery flip also hit its $0.30 stop; this window is finished with no third entry.',
+        { side: position.side, stoppedPnl: position.pnl, flipsUsed: state.flipCount }, now);
+    }
+    this.dirty = true;
+    return 'STOP_LOSS_FILLED';
   }
 
   limitTakeProfit(record, state, position, q, now) {
@@ -729,6 +1032,7 @@ class PostOpenThresholdBot extends IndependentPriceRecoveryBot {
       });
     }
     if (sold <= EPSILON) return;
+    if (position.stopOrder) position.stopOrder.remainingShares = Math.max(0, position.shares);
     if (position.shares <= EPSILON) {
       position.takeProfitOrder.status = 'FILLED';
       position.status = 'TAKE_PROFIT_FILLED';
@@ -747,7 +1051,7 @@ class PostOpenThresholdBot extends IndependentPriceRecoveryBot {
         state.phase = 'POSITION_OPEN';
         state.status = 'POSITION_OPEN';
         this.decide(record, state, 'LEG_TAKE_PROFIT_FILLED',
-          `The ${position.side} leg reached its $0.99 take-profit; the other leg remains open without a stop loss.`,
+          `The ${position.side} leg reached its $0.99 take-profit; the other position remains open with its $0.30 stop.`,
           { side: position.side, shares: sold, remainingPositions: stillOpen.length,
             syntheticCreditPerShare: STRATEGY.takeProfitPaperCreditPerShare }, now);
       } else {
@@ -776,7 +1080,7 @@ class PostOpenThresholdBot extends IndependentPriceRecoveryBot {
     position.exitPrice = position.initialShares > 0
       ? Number(position.proceeds || 0) / Number(position.initialShares) : null;
     position.pnl = Number(position.proceeds || 0) - Number(position.cost || 0)
-      - Number(position.entryFees || 0);
+      - Number(position.entryFees || 0) - Number(position.exitFees || 0);
     position.payout = Number(position.proceeds || 0);
     position.unrealizedPnl = null;
     position.mark = null;
@@ -812,7 +1116,8 @@ class PostOpenThresholdBot extends IndependentPriceRecoveryBot {
       this.addStateEvent(state, 'ENTRY_CANCELLED_AT_WINDOW_END', { at: now, side: order.side });
     }
     if (state.oppositeEntryOrder
-      && !['FILLED', 'CANCELLED_AT_WINDOW_END'].includes(state.oppositeEntryOrder.status)) {
+      && !['FILLED', 'CANCELLED_AT_WINDOW_END', 'FLIP_STOPPED', 'NOT_NEEDED',
+        'CANCELLED_INITIAL_TP'].includes(state.oppositeEntryOrder.status)) {
       state.oppositeEntryOrder.status = 'CANCELLED_AT_WINDOW_END';
       state.oppositeEntryOrder.cancelledAt = now;
     }
@@ -874,6 +1179,9 @@ class PostOpenThresholdBot extends IndependentPriceRecoveryBot {
         initialPositionId: state.initialPositionId,
         oppositePositionId: state.oppositePositionId,
         initialTakeProfitComplete: state.initialTakeProfitComplete,
+        stopLossTriggeredAt: state.stopLossTriggeredAt,
+        flipCount: state.flipCount,
+        recoveryTargetNetProfit: state.recoveryTargetNetProfit,
         activePositionId: state.activePositionId,
         events: state.events,
         lastDecision: state.lastDecision,

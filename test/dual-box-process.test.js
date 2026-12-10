@@ -31,7 +31,7 @@ test('real process archives the old ledger, resets once, and preserves the reset
   await new Promise(r=>setTimeout(r,50));
  }
  assert.ok(state,'HTTP startup timed out: '+output);
-    assert.equal(state.strategy.id,'invented-btc5m-post-open-dual-trigger-market-v2');
+     assert.equal(state.strategy.id,'invented-btc5m-post-open-070-stop-flip-v1');
    assert.equal(Object.hasOwn(state,'triggerPriceShadow'),false);
    assert.equal(Object.hasOwn(state,'shadowCutoffComparison'),false);
    assert.equal(fs.existsSync(path.join(dir,'trigger-price-shadow.json')),false);
@@ -43,19 +43,22 @@ test('real process archives the old ledger, resets once, and preserves the reset
  if(run===0)resetAt=state.ledgerReset.at;
  assert.equal(state.ledgerReset.at,resetAt);
  assert.equal(state.accounts['5m'].positions.length,0);
-   assert.equal(state.strategy.version,2);
+    assert.equal(state.strategy.version,1);
   assert.equal(state.strategy.observationMs,60000);
    assert.equal(state.strategy.triggerPrice,0.70);
    assert.equal(state.strategy.triggerMaxPrice,0.73);
   assert.equal(state.strategy.sharesPerEntry,200);
    assert.equal(state.strategy.marketBuyPriceCap,null);
-   assert.equal(state.strategy.stopLossTrigger,null);
+    assert.equal(state.strategy.stopLossTrigger,0.30);
+    assert.equal(state.strategy.maxFlipsPerWindow,1);
+    assert.equal(state.strategy.recoveryTargetNetProfit,10);
   assert.equal(state.strategy.takeProfitLimitPrice,0.99);
    assert.equal(state.strategy.maxEntriesPerWindow,2);
    assert.match(state.strategy.entryRule,/place no orders in the first 60 seconds/i);
    assert.match(state.strategy.entryRule,/first side whose fresh best ask is in the \$0\.70–\$0\.73 band/i);
-   assert.match(state.strategy.exitRule,/No stop-loss order/i);
-   assert.match(state.strategy.executionRule,/no price ceiling/i);
+    assert.match(state.strategy.exitRule,/full-position market-sell FOK stop/i);
+    assert.match(state.strategy.exitRule,/opposite side once with a dynamically sized no-cap market FOK/i);
+     assert.match(state.strategy.executionRule,/no-floor market-sell FOK/i);
   assert.match(state.strategy.executionRule,/PAPER ONLY/i);
  assert.equal(fs.readdirSync(dir).filter(n=>n.includes('.archive-')).length,1);
  assert.equal(JSON.parse(fs.readFileSync(file)).strategyId,state.strategy.id);

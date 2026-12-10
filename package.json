@@ -2,12 +2,12 @@
   "name": "invented-btc5m-post-open-threshold-paper-bot",
   "version": "6.0.0",
   "private": true,
-  "description": "BTC 5m PAPER bot with delayed $0.70-$0.73 market FOK entries, no stop loss, and synthetic take-profit credits.",
+  "description": "BTC 5m PAPER bot with delayed $0.70-$0.73 entries, a $0.30 full-position stop, one dynamically sized recovery flip, and synthetic take-profit credits.",
   "main": "index.js",
   "scripts": {
     "start": "node index.js",
     "build": "npm test",
-    "test": "node --test test/post-open-threshold-bot.test.js test/price-recovery-strategy.test.js test/price-recovery-bot.test.js test/binance-closed-candle-feed.test.js test/wick-reclaim-strategy.test.js test/wick-reclaim-bot.test.js test/intrabar-candle-feed.test.js test/rotating-box-bot.test.js test/probability-server.test.js test/index.test.js test/server.test.js test/fractal-selector.test.js test/fractal-feed.test.js test/fractal-bot.test.js test/dual-taker.test.js test/dual-box.test.js test/dual-box-process.test.js test/probability.test.js test/wick-market-data.test.js test/market-stream.test.js test/paper-ledger-store.test.js"
+    "test": "node --test test/post-open-threshold-bot.test.js test/paired-dashboard.test.js test/price-recovery-strategy.test.js test/price-recovery-bot.test.js test/binance-closed-candle-feed.test.js test/wick-reclaim-strategy.test.js test/wick-reclaim-bot.test.js test/intrabar-candle-feed.test.js test/rotating-box-bot.test.js test/probability-server.test.js test/index.test.js test/server.test.js test/fractal-selector.test.js test/fractal-feed.test.js test/fractal-bot.test.js test/dual-taker.test.js test/dual-box.test.js test/dual-box-process.test.js test/probability.test.js test/wick-market-data.test.js test/market-stream.test.js test/paper-ledger-store.test.js"
   },
   "engines": {
     "node": ">=22"
