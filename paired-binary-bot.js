@@ -7,7 +7,7 @@ const STRATEGY = require('./paired-binary-strategy');
 const SIDES = ['UP', 'DOWN'];
 const EPSILON = 1e-8;
 const STARTING_CAPITAL = 5000;
-const RESET_REQUEST_ID = 'btc5m-paired-binary-reset-20261210-v1';
+const RESET_REQUEST_ID = 'btc5m-paired-binary-reset-20261210-v2';
 const PREVIOUS_STRATEGY_ID = 'invented-btc5m-independent-price-recovery-ladder-v5';
 
 function emptyTakeProfitOrder(side) {

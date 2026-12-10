@@ -332,6 +332,50 @@ test('paired-strategy execution update restores the active ledger and open posit
   assert.deepEqual(flushed.accounts['5m'].positions, [position]);
 });
 
+test('approved paired-ledger reset archives current activity once and restarts at $5,000', async () => {
+  const Bot = require('../paired-binary-bot');
+  const previousResetId = 'btc5m-paired-binary-reset-20261210-v1';
+  const position = { id: 'pre-reset-open', strategyId: Bot.STRATEGY.id, side: 'UP', shares: 200 };
+  const trade = { id: 'pre-reset-trade', strategyId: Bot.STRATEGY.id, side: 'DOWN', pnl: -8 };
+  const oldLedger = {
+    strategyId: Bot.STRATEGY.id,
+    historyResetRequestId: previousResetId,
+    ledgerReset: { requestId: previousResetId, initialCapital: 5000 },
+    accounts: { '5m': { initialCapital: 5000, cash: 4400, positions: [position], history: [trade] } },
+    windowTrades: { '456': { pairEntryStatus: 'FILLED' } },
+  };
+  let archived = null;
+  let saved = null;
+  let archiveCount = 0;
+  const store = {
+    async archive(ledger) { archiveCount += 1; archived = structuredClone(ledger); return '/data/paper-ledger.archive-reset-test.json'; },
+    async save(ledger) { saved = structuredClone(ledger); },
+  };
+  const bot = new Bot({ now: () => 1_800_000_100_000, marketData: {} });
+  bot.ledgerStore = store;
+
+  assert.equal(await restoreOrResetLedger(bot, oldLedger, Bot.STRATEGY.id), 'reset');
+  assert.deepEqual(archived.accounts['5m'].positions, [position]);
+  assert.deepEqual(archived.accounts['5m'].history, [trade]);
+  assert.equal(saved.accounts['5m'].initialCapital, 5000);
+  assert.equal(saved.accounts['5m'].cash, 5000);
+  assert.deepEqual(saved.accounts['5m'].positions, []);
+  assert.deepEqual(saved.accounts['5m'].history, []);
+  assert.deepEqual(saved.windowTrades, {});
+  assert.equal(saved.historyResetRequestId, Bot.RESET_REQUEST_ID);
+  assert.equal(saved.ledgerReset.archivedOpen, 1);
+  assert.equal(saved.ledgerReset.archivedClosed, 1);
+  assert.equal(archiveCount, 1);
+
+  const restarted = new Bot({ now: () => 1_800_000_100_100, marketData: {} });
+  restarted.ledgerStore = { async archive() { throw new Error('reset must not repeat'); }, async save(value) { saved = structuredClone(value); } };
+  assert.equal(await restoreOrResetLedger(restarted, saved, Bot.STRATEGY.id), 'restored');
+  assert.equal(archiveCount, 1);
+  assert.deepEqual(restarted.accounts['5m'].positions, []);
+  assert.deepEqual(restarted.accounts['5m'].history, []);
+  assert.equal(restarted.historyResetRequestId, Bot.RESET_REQUEST_ID);
+});
+
 test('capital increase tops the active $1,500 ledger to $5,000 once without clearing activity', async () => {
   const Bot = require('../independent-price-recovery-bot');
   let saved = null;
