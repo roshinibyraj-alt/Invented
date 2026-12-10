@@ -5,11 +5,12 @@ const BOX_HISTORY_RESET_REQUEST_ID = 'rotating-boxes-fresh-paper-20261201-v1';
 const BOX_STRATEGY_ID = 'invented-btc5m-rotating-boxes-v12';
 const WickReclaimBot = require('./wick-reclaim-bot');
 const IndependentPriceRecoveryBot = require('./independent-price-recovery-bot');
+const PairedBinaryBot = require('./paired-binary-bot');
 const WICK_STRATEGY_ID = WickReclaimBot.STRATEGY.id;
 const WICK_HISTORY_RESET_REQUEST_ID = WickReclaimBot.RESET_REQUEST_ID;
-const PRICE_RECOVERY_STRATEGY_ID = IndependentPriceRecoveryBot.STRATEGY.id;
-const PRICE_RECOVERY_RESET_REQUEST_ID = IndependentPriceRecoveryBot.RESET_REQUEST_ID;
-const PREVIOUS_PRICE_RECOVERY_STRATEGY_ID = IndependentPriceRecoveryBot.PREVIOUS_STRATEGY_ID;
+const PRICE_RECOVERY_STRATEGY_ID = PairedBinaryBot.STRATEGY.id;
+const PRICE_RECOVERY_RESET_REQUEST_ID = PairedBinaryBot.RESET_REQUEST_ID;
+const PREVIOUS_PRICE_RECOVERY_STRATEGY_ID = PairedBinaryBot.PREVIOUS_STRATEGY_ID;
 async function restoreOrResetLedger(bot, savedLedger, strategyId) {
   const savedStrategyId = savedLedger?.snapshot?.strategy?.id || savedLedger?.strategyId;
   if (strategyId === PRICE_RECOVERY_STRATEGY_ID) {
@@ -19,14 +20,10 @@ async function restoreOrResetLedger(bot, savedLedger, strategyId) {
       await bot.flushLedger();
       return 'restored';
     }
-    if (savedLedger && savedStrategyId === PREVIOUS_PRICE_RECOVERY_STRATEGY_ID) {
-      bot.restoreLedger({ ...savedLedger, strategyId });
-      bot.log('Activated the +3:30 entry cutoff while preserving the existing paper ledger and positions.');
-      await bot.flushLedger();
-      return 'migrated';
-    }
     if (savedLedger && ![
       strategyId,
+      PREVIOUS_PRICE_RECOVERY_STRATEGY_ID,
+      IndependentPriceRecoveryBot.STRATEGY.id,
       WICK_STRATEGY_ID,
       'invented-btc5m-wick-reclaim-v1',
       'invented-btc5m-independent-price-recovery-ladder-v1',
@@ -44,6 +41,42 @@ async function restoreOrResetLedger(bot, savedLedger, strategyId) {
       })()
       : null;
     bot.resetPaperHistory(savedLedger, archive, PRICE_RECOVERY_RESET_REQUEST_ID);
+    await bot.flushLedger();
+    return savedLedger ? 'reset' : 'fresh';
+  }
+  if (strategyId === IndependentPriceRecoveryBot.STRATEGY.id) {
+    if (savedLedger && savedStrategyId === strategyId
+      && savedLedger.historyResetRequestId === IndependentPriceRecoveryBot.RESET_REQUEST_ID) {
+      bot.restoreLedger(savedLedger);
+      await bot.flushLedger();
+      return 'restored';
+    }
+    if (savedLedger && savedStrategyId === IndependentPriceRecoveryBot.PREVIOUS_STRATEGY_ID) {
+      bot.restoreLedger({ ...savedLedger, strategyId });
+      bot.log('Activated the legacy recovery strategy while preserving its paper ledger.');
+      await bot.flushLedger();
+      return 'migrated';
+    }
+    if (savedLedger && ![
+      strategyId,
+      IndependentPriceRecoveryBot.PREVIOUS_STRATEGY_ID,
+      WICK_STRATEGY_ID,
+      'invented-btc5m-wick-reclaim-v1',
+      'invented-btc5m-independent-price-recovery-ladder-v1',
+      'invented-btc5m-independent-price-recovery-ladder-v2',
+      'invented-btc5m-independent-price-recovery-ladder-v3',
+    ].includes(savedStrategyId)) {
+      throw new Error('Unexpected ledger identity; refusing to archive or reset a different bot.');
+    }
+    const archive = savedLedger
+      ? await (async () => {
+        if (!bot.ledgerStore?.archive) {
+          throw new Error('Cannot replace the strategy without a complete paper-ledger archive.');
+        }
+        return bot.ledgerStore.archive(savedLedger);
+      })()
+      : null;
+    bot.resetPaperHistory(savedLedger, archive, IndependentPriceRecoveryBot.RESET_REQUEST_ID);
     await bot.flushLedger();
     return savedLedger ? 'reset' : 'fresh';
   }
@@ -172,7 +205,7 @@ async function main() {
     return;
   }
 
-  const Bot = IndependentPriceRecoveryBot;
+  const Bot = PairedBinaryBot;
   const startServer = require('./server');
   const fs = require('node:fs');
   const path = require('node:path');
@@ -202,7 +235,7 @@ async function main() {
   bot.start();
   const server = startServer(bot, process.env.PORT || 3000);
 
-  console.log('MODE: PAPER ONLY -- demo capital $5,000. Dip levels may arm on any qualifying ask dip before +3:30; new entries and pending 500 ms checks stop at +3:30. After the $0.40 first rung fills, a later same-side ask below $0.30 cancels buys and exits positions at available bids after the fresh-book delay; otherwise positions settle at official resolution. Both UP and DOWN monitor Polymarket asks; the first recovery trigger locks that side. $0.40/$0.30/$0.20 dips arm 200-share entries at $0.50 and 400-share add-ons at $0.65, up to six entries / 1,800 shares. Fills use fresh visible ask depth, all-or-none sizing, fees, cash limits, and a $0.99 ceiling. No shadow strategies are running.');
+  console.log('MODE: PAPER ONLY -- demo capital $5,000. In each new BTC 5-minute window, buy 200 UP and 200 DOWN only when both fresh ask books can fully fill and actual average prices sum to at most $1.01; fees are charged separately. Place a $0.75 limit sell for each side against visible bids at or above the limit. After one side fully takes profit, cancel the opposite take-profit and hold its remaining shares for official resolution. No live orders are submitted.');
 
   let stopping = false;
   const shutdown = async () => {

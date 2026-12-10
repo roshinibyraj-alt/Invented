@@ -23,21 +23,15 @@ function makeStubBot() {
   };
 }
 
-test('paper startup banner matches unfiltered two-stage entries and the $0.99 ask ceiling', () => {
+test('paper startup banner matches the paired UP/DOWN strategy and $0.75 take-profit', () => {
   const source = fs.readFileSync(require.resolve('../index'), 'utf8');
-  assert.match(source, /Both UP and DOWN monitor Polymarket asks; the first recovery trigger locks that side/i);
-  assert.match(source, /first recovery trigger locks that side/);
-  assert.match(source, /200-share entries at \$0\.50 and 400-share add-ons at \$0\.65/i);
-  assert.match(source, /up to six entries \/ 1,800 shares/i);
-  assert.match(source, /fresh visible ask depth/i);
-  assert.doesNotMatch(source, /Binance BTCUSDT closed 5-minute candle gates entries/i);
+  assert.match(source, /buy 200 UP and 200 DOWN/i);
+  assert.match(source, /actual average prices sum to at most \$1\.01/i);
+  assert.match(source, /Place a \$0\.75 limit sell/i);
+  assert.match(source, /After one side fully takes profit, cancel the opposite take-profit/i);
+  assert.match(source, /No live orders are submitted/i);
   assert.match(source, /demo capital \$5,000/i);
-  assert.match(source, /Dip levels may arm on any qualifying ask dip before \+3:30/i);
-  assert.match(source, /After the \$0\.40 first rung fills, a later same-side ask below \$0\.30 cancels buys/i);
-  assert.match(source, /new entries and pending 500 ms checks stop at \+3:30/);
-  assert.match(source, /a \$0\.99 ceiling/i);
-  assert.doesNotMatch(source, /first 30 seconds/i);
-  assert.doesNotMatch(source, /No new fills at or after 150 seconds/);
+  assert.doesNotMatch(source, /price-recovery ladder/i);
 });
 
 test('startup restores history only for the current strategy id', async () => {
@@ -241,6 +235,64 @@ test('unfiltered recovery update archives the active v2 ledger and resets to $5,
   assert.equal(saved.ledgerReset.archivedOpen, 0);
   assert.equal(saved.ledgerReset.archiveFile, 'old-ledger.archive.json');
   assert.equal(saved.historyResetRequestId, Bot.RESET_REQUEST_ID);
+});
+
+test('paired strategy archives the old ladder, clears 41 trades and 2 open positions, and resets once', async () => {
+  const Bot = require('../paired-binary-bot');
+  let archived = null;
+  let saved = null;
+  const store = {
+    async archive(ledger) {
+      archived = structuredClone(ledger);
+      return '/data/paper-ledger.archive-before-paired.json';
+    },
+    async save(ledger) { saved = structuredClone(ledger); },
+  };
+  const oldStrategyId = 'invented-btc5m-independent-price-recovery-ladder-v5';
+  const oldLedger = {
+    strategyId: oldStrategyId,
+    historyResetRequestId: 'btc5m-independent-price-recovery-reset-20261210-v5',
+    accounts: {
+      '5m': {
+        initialCapital: 5000,
+        cash: 3103.36,
+        positions: [
+          { id: 'old-open-1', strategyId: oldStrategyId, side: 'DOWN', shares: 400, windowStart: 123 },
+          { id: 'old-open-2', strategyId: oldStrategyId, side: 'DOWN', shares: 200, windowStart: 123 },
+        ],
+        history: Array.from({ length: 41 }, (_, index) => ({
+          id: `old-closed-${index}`, strategyId: oldStrategyId, pnl: 1,
+        })),
+        equityCurve: [{ at: 456, equity: 4321 }],
+      },
+    },
+    events: [{ at: 100, message: 'old event' }],
+    windowTrades: { '123': { status: 'old strategy' } },
+  };
+  const bot = new Bot({ now: () => 1_800_000_100_000, marketData: {} });
+  bot.ledgerStore = store;
+
+  assert.equal(await restoreOrResetLedger(bot, oldLedger, Bot.STRATEGY.id), 'reset');
+  assert.equal(archived.accounts['5m'].history.length, 41);
+  assert.equal(archived.accounts['5m'].positions.length, 2);
+  assert.equal(saved.accounts['5m'].initialCapital, 5000);
+  assert.equal(saved.accounts['5m'].cash, 5000);
+  assert.deepEqual(saved.accounts['5m'].positions, []);
+  assert.deepEqual(saved.accounts['5m'].history, []);
+  assert.deepEqual(saved.accounts['5m'].equityCurve, []);
+  assert.deepEqual(saved.windowTrades, {});
+  assert.equal(saved.ledgerReset.archivedClosed, 41);
+  assert.equal(saved.ledgerReset.archivedOpen, 2);
+  assert.equal(saved.ledgerReset.toStrategyId, Bot.STRATEGY.id);
+  assert.equal(saved.historyResetRequestId, Bot.RESET_REQUEST_ID);
+
+  const restarted = new Bot({ now: () => 1_800_000_100_001, marketData: {} });
+  restarted.ledgerStore = store;
+  assert.equal(await restoreOrResetLedger(restarted, saved, Bot.STRATEGY.id), 'restored');
+  assert.equal(restarted.accounts['5m'].cash, 5000);
+  assert.equal(restarted.accounts['5m'].history.length, 0);
+  assert.equal(restarted.ledgerReset.requestId, Bot.RESET_REQUEST_ID);
+  assert.equal(archived.accounts['5m'].history.length, 41, 'restart does not archive/reset twice');
 });
 
 test('capital increase tops the active $1,500 ledger to $5,000 once without clearing activity', async () => {

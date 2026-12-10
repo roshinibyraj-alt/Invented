@@ -1,0 +1,250 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#101827">
+  <title>BTC Paired Paper Bot</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #0b1020;
+      --panel: #151e32;
+      --panel-2: #1c2942;
+      --line: #2b3b5b;
+      --text: #f5f7ff;
+      --muted: #aebbd5;
+      --cyan: #45d6e8;
+      --green: #40d69a;
+      --red: #ff6684;
+      --amber: #ffc363;
+      --violet: #aa91ff;
+      --shadow: 0 12px 34px rgba(0,0,0,.22);
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; background:
+        radial-gradient(circle at 8% 0%, rgba(69,214,232,.14), transparent 26rem),
+        radial-gradient(circle at 100% 20%, rgba(170,145,255,.12), transparent 25rem),
+        var(--bg);
+      color: var(--text); font: 600 15px/1.45 Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    }
+    main { width: min(1180px, 100%); margin: 0 auto; padding: 20px 16px 44px; }
+    header { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 17px; }
+    h1 { margin: 0; font-size: clamp(21px,4vw,30px); letter-spacing: -.04em; }
+    h2 { margin: 0; font-size: 17px; letter-spacing: -.02em; }
+    .sub { color: var(--muted); font-size: 13px; margin-top: 3px; font-weight: 550; }
+    .pill { display: inline-flex; align-items: center; gap: 7px; border-radius: 999px; padding: 7px 11px; font-size: 11px; font-weight: 900; letter-spacing: .08em; white-space: nowrap; background: rgba(64,214,154,.13); color: var(--green); border: 1px solid rgba(64,214,154,.28); }
+    .dot { width: 7px; height: 7px; background: currentColor; border-radius: 50%; box-shadow: 0 0 10px currentColor; }
+    .hero { display: grid; grid-template-columns: minmax(0,1.4fr) minmax(250px,.8fr); gap: 14px; margin-bottom: 14px; }
+    .panel { background: linear-gradient(150deg, rgba(28,41,66,.96), rgba(18,27,45,.98)); border: 1px solid var(--line); border-radius: 18px; box-shadow: var(--shadow); padding: 17px; min-width: 0; }
+    .window { position: relative; overflow: hidden; background: linear-gradient(120deg, rgba(23,83,111,.44), rgba(28,41,66,.96) 62%, rgba(44,36,91,.45)); }
+    .window:after { content:""; position:absolute; width:200px; height:200px; border-radius:50%; right:-85px; top:-105px; border:26px solid rgba(69,214,232,.09); pointer-events:none; }
+    .windowTop { display:flex; justify-content:space-between; align-items:flex-start; gap:10px; position:relative; z-index:1; }
+    .timer { color:var(--cyan); font-size:14px; font-weight:900; text-align:right; }
+    .pairHeadline { display:flex; flex-wrap:wrap; align-items:baseline; gap:8px; margin:23px 0 8px; position:relative; z-index:1; }
+    .pairHeadline strong { font-size:clamp(26px,6vw,43px); letter-spacing:-.05em; }
+    .gate { color:var(--muted); font-size:13px; position:relative; z-index:1; }
+    .statGrid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; }
+    .stat { padding:14px; border-radius:15px; background:rgba(8,14,27,.42); border:1px solid rgba(174,187,213,.13); }
+    .label { color:var(--muted); text-transform:uppercase; letter-spacing:.09em; font-size:10px; font-weight:900; }
+    .value { margin-top:5px; font-size:clamp(20px,4vw,27px); font-weight:950; letter-spacing:-.04em; overflow-wrap:anywhere; }
+    .small { color:var(--muted); font-size:12px; margin-top:3px; font-weight:600; }
+    .green { color:var(--green); } .red { color:var(--red); } .cyan { color:var(--cyan); } .amber { color:var(--amber); } .violet { color:var(--violet); }
+    .section { margin-top:14px; }
+    .sectionHead { display:flex; justify-content:space-between; align-items:center; gap:12px; margin-bottom:10px; }
+    .legGrid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; }
+    .leg { position:relative; overflow:hidden; }
+    .leg.up { border-top:3px solid var(--green); }
+    .leg.down { border-top:3px solid var(--violet); }
+    .legTitle { display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:14px; }
+    .sideBadge { font-size:12px; font-weight:950; padding:5px 9px; border-radius:8px; letter-spacing:.06em; }
+    .up .sideBadge { background:rgba(64,214,154,.14); color:var(--green); }
+    .down .sideBadge { background:rgba(170,145,255,.16); color:var(--violet); }
+    .legStats { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:9px; }
+    .mini { padding:10px; background:rgba(8,14,27,.35); border-radius:11px; min-width:0; }
+    .mini .label { font-size:9px; }
+    .mini .value { font-size:18px; }
+    .orderStatus { margin-top:12px; padding:10px 11px; border-radius:11px; background:rgba(8,14,27,.42); color:var(--muted); font-size:12px; }
+    .orders { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; }
+    .order { display:flex; justify-content:space-between; align-items:center; gap:10px; padding:12px; border-radius:13px; background:rgba(8,14,27,.4); border:1px solid rgba(174,187,213,.12); }
+    .order b { display:block; font-size:14px; }
+    .order small { display:block; color:var(--muted); margin-top:3px; font-size:11px; }
+    .badge { border-radius:999px; padding:5px 8px; font-size:10px; font-weight:950; white-space:nowrap; background:rgba(255,195,99,.13); color:var(--amber); }
+    .badge.good { background:rgba(64,214,154,.13); color:var(--green); }
+    .badge.off { background:rgba(174,187,213,.12); color:var(--muted); }
+    .table { display:grid; gap:8px; }
+    .row { display:grid; grid-template-columns:1.1fr .8fr .8fr .8fr; align-items:center; gap:8px; padding:11px 12px; border-radius:12px; background:rgba(8,14,27,.38); font-size:12px; }
+    .row.head { background:transparent; color:var(--muted); text-transform:uppercase; letter-spacing:.08em; font-size:9px; font-weight:950; padding-bottom:3px; }
+    .row .right { text-align:right; }
+    .empty { color:var(--muted); text-align:center; padding:22px 10px; font-size:13px; }
+    .rule { border-left:3px solid var(--cyan); padding:10px 12px; background:rgba(69,214,232,.07); border-radius:0 11px 11px 0; color:var(--muted); font-size:12px; }
+    .footer { text-align:center; color:#8492ae; font-size:11px; margin:17px 0 0; }
+    .error { color:var(--red); margin-top:8px; font-size:12px; }
+    @media (max-width:680px) {
+      main { padding:14px 11px 28px; }
+      header { align-items:flex-start; }
+      .hero { grid-template-columns:1fr; }
+      .panel { padding:14px; border-radius:15px; }
+      .legGrid,.orders { grid-template-columns:1fr; gap:9px; }
+      .statGrid { gap:8px; }
+      .stat { padding:11px; }
+      .row { grid-template-columns:1.1fr .8fr .8fr; }
+      .row > :last-child { display:none; }
+      .row.head > :last-child { display:none; }
+    }
+  </style>
+</head>
+<body>
+<main>
+  <header>
+    <div>
+      <h1>BTC Pair Paper Bot</h1>
+      <div class="sub">One matched UP + DOWN entry · 5-minute windows</div>
+    </div>
+    <div id="mode" class="pill"><span class="dot"></span>PAPER ONLY</div>
+  </header>
+
+  <section class="hero">
+    <article class="panel window">
+      <div class="windowTop">
+        <div><div class="label">Current window</div><div id="windowTitle" class="sub">Loading market…</div></div>
+        <div id="timer" class="timer">—</div>
+      </div>
+      <div class="pairHeadline">
+        <strong id="pairPrice">Waiting</strong>
+        <span class="badge" id="pairStatus">WAITING</span>
+      </div>
+      <div class="gate" id="pairGate">Buy both legs only when actual average entry prices total $1.01 or less.</div>
+      <div class="statGrid" style="margin-top:17px">
+        <div class="stat"><div class="label">Cash</div><div class="value" id="cash">$—</div><div class="small">Free demo balance</div></div>
+        <div class="stat"><div class="label">Account equity</div><div class="value" id="equity">$—</div><div class="small" id="equityNote">Including open positions</div></div>
+        <div class="stat"><div class="label">Realized P&amp;L</div><div class="value" id="realized">$—</div><div class="small">Closed trades, after fees</div></div>
+        <div class="stat"><div class="label">Open positions</div><div class="value" id="positionCount">0</div><div class="small" id="unrealized">Floating P&amp;L —</div></div>
+      </div>
+    </article>
+    <article class="panel">
+      <div class="sectionHead"><h2>Pair snapshot</h2><span class="badge off" id="spreadBadge">No pair yet</span></div>
+      <div class="legStats">
+        <div class="mini"><div class="label">UP best ask</div><div class="value green" id="upAsk">—</div><div class="small">200 shares planned</div></div>
+        <div class="mini"><div class="label">DOWN best ask</div><div class="value violet" id="downAsk">—</div><div class="small">200 shares planned</div></div>
+        <div class="mini"><div class="label">Combined ask</div><div class="value cyan" id="combinedAsk">—</div><div class="small">Maximum $1.01</div></div>
+        <div class="mini"><div class="label">Fees</div><div class="value amber" id="feeTotal">$—</div><div class="small">Charged separately</div></div>
+      </div>
+      <div class="rule" style="margin-top:12px">If either leg lacks full visible depth, the bot enters neither side. Both $0.75 take-profit orders are placed only after the full pair fills.</div>
+    </article>
+  </section>
+
+  <section class="section">
+    <div class="sectionHead"><h2>Open positions</h2><span class="sub" id="positionLabel">0 shares</span></div>
+    <div id="legs" class="legGrid"></div>
+  </section>
+
+  <section class="section">
+    <div class="sectionHead"><h2>Take-profit orders</h2><span class="sub">Limit sell at $0.75</span></div>
+    <div id="orders" class="orders"></div>
+  </section>
+
+  <section class="section">
+    <div class="sectionHead"><h2>Recent transactions</h2><span class="sub" id="historyCount">0 closed</span></div>
+    <div id="history" class="table"></div>
+  </section>
+
+  <section class="section panel" style="padding:14px">
+    <div class="sectionHead"><h2>Reset &amp; archive</h2><span id="resetBadge" class="badge off">No marker</span></div>
+    <div id="resetText" class="sub">Ledger marker loads with state.</div>
+  </section>
+  <div id="error" class="error"></div>
+  <div id="updated" class="footer">Updating…</div>
+</main>
+<script>
+  const $ = (id) => document.getElementById(id);
+  const money = (v) => Number.isFinite(Number(v)) ? '$' + Number(v).toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2}) : '—';
+  const price = (v) => Number.isFinite(Number(v)) ? '$' + Number(v).toFixed(3) : '—';
+  const cls = (v) => Number(v) > 0 ? 'green' : Number(v) < 0 ? 'red' : '';
+  const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  const titleSide = (s) => s === 'UP' ? 'UP' : 'DOWN';
+  function orderLabel(status) {
+    return String(status || '—').replaceAll('_',' ');
+  }
+  function draw(state) {
+    const a = state.account || state.accounts?.['5m'] || {};
+    const w = state.currentWindow || {};
+    const trades = w.trades || {};
+    const orders = w.takeProfitOrders || trades.takeProfitOrders || {};
+    const quotes = w.quotes || {};
+    const pair = w.pairEntry || trades.pairEntry;
+    const positions = a.positions || [];
+    const history = a.history || [];
+    $('mode').innerHTML = '<span class="dot"></span>' + (state.mode === 'PAPER' ? 'PAPER ONLY' : esc(state.mode || 'UNKNOWN'));
+    $('windowTitle').textContent = w.title || 'Waiting for next BTC window';
+    $('timer').textContent = w.secondsRemaining != null ? Math.floor(w.secondsRemaining/60) + ':' + String(w.secondsRemaining%60).padStart(2,'0') + ' left' : '—';
+    $('pairPrice').textContent = pair ? Number(pair.combinedAveragePrice).toFixed(4) : 'Waiting for pair';
+    const status = trades.status || w.pairEntryStatus || 'WAITING';
+    $('pairStatus').textContent = orderLabel(status);
+    $('pairStatus').className = 'badge ' + (status === 'PAIR_ACTIVE' || status === 'TAKE_PROFITS_RESTING' ? 'good' : status === 'TAKE_PROFIT_FILLED' ? 'good' : 'off');
+    $('pairGate').textContent = state.strategy?.entryRule || 'Both 200-share legs require fresh full-depth asks with actual average prices totaling no more than $1.01.';
+    $('cash').textContent = money(a.cash);
+    $('equity').textContent = a.equity == null ? 'Pending' : money(a.equity);
+    $('equityNote').textContent = a.valuationComplete ? 'Open positions marked from fresh bids' : 'At least one open position lacks a complete fresh mark';
+    $('realized').textContent = money(a.realizedPnl);
+    $('realized').className = 'value ' + cls(a.realizedPnl);
+    $('positionCount').textContent = String(positions.length);
+    $('unrealized').textContent = 'Floating P&L ' + money(a.unrealizedPnl);
+    $('unrealized').className = 'small ' + cls(a.unrealizedPnl);
+    $('positionLabel').textContent = positions.reduce((n,p)=>n+Number(p.shares||0),0).toFixed(2) + ' shares · ' + positions.length + ' legs';
+    $('upAsk').textContent = price(quotes.UP?.bestAsk);
+    $('downAsk').textContent = price(quotes.DOWN?.bestAsk);
+    const askSum = Number(quotes.UP?.bestAsk) + Number(quotes.DOWN?.bestAsk);
+    $('combinedAsk').textContent = Number.isFinite(askSum) ? '$' + askSum.toFixed(3) : '—';
+    $('spreadBadge').textContent = pair ? 'Filled ' + Number(pair.combinedAveragePrice).toFixed(3) : (Number.isFinite(askSum) ? (askSum <= 1.01 ? 'Gate open' : 'Above $1.01') : 'No pair yet');
+    $('spreadBadge').className = 'badge ' + (pair || (Number.isFinite(askSum) && askSum <= 1.01) ? 'good' : 'off');
+    $('feeTotal').textContent = pair ? money(pair.combinedFees) : '$—';
+    $('legs').innerHTML = positions.length ? positions.map(p => {
+      const side = titleSide(p.side), color = side === 'UP' ? 'up' : 'down';
+      const net = p.unrealizedPnl;
+      const tp = p.takeProfitOrder || orders[p.side] || {};
+      const sold = (p.sales || []).reduce((sum, sale) => sum + Number(sale.shares || 0), 0);
+      const realizedLeg = Number(p.proceeds || 0)
+        - sold * Number(p.cost || 0) / Number(p.initialShares || p.shares || 1)
+        - sold * Number(p.entryFees || 0) / Number(p.initialShares || p.shares || 1);
+      return `<article class="panel leg ${color}">
+        <div class="legTitle"><h2>${side} position</h2><span class="sideBadge">${side}</span></div>
+        <div class="legStats">
+          <div class="mini"><div class="label">Remaining shares</div><div class="value">${Number(p.shares||0).toFixed(2)}</div></div>
+          <div class="mini"><div class="label">Average entry</div><div class="value">${price(p.entryPrice)}</div></div>
+          <div class="mini"><div class="label">Realized on leg</div><div class="value ${cls(realizedLeg)}">${money(realizedLeg)}</div></div>
+          <div class="mini"><div class="label">Floating P&amp;L</div><div class="value ${cls(net)}">${money(net)}</div></div>
+        </div>
+        <div class="orderStatus">Position: ${esc(orderLabel(p.status))} · TP: ${esc(orderLabel(tp.status))}${tp.cancelReason ? ' · ' + esc(tp.cancelReason) : ''}</div>
+      </article>`;
+    }).join('') : '<article class="panel empty">No open positions. The bot is waiting for both qualifying ask books, or the current window is resolving.</article>';
+    $('orders').innerHTML = ['UP','DOWN'].map(side => {
+      const o = orders[side] || {};
+      return `<div class="order"><div><b class="${side==='UP'?'green':'violet'}">${side} · ${price(o.limitPrice ?? .75)} limit sell</b><small>${Number(o.filledShares||0).toFixed(2)} filled · ${Number(o.remainingShares||0).toFixed(2)} remaining</small></div><span class="badge ${o.status==='FILLED'?'good':String(o.status||'').startsWith('CANCELLED')?'off':''}">${esc(orderLabel(o.status || 'NOT PLACED'))}</span></div>`;
+    }).join('');
+    $('historyCount').textContent = `${a.totalClosed ?? history.length} closed · ${Number(a.wins||0)} wins / ${Number(a.losses||0)} losses`;
+    $('history').innerHTML = history.length ? `<div class="row head"><div>Window / side</div><div class="right">Status</div><div class="right">Net P&amp;L</div><div class="right">Exit</div></div>` + history.slice(0,12).map(p => {
+      const when = p.closedAt ? new Date(p.closedAt).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'}) : '—';
+      return `<div class="row"><div><b>${esc(p.side)} · ${esc(when)}</b><div class="small">${Number(p.initialShares||p.shares||0).toFixed(0)} shares</div></div><div class="right">${esc(orderLabel(p.status))}</div><div class="right ${cls(p.pnl)}">${money(p.pnl)}</div><div class="right">${price(p.exitPrice)}</div></div>`;
+    }).join('') : '<div class="panel empty">No closed trades in the fresh ledger yet.</div>';
+    const reset = state.ledgerReset;
+    $('resetBadge').textContent = reset?.requestId ? 'Archived & reset' : 'No marker';
+    $('resetBadge').className = 'badge ' + (reset?.requestId ? 'good' : 'off');
+    $('resetText').textContent = reset?.requestId
+      ? `Fresh starting capital ${money(reset.initialCapital)} · archived ${reset.archivedClosed||0} closed trades and ${reset.archivedOpen||0} open positions · marker ${reset.requestId} · archive ${reset.archiveFile || 'not applicable'}`
+      : 'No archive/reset marker recorded.';
+    $('error').textContent = state.lastError || state.persistence?.error || '';
+    $('updated').textContent = 'Updated ' + new Date(state.now || Date.now()).toLocaleString() + ' · PAPER ONLY · No live orders';
+  }
+  async function update() {
+    try {
+      const response = await fetch('/api/state', {cache:'no-store'});
+      if (!response.ok) throw new Error('State API returned ' + response.status);
+      draw(await response.json());
+    } catch (error) { $('error').textContent = error.message; }
+  }
+  update(); setInterval(update, 2000);
+</script>
+</body>
+</html>
