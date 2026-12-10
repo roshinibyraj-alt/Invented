@@ -27,7 +27,7 @@ test('paper startup banner matches unfiltered two-stage entries and the $0.99 as
   const source = fs.readFileSync(require.resolve('../index'), 'utf8');
   assert.match(source, /both UP and DOWN monitor Polymarket asks without a BTC candle filter/i);
   assert.match(source, /first recovery trigger locks the window/);
-  assert.match(source, /200-share first trigger at >=\s*\$0\.55 and a separate 400-share add-on at >=\s*\$0\.70/i);
+  assert.match(source, /200-share first trigger at >=\s*\$0\.50 and a separate 400-share add-on at >=\s*\$0\.65/i);
   assert.match(source, /up to six entries totaling 1,800 shares per window/i);
   assert.match(source, /shared fresh visible ask depth/i);
   assert.doesNotMatch(source, /Binance BTCUSDT closed 5-minute candle gates entries/i);
@@ -232,4 +232,47 @@ test('capital increase tops the active $1,500 ledger to $5,000 once without clea
   assert.equal(restarted.accounts['5m'].cash, 4700);
   assert.equal(restarted.accounts['5m'].positions.length, 1);
   assert.equal(restarted.accounts['5m'].history.length, 1);
+});
+
+test('v4 deployment archives the open v3 ledger and resets once, preserving archive/reset marker', async () => {
+  const Bot = require('../independent-price-recovery-bot');
+  assert.match(Bot.STRATEGY.id, /ladder-v4$/);
+  assert.match(Bot.RESET_REQUEST_ID, /v4$/);
+  let archived = null;
+  let saved = null;
+  const store = {
+    async archive(ledger) { archived = structuredClone(ledger); return '/data/v3.archive.json'; },
+    async save(ledger) { saved = structuredClone(ledger); },
+  };
+  const bot = new Bot({ now: () => 1_800_000_000_100, marketData: {} });
+  bot.ledgerStore = store;
+  const v3 = {
+    strategyId: 'invented-btc5m-independent-price-recovery-ladder-v3',
+    historyResetRequestId: 'btc5m-independent-price-recovery-reset-20261209-v3',
+    accounts: { '5m': {
+      initialCapital: 5000, cash: 4100,
+      positions: [{ id: 'open-1', strategyId: 'invented-btc5m-independent-price-recovery-ladder-v3' }],
+      history: [{ id: 'closed-1' }, { id: 'closed-2' }], equityCurve: [{ at: 1, equity: 5000 }],
+    } },
+    windowTrades: { '1': { entries: 1 } },
+  };
+  assert.equal(await restoreOrResetLedger(bot, v3, Bot.STRATEGY.id), 'reset');
+  assert.equal(archived.accounts['5m'].positions.length, 1);
+  assert.equal(saved.strategyId, Bot.STRATEGY.id);
+  assert.equal(saved.accounts['5m'].cash, 5000);
+  assert.deepEqual(saved.accounts['5m'].positions, []);
+  assert.deepEqual(saved.accounts['5m'].history, []);
+  assert.deepEqual(saved.windowTrades, {});
+  assert.equal(saved.historyResetRequestId, Bot.RESET_REQUEST_ID);
+  assert.equal(saved.ledgerReset.archivedOpen, 1);
+  assert.equal(saved.ledgerReset.archivedClosed, 2);
+  assert.equal(saved.ledgerReset.archiveFile, 'v3.archive.json');
+  assert.equal(saved.ledgerReset.fromStrategyId, 'invented-btc5m-independent-price-recovery-ladder-v3');
+
+  // Restart: marker preserved, no second archive/reset.
+  const again = new Bot({ now: () => 1_800_000_000_200, marketData: {} });
+  again.ledgerStore = { async archive() { throw new Error('must not archive again'); }, async save(l) { saved = structuredClone(l); } };
+  assert.equal(await restoreOrResetLedger(again, saved, Bot.STRATEGY.id), 'restored');
+  assert.equal(again.ledgerReset.archiveFile, 'v3.archive.json');
+  assert.equal(again.historyResetRequestId, Bot.RESET_REQUEST_ID);
 });

@@ -9,21 +9,23 @@ test('strategy exposes 200-share first triggers, 400-share add-ons, and a first-
   assert.equal(WINDOW_MS, 300_000);
   assert.equal(STRATEGY.entryCutoffSeconds, undefined);
   assert.equal(STRATEGY.entryCutoffMs, undefined);
+  assert.equal(STRATEGY.dipDetectionWindowMs, 30_000);
+  assert.match(STRATEGY.dipDetectionRule, /strictly before window start \+ 30,000 ms/);
   assert.deepEqual(RUNGS.map(({ dipBelow, triggerAtOrAbove, shares }) => ({
     dipBelow, triggerAtOrAbove, shares,
   })), [
-    { dipBelow: 0.40, triggerAtOrAbove: 0.55, shares: 200 },
-    { dipBelow: 0.30, triggerAtOrAbove: 0.55, shares: 200 },
-    { dipBelow: 0.20, triggerAtOrAbove: 0.55, shares: 200 },
-    { dipBelow: 0.40, triggerAtOrAbove: 0.70, shares: 400 },
-    { dipBelow: 0.30, triggerAtOrAbove: 0.70, shares: 400 },
-    { dipBelow: 0.20, triggerAtOrAbove: 0.70, shares: 400 },
+    { dipBelow: 0.40, triggerAtOrAbove: 0.50, shares: 200 },
+    { dipBelow: 0.30, triggerAtOrAbove: 0.50, shares: 200 },
+    { dipBelow: 0.20, triggerAtOrAbove: 0.50, shares: 200 },
+    { dipBelow: 0.40, triggerAtOrAbove: 0.65, shares: 400 },
+    { dipBelow: 0.30, triggerAtOrAbove: 0.65, shares: 400 },
+    { dipBelow: 0.20, triggerAtOrAbove: 0.65, shares: 400 },
   ]);
   assert.deepEqual(RUNGS.map(({ stage }) => stage), [
     'FIRST', 'FIRST', 'FIRST', 'ADD_ON', 'ADD_ON', 'ADD_ON',
   ]);
-  assert.equal(STRATEGY.id, 'invented-btc5m-independent-price-recovery-ladder-v3');
-  assert.equal(STRATEGY.version, 3);
+  assert.equal(STRATEGY.id, 'invented-btc5m-independent-price-recovery-ladder-v4');
+  assert.equal(STRATEGY.version, 4);
   assert.equal(STRATEGY.firstTriggerShares, 200);
   assert.equal(STRATEGY.addOnSharesPerRung, 400);
   assert.equal(STRATEGY.maxSharesPerWindow, 1800);
@@ -34,7 +36,7 @@ test('strategy exposes 200-share first triggers, 400-share add-ons, and a first-
   assert.match(STRATEGY.entryRule, /first trigger locks the window/i);
   assert.match(STRATEGY.entryRule, /blocks opposite-side entries/i);
   assert.match(STRATEGY.entryRule, /up to six entries totaling 1,800 shares/i);
-  assert.match(STRATEGY.entryRule, /add-on at or above \$0\.70/i);
+  assert.match(STRATEGY.entryRule, /add-on at or above \$0\.65/i);
   assert.equal(STRATEGY.candleGate, undefined);
   assert.doesNotMatch(STRATEGY.entryRule, /candle|Binance/i);
   assert.match(STRATEGY.entryRule, /Pending 500 ms book checks reserve slots/i);

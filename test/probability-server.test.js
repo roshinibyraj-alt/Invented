@@ -124,8 +124,8 @@ test('root serves the first-triggered-side price-recovery state, health endpoint
   assert.match(node('cash').textContent, /\$1,?500\.00/);
   assert.match(node('decision').innerHTML, /Waiting/);
   assert.match(node('positions').innerHTML, /UP/);
-  assert.match(node('positions').innerHTML, /dip-040-first-055/);
-  assert.match(node('history').innerHTML, /dip-030-first-055/);
+  assert.match(node('positions').innerHTML, /dip-040-first-050/);
+  assert.match(node('history').innerHTML, /dip-030-first-050/);
   assert.equal(node('equityChart').hidden, false);
   assert.match(node('equityLine').d, /^M/);
   assert.match(node('equityCurveNote').textContent, /2 saved samples/);

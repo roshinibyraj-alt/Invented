@@ -125,12 +125,14 @@ test('dashboard serves the first-triggered-side price-recovery paper strategy', 
   const html = await response.text();
   assert.equal(response.status, 200);
   assert.match(html, /Two-step first-triggered-side recovery ladder/i);
-  assert.match(html, /dip below \$0\.40.*first 200-share trigger at ≥ \$0\.55/i);
-  assert.match(html, /separate 400-share add-on at ≥ \$0\.70/i);
+  assert.match(html, /dip below \$0\.40.*first 200-share trigger at ≥ \$0\.50/i);
+  assert.match(html, /separate 400-share add-on at ≥ \$0\.65/i);
   assert.match(html, /600 first-stage shares plus 1,200 add-on shares/i);
   assert.match(html, /Both UP and DOWN sides monitor Polymarket asks/i);
   assert.match(html, /200 shares/i);
   assert.match(html, /Entries stay open until market resolution/i);
+  assert.match(html, /strictly before \+ ?30|before \+30 s|first 30 seconds/i);
+  assert.match(html, /no 30-second entry cutoff/i);
   assert.match(html, /best ask/i);
   assert.match(html, /First recovery trigger locks one side/i);
   assert.match(html, /sweeps remaining visible ask depth/i);

@@ -2,13 +2,13 @@
 
 const { CalibratedBot, quote } = require('./calibrated-bot');
 const defaultMarketData = require('./wick-market-data');
-const { STRATEGY, RUNGS, WINDOW_MS } = require('./price-recovery-strategy');
+const { STRATEGY, RUNGS, WINDOW_MS, DIP_DETECTION_WINDOW_MS } = require('./price-recovery-strategy');
 
 const SIDES = ['UP', 'DOWN'];
 const EPSILON = 1e-8;
 const SHARE_SCALE = 1_000_000;
 const SHARE_SCALE_EPSILON = 1e-8;
-const RESET_REQUEST_ID = 'btc5m-independent-price-recovery-reset-20261209-v3';
+const RESET_REQUEST_ID = 'btc5m-independent-price-recovery-reset-20261210-v4';
 const STARTING_CAPITAL = 5000;
 const CAPITAL_ADJUSTMENT_ID = 'btc5m-demo-capital-5000-adjustment-20261209-v1';
 const MAX_EVENT_AGE_MS = 5000;
@@ -474,6 +474,17 @@ class IndependentPriceRecoveryBot extends CalibratedBot {
     }
     const sideState = state.sides[side];
     const q = record.quotes?.[side];
+    if (now >= market.start + DIP_DETECTION_WINDOW_MS) {
+      for (const rung of RUNGS) {
+        const rungState = sideState.rungs[rung.key];
+        if (rungState.fired || rungState.armed
+          || !['WAITING_FOR_DIP', 'DETECTION_CLOSED'].includes(rungState.status)) continue;
+        const reason = `Dip detection period ended at +${DIP_DETECTION_WINDOW_MS / 1000}s without a qualifying dip below $${rung.dipBelow.toFixed(2)}; this rung cannot arm in this window.`;
+        if (rungState.status !== 'DETECTION_CLOSED' || rungState.reason !== reason) this.dirty = true;
+        rungState.status = 'DETECTION_CLOSED';
+        rungState.reason = reason;
+      }
+    }
     if (!this.freshQuote(record, market, side, now)) {
       for (const rung of RUNGS) {
         const rungState = sideState.rungs[rung.key];
@@ -481,7 +492,7 @@ class IndependentPriceRecoveryBot extends CalibratedBot {
         const pending = this.pendingEntries.get(this.pendingKey(market.start, side, rung.key));
         if (pending && now - pending.requestedAt > 5000) {
           this.pendingEntries.delete(this.pendingKey(market.start, side, rung.key));
-          rungState.status = rungState.armed ? 'ARMED' : 'WAITING_FOR_DIP';
+          rungState.status = rungState.armed ? 'ARMED' : now >= market.start + DIP_DETECTION_WINDOW_MS ? 'DETECTION_CLOSED' : 'WAITING_FOR_DIP';
           rungState.reason = 'No fresh post-latency ask book; waiting for another recovery crossing.';
           this.dirty = true;
         }
@@ -489,6 +500,7 @@ class IndependentPriceRecoveryBot extends CalibratedBot {
       return;
     }
 
+    const detectionClosed = (eventAt) => eventAt >= market.start + DIP_DETECTION_WINDOW_MS;
     for (const rung of RUNGS) {
       const rungState = sideState.rungs[rung.key];
       if (rungState.fired) continue;
@@ -522,10 +534,12 @@ class IndependentPriceRecoveryBot extends CalibratedBot {
       }
 
       const previousAsk = rungState.lastAsk;
-      if (q.bestAsk < rung.dipBelow) {
+      const dipEventAt = Number(q.exchangeAt);
+      if (q.bestAsk < rung.dipBelow && (rungState.armed || !detectionClosed(dipEventAt))) {
         if (!rungState.armed) {
           rungState.armed = true;
           rungState.dippedAt = now;
+          rungState.dipEventAt = dipEventAt;
         }
         rungState.lowestAsk = rungState.lowestAsk == null
           ? q.bestAsk
@@ -903,7 +917,7 @@ class IndependentPriceRecoveryBot extends CalibratedBot {
       archivedClosed: previous?.history?.length || 0,
       archivedOpen: previous?.positions?.length || 0,
       previousCash: previous?.cash ?? null,
-      reason: 'User requested a two-trigger-per-dip independent UP/DOWN recovery strategy, a fresh $5,000 paper balance, and reset history.',
+      reason: 'User approved a 30-second dip-detection period (dips strictly before window start + 30 s arm; armed rungs may recover until market close), a fresh $5,000 paper balance, and reset history; prior PAPER ledger archived.',
     };
     this.log('Archived the prior paper history and started a fresh $5,000 two-step price-recovery ledger.');
     this.dirty = true;
