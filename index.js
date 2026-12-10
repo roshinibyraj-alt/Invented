@@ -237,7 +237,7 @@ async function main() {
   bot.start();
   const server = startServer(bot, process.env.PORT || 3000);
 
-  console.log('MODE: PAPER ONLY -- archive the previous ledger once, reset to $5,000, and preserve this reset marker. For each BTC 5-minute window, place no orders for the first 60 seconds. Afterward, buy 200 shares on the first side whose fresh best ask is inside $0.70-$0.73, using a fee-bearing market FOK with no price cap; a pre-minute signal must still be in-band at +60 seconds. After the initial fill, the opposite side may enter once on a later best-ask return to $0.70-$0.73, also via no-cap market FOK. There is no stop loss. Each leg keeps its $0.99 paper take-profit (synthetic $1 credit) or settles at official resolution. No live orders are submitted.');
+  console.log('MODE: PAPER ONLY -- archive the previous ledger once, reset to $5,000, and preserve the new reset marker. For each BTC 5-minute window, place no orders for the first 60 seconds; afterward buy 200 shares on the first side whose fresh best ask is in $0.70-$0.73 with a fee-bearing no-cap market FOK. Do not enter the other side on a band touch. If the open position reaches a best bid at or below $0.30, market-sell the full position with fees using FOK; after the initial stop fully closes, make at most one no-cap market FOK buy on the opposite side, dynamically sized for a projected +$10 whole-window net if it reaches the existing synthetic $1/share TP. The recovery leg has the same $0.30 stop; no third entry. Remaining positions settle at official resolution. No live orders are submitted.');
 
   let stopping = false;
   const shutdown = async () => {
