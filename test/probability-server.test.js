@@ -71,11 +71,22 @@ test('threshold dashboard is separate at /paired and the existing root dashboard
   assert.match(separate, /synthetic \$1 TP credit is not a real \$0\.99 sale/i);
   assert.match(separate, /color-scheme:\s*dark/i);
   assert.match(separate, /viewport-fit=cover/i);
+  assert.match(separate, /Equity curve/);
+  assert.doesNotMatch(separate, /legacy paired|legacy position|shadow history|ledger marker/i);
   assert.ok(separate.indexOf('Open positions') < separate.indexOf('Recent outcomes'));
 
+  state.account.equity = 5100;
+  state.account.equityCurve = [
+    { at: now - 1000, equity: 5000 },
+    { at: now - 500, equity: 4950 },
+    { at: now, equity: 5100 },
+  ];
   const nodes = new Map();
   const node = (id) => {
-    if (!nodes.has(id)) nodes.set(id, { innerHTML: '', textContent: '', style: {}, hidden: false });
+    if (!nodes.has(id)) nodes.set(id, {
+      innerHTML: '', textContent: '', style: {}, hidden: false, attributes: {},
+      setAttribute(name, value) { this.attributes[name] = String(value); },
+    });
     return nodes.get(id);
   };
   vm.runInContext(separate.match(/<script>([\s\S]*?)<\/script>/)[1], vm.createContext({
@@ -91,4 +102,9 @@ test('threshold dashboard is separate at /paired and the existing root dashboard
   assert.match(node('downAsk').textContent, /\$0\.53/);
   assert.match(node('positions').innerHTML, /No open positions/);
   assert.match(node('windowNotice').textContent, /Observing both sides/);
+  assert.equal(node('curveCurrent').textContent, '$5,100.00');
+  assert.equal(node('maxDrawdown').textContent, '$50.00 · 1.00%');
+  assert.equal(node('currentDrawdown').textContent, '$0.00');
+  assert.equal(node('curveSamples').textContent, '3 samples');
+  assert.match(node('equityLine').attributes.d, /L/);
 });

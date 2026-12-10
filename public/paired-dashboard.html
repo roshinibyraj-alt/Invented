@@ -22,9 +22,11 @@
     .book{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.bookSide{border:1px solid var(--line);border-radius:13px;padding:12px;background:#0c1628}.bookSide b{font-size:13px}.prices{display:flex;justify-content:space-between;gap:8px;margin-top:8px;font-variant-numeric:tabular-nums}
     .list{display:grid;gap:8px}.row{display:flex;justify-content:space-between;align-items:flex-start;gap:10px;padding:10px 0;border-bottom:1px solid #ffffff12}.row:last-child{border:0}.rowMain{min-width:0}.rowMain b{display:block;font-weight:850}.rowMain small{display:block;color:var(--muted);font-size:12px;overflow-wrap:anywhere}.value{font-variant-numeric:tabular-nums;font-weight:850;text-align:right;white-space:nowrap}
     .empty{padding:18px;text-align:center;color:var(--muted);border:1px dashed var(--line);border-radius:13px}
+    .curveStats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-bottom:10px}.curveStat{background:#0c1628;border:1px solid var(--line);border-radius:12px;padding:10px}.curveStat label{display:block;color:var(--muted);font-size:10px;font-weight:800;letter-spacing:.06em;text-transform:uppercase}.curveStat strong{display:block;font-size:16px;font-weight:900;margin-top:3px;font-variant-numeric:tabular-nums}
+    .chartWrap{height:190px;min-width:0}.chartWrap svg{display:block;width:100%;height:100%;overflow:visible}.axisLabels{display:flex;justify-content:space-between;gap:12px;color:var(--muted);font-size:11px;font-variant-numeric:tabular-nums;margin-top:2px}.curveFoot{color:var(--muted);font-size:11px;margin-top:8px}
     details summary{cursor:pointer;font-weight:800;color:var(--blue)}details p{color:#c2cee1;font-size:13px}
     .foot{color:var(--muted);font-size:11px;text-align:center;margin:18px 0}
-    @media(max-width:760px){main{padding:14px 11px 32px}.metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.cols{grid-template-columns:1fr}.card{padding:14px}.top{align-items:flex-start}.badge{white-space:nowrap}}
+    @media(max-width:760px){main{padding:14px 11px 32px}.metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.cols{grid-template-columns:1fr}.card{padding:14px}.top{align-items:flex-start}.badge{white-space:nowrap}.chartWrap{height:165px}}
     @media(max-width:380px){.signal{grid-template-columns:1fr}.metric strong{font-size:19px}}
   </style>
 </head>
@@ -39,6 +41,23 @@
     <article class="card metric"><label>Available cash</label><strong id="cash">—</strong></article>
     <article class="card metric"><label>Realized P&amp;L</label><strong id="realized">—</strong></article>
     <article class="card metric"><label>Open positions</label><strong id="positionCount">0</strong></article>
+  </section>
+  <section class="card" style="margin-bottom:12px">
+    <div class="head"><div><h2>Equity curve</h2><div class="sub">Sampled account value over time.</div></div><span id="curveSamples" class="badge">0 samples</span></div>
+    <div class="curveStats">
+      <div class="curveStat"><label>Current equity</label><strong id="curveCurrent">—</strong></div>
+      <div class="curveStat"><label>Maximum drawdown</label><strong id="maxDrawdown" class="green">—</strong></div>
+      <div class="curveStat"><label>Below peak now</label><strong id="currentDrawdown">—</strong></div>
+    </div>
+    <div class="chartWrap">
+      <svg id="equityChart" viewBox="0 0 1000 230" role="img" aria-label="Sampled paper account equity curve">
+        <path id="equityArea" fill="#8CCEDE" fill-opacity=".16"></path>
+        <path id="equityLine" fill="none" stroke="#61A9BD" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"></path>
+        <circle id="equityDot" r="7" fill="#61A9BD"></circle>
+      </svg>
+    </div>
+    <div class="axisLabels"><span>Scale: <b id="equityLow">—</b> to <b id="equityHigh">—</b></span><span id="equityTimeRange">—</span></div>
+    <div id="curveFoot" class="curveFoot">The curve updates from the paper account’s saved equity samples.</div>
   </section>
   <div class="grid cols">
     <div class="stack">
@@ -59,7 +78,7 @@
         </div>
       </section>
       <section class="card">
-        <div class="head"><div><h2>Open positions</h2><div class="sub">Legacy paired positions, if any, stay visible until resolved.</div></div></div>
+        <div class="head"><div><h2>Open positions</h2><div class="sub">Filled entries from this strategy.</div></div></div>
         <div id="positions" class="list"><div class="empty">No open positions</div></div>
       </section>
       <section class="card">
@@ -84,10 +103,6 @@
         <div class="head"><div><h2>Decision log</h2><div class="sub">Signals, fills, stops and window events.</div></div></div>
         <div id="events" class="list"><div class="empty">No events yet</div></div>
       </section>
-      <section class="card">
-        <div class="head"><div><h2>Ledger marker</h2></div></div>
-        <div id="ledger" class="sub">Loading reset marker…</div>
-      </section>
     </div>
   </div>
   <footer class="foot">PAPER ONLY · Resting maker rebates are not credited without a verified eligible rate · Synthetic $1 TP credit is not a real $0.99 sale.</footer>
@@ -99,6 +114,63 @@
   const esc = (value) => String(value ?? '').replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const time = (value) => value ? new Date(Number(value)).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit',second:'2-digit'}) : '—';
   const phaseLabel = (value) => String(value || 'WAITING').replaceAll('_',' ');
+  function renderEquity(account, now) {
+    const points = (Array.isArray(account.equityCurve) ? account.equityCurve : [])
+      .map((point) => ({ at: Number(point.at), equity: Number(point.equity) }))
+      .filter((point) => Number.isFinite(point.at) && Number.isFinite(point.equity))
+      .sort((a,b) => a.at - b.at);
+    if (!points.length) {
+      const value = Number.isFinite(Number(account.equity)) ? Number(account.equity) : Number(account.cash);
+      if (Number.isFinite(value)) points.push({ at: Number(now) || Date.now(), equity: value });
+    }
+    if (!points.length) {
+      $('curveSamples').textContent = 'No samples';
+      $('curveFoot').textContent = 'Waiting for the first saved equity sample.';
+      return;
+    }
+    const values = points.map((point) => point.equity);
+    const dataMin = Math.min(...values), dataMax = Math.max(...values);
+    const low = Math.min(0, dataMin);
+    const high = Math.max(1, dataMax + Math.max(Math.abs(dataMax) * 0.05, 1));
+    const left = 36, right = 964, top = 14, bottom = 208;
+    const firstAt = points[0].at, lastAt = points[points.length - 1].at;
+    const span = Math.max(1, lastAt - firstAt);
+    const coords = points.map((point, index) => ({
+      x: points.length === 1 ? (left + right) / 2 : left + ((point.at - firstAt) / span) * (right - left),
+      y: bottom - ((point.equity - low) / (high - low)) * (bottom - top),
+      equity: point.equity,
+    }));
+    const path = coords.map((point, index) => `${index ? 'L' : 'M'} ${point.x.toFixed(2)} ${point.y.toFixed(2)}`).join(' ');
+    const zeroY = bottom - ((0 - low) / (high - low)) * (bottom - top);
+    const area = `${path} L ${coords[coords.length - 1].x.toFixed(2)} ${zeroY.toFixed(2)} L ${coords[0].x.toFixed(2)} ${zeroY.toFixed(2)} Z`;
+    $('equityLine').setAttribute('d', path);
+    $('equityArea').setAttribute('d', area);
+    $('equityDot').setAttribute('cx', coords[coords.length - 1].x.toFixed(2));
+    $('equityDot').setAttribute('cy', coords[coords.length - 1].y.toFixed(2));
+    const currentEquity = Number.isFinite(Number(account.equity))
+      ? Number(account.equity) : points[points.length - 1].equity;
+    $('curveCurrent').textContent = money(currentEquity);
+    let peak = values[0], maxDrawdown = 0, maxDrawdownPct = 0;
+    for (const value of values) {
+      peak = Math.max(peak, value);
+      const drawdown = Math.max(0, peak - value);
+      if (drawdown > maxDrawdown) {
+        maxDrawdown = drawdown;
+        maxDrawdownPct = peak > 0 ? drawdown / peak * 100 : 0;
+      }
+    }
+    const currentPeak = Math.max(Math.max(...values), currentEquity);
+    const currentDrawdown = Math.max(0, currentPeak - currentEquity);
+    $('maxDrawdown').textContent = `${money(maxDrawdown)} · ${maxDrawdownPct.toFixed(2)}%`;
+    $('maxDrawdown').className = maxDrawdown > 0 ? 'red' : 'green';
+    $('currentDrawdown').textContent = money(currentDrawdown);
+    $('currentDrawdown').className = currentDrawdown > 0 ? 'red' : 'green';
+    $('curveSamples').textContent = `${points.length} samples`;
+    $('equityLow').textContent = money(low);
+    $('equityHigh').textContent = money(high);
+    $('equityTimeRange').textContent = `${time(firstAt)} – ${time(lastAt)}`;
+    $('curveFoot').textContent = 'Drawdown uses sampled equity peaks; the curve includes floating P&L when the bot can value open positions.';
+  }
   function render(state) {
     const account = state.account || {};
     const window = state.currentWindow || {};
@@ -112,8 +184,9 @@
     $('realized').textContent = money(account.realizedPnl);
     $('realized').className = `value ${Number(account.realizedPnl) >= 0 ? 'green' : 'red'}`;
     $('positionCount').textContent = String((account.positions || []).length);
+    renderEquity(account, state.now);
     $('windowTitle').textContent = window.title || 'Waiting for the next BTC window';
-    $('phase').textContent = phaseLabel(rule?.status || (window.start ? 'LEGACY WINDOW' : 'WAITING'));
+    $('phase').textContent = phaseLabel(rule?.status || 'WAITING');
     $('phase').className = `badge ${rule ? 'good' : 'warn'}`;
     if (rule) {
       const seconds = Number(window.secondsElapsed || 0);
@@ -132,11 +205,11 @@
       $('rearmStatus').textContent = rule.rearmUsed ? 'Used' : rule.rearmAvailable ? 'Waiting for signal' : `${Number(rule.rearmCount || 0)}/1 used`;
       $('windowTime').textContent = `${seconds}s elapsed · ${Number(window.secondsRemaining || 0)}s left`;
     } else {
-      $('windowNotice').textContent = window.start ? 'Existing paired-strategy positions are being preserved for resolution; the new entry strategy starts on the next clean window.' : 'No active window data yet.';
+      $('windowNotice').textContent = 'Waiting for current strategy window data.';
       $('windowNotice').className = 'notice warn';
-      $('initialSignal').textContent = 'Legacy window';
-      $('entryStatus').textContent = 'Old entry logic disabled';
-      $('rearmStatus').textContent = 'New strategy starts next window';
+      $('initialSignal').textContent = 'None yet';
+      $('entryStatus').textContent = 'Not placed';
+      $('rearmStatus').textContent = 'Available after stop';
       $('windowTime').textContent = `${Number(window.secondsElapsed || 0)}s elapsed · ${Number(window.secondsRemaining || 0)}s left`;
     }
     for (const side of ['UP','DOWN']) {
@@ -146,13 +219,12 @@
     }
     const positions = account.positions || [];
     $('positions').innerHTML = positions.length ? positions.map((p) => {
-      const legacy = !String(p.triggerStage || '').startsWith('POST_OPEN_80_');
-      return `<div class="row"><div class="rowMain"><b class="${p.side === 'UP' ? 'green' : 'violet'}">${esc(p.side)} · ${Number(p.shares || 0).toFixed(2)} shares</b><small>${legacy ? 'Legacy position' : esc(p.entryCycle || 'Initial')} · entered ${time(p.openedAt)} · ${esc(p.status || 'OPEN')}</small></div><div class="value">${price(p.entryPrice)}<small class="muted"><br>entry</small></div></div>`;
+      return `<div class="row"><div class="rowMain"><b class="${p.side === 'UP' ? 'green' : 'violet'}">${esc(p.side)} · ${Number(p.shares || 0).toFixed(2)} shares</b><small>${esc(p.entryCycle || 'Initial')} · entered ${time(p.openedAt)} · ${esc(p.status || 'OPEN')}</small></div><div class="value">${price(p.entryPrice)}<small class="muted"><br>entry</small></div></div>`;
     }).join('') : '<div class="empty">No open positions</div>';
     const history = account.history || [];
     $('history').innerHTML = history.length ? history.slice(0,12).map((p) => {
       const pnl = Number(p.pnl || 0);
-      return `<div class="row"><div class="rowMain"><b class="${p.side === 'UP' ? 'green' : 'violet'}">${esc(p.side)} · ${esc(p.status || 'CLOSED')}</b><small>${esc(p.entryCycle || (String(p.triggerStage||'').startsWith('POST_OPEN_80_') ? 'New strategy' : 'Legacy'))} · ${time(p.closedAt)} · ${Number(p.initialShares || p.shares || 0).toFixed(2)} shares</small></div><div class="value ${pnl >= 0 ? 'green' : 'red'}">${money(pnl)}</div></div>`;
+      return `<div class="row"><div class="rowMain"><b class="${p.side === 'UP' ? 'green' : 'violet'}">${esc(p.side)} · ${esc(p.status || 'CLOSED')}</b><small>${esc(p.entryCycle || 'Trade')} · ${time(p.closedAt)} · ${Number(p.initialShares || p.shares || 0).toFixed(2)} shares</small></div><div class="value ${pnl >= 0 ? 'green' : 'red'}">${money(pnl)}</div></div>`;
     }).join('') : '<div class="empty">No closed trades yet</div>';
     const events = [...(rule?.events || []), ...(state.events || []).slice(0,8)].slice(0,12);
     $('events').innerHTML = events.length ? events.map((e) => {
@@ -161,10 +233,6 @@
       const detail = e.reason || e.message || (e.pnl != null ? `Net ${money(e.pnl)}` : '');
       return `<div class="row"><div class="rowMain"><b>${name}${side}</b><small>${esc(detail)}</small></div><small class="muted">${time(e.at)}</small></div>`;
     }).join('') : '<div class="empty">Waiting for the first signal</div>';
-    const reset = state.ledgerReset;
-    $('ledger').textContent = reset
-      ? `${reset.requestId || 'No request id'} · ${reset.archivedClosed ?? 0} closed and ${reset.archivedOpen ?? 0} open records archived · reset ${time(reset.at)}`
-      : 'No archive/reset marker reported.';
   }
   async function poll() {
     try {
