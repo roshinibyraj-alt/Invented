@@ -100,7 +100,7 @@
   <header>
     <div>
       <h1>BTC Pair Paper Bot</h1>
-      <div class="sub">One matched UP + DOWN entry · 5-minute windows</div>
+      <div class="sub">Pre-buy the next window at least 30s before open · 5-minute windows</div>
     </div>
     <div id="mode" class="pill"><span class="dot"></span>PAPER ONLY</div>
   </header>
@@ -116,6 +116,7 @@
         <span class="badge" id="pairStatus">WAITING</span>
       </div>
       <div class="gate" id="pairGate">Both 200-share legs must fill within $0.02 of each side’s best ask, capped at $0.99 per share. No combined-price cap.</div>
+      <div class="orderStatus" id="preWindowStatus">Upcoming market pre-entry: waiting</div>
       <div class="statGrid" style="margin-top:17px">
         <div class="stat"><div class="label">Cash</div><div class="value" id="cash">$—</div><div class="small">Free demo balance</div></div>
         <div class="stat"><div class="label">Account equity</div><div class="value" id="equity">$—</div><div class="small" id="equityNote">Including open positions</div></div>
@@ -131,7 +132,7 @@
         <div class="mini"><div class="label">Combined ask</div><div class="value cyan" id="combinedAsk">—</div><div class="small">Context only · no combined cap</div></div>
         <div class="mini"><div class="label">Fees</div><div class="value amber" id="feeTotal">$—</div><div class="small">Charged separately</div></div>
       </div>
-      <div class="rule" style="margin-top:12px">Sweep each side up to $0.02 above its best ask (maximum $0.99). If either leg lacks full visible depth or fee-inclusive cash, the bot enters neither side. Both $0.75 take-profit orders are placed only after the full pair fills.</div>
+      <div class="rule" style="margin-top:12px">Sweep each side up to $0.02 above its best ask (maximum $0.99). If either leg lacks full visible depth or fee-inclusive cash, the bot enters neither side. The two $0.75 take-profit orders stay unplaced until that window opens.</div>
     </article>
   </section>
 
@@ -174,6 +175,7 @@
     const orders = w.takeProfitOrders || trades.takeProfitOrders || {};
     const quotes = w.quotes || {};
     const pair = w.pairEntry || trades.pairEntry;
+    const upcoming = state.upcomingWindow || {};
     const positions = a.positions || [];
     const history = a.history || [];
     $('mode').innerHTML = '<span class="dot"></span>' + (state.mode === 'PAPER' ? 'PAPER ONLY' : esc(state.mode || 'UNKNOWN'));
@@ -184,6 +186,9 @@
     $('pairStatus').textContent = orderLabel(status);
     $('pairStatus').className = 'badge ' + (status === 'PAIR_ACTIVE' || status === 'TAKE_PROFITS_RESTING' ? 'good' : status === 'TAKE_PROFIT_FILLED' ? 'good' : 'off');
     $('pairGate').textContent = state.strategy?.entryRule || 'Both 200-share legs must fill within $0.02 of each side’s best ask, capped at $0.99 per share. No combined-price cap.';
+    $('preWindowStatus').textContent = upcoming.pairEntryStatus === 'FILLED'
+      ? `Upcoming market pre-entry: pair filled before open · sells activate in ${Math.max(0, upcoming.secondsUntilStart ?? 0)}s`
+      : `Upcoming market pre-entry: ${orderLabel(upcoming.status || upcoming.pairEntryStatus || 'WAITING')}${upcoming.secondsUntilStart != null ? ` · opens in ${upcoming.secondsUntilStart}s` : ''}`;
     $('cash').textContent = money(a.cash);
     $('equity').textContent = a.equity == null ? 'Pending' : money(a.equity);
     $('equityNote').textContent = a.valuationComplete ? 'Open positions marked from fresh bids' : 'At least one open position lacks a complete fresh mark';

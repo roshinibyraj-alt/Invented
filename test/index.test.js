@@ -26,8 +26,9 @@ function makeStubBot() {
 test('paper startup banner matches the paired UP/DOWN strategy and $0.75 take-profit', () => {
   const source = fs.readFileSync(require.resolve('../index'), 'utf8');
   assert.match(source, /buy 200 UP and 200 DOWN/i);
-  assert.match(source, /sweeping up to \$0\.02 above each side’s best ask/i);
-  assert.match(source, /Place a \$0\.75 limit sell/i);
+  assert.match(source, /pre-buy 200 UP and 200 DOWN during the 60-to-30-second lead-in/i);
+  assert.match(source, /sweep up to \$0\.02 above each side’s best ask/i);
+  assert.match(source, /Activate each \$0\.75 limit sell only when its window opens/i);
   assert.match(source, /After one side fully takes profit, cancel the opposite take-profit/i);
   assert.match(source, /No live orders are submitted/i);
   assert.match(source, /demo capital \$5,000/i);

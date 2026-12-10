@@ -1,6 +1,7 @@
 'use strict';
 
 const IndependentPriceRecoveryBot = require('./independent-price-recovery-bot');
+const { quote } = require('./calibrated-bot');
 const STRATEGY = require('./paired-binary-strategy');
 
 const SIDES = ['UP', 'DOWN'];
@@ -47,6 +48,127 @@ class PairedBinaryBot extends IndependentPriceRecoveryBot {
     this.windowTrades = {};
     this.pendingEntries.clear();
     this.pairedStrategyId = STRATEGY.id;
+    this.preWindow = {
+      targetStart: null,
+      market: null,
+      quotes: {},
+      nextLookupAt: 0,
+      status: 'WAITING_FOR_PREWINDOW',
+      decision: null,
+    };
+    this.preWindowBusy = false;
+  }
+
+  async refresh(timeframe, now) {
+    await super.refresh(timeframe, now);
+    if (timeframe === '5m') await this.prepareUpcomingWindow(this.now());
+  }
+
+  async prepareUpcomingWindow(now) {
+    const current = this.records['5m']?.market;
+    const currentStart = Number(current?.start)
+      || Math.floor(now / STRATEGY.windowMs) * STRATEGY.windowMs;
+    const targetStart = currentStart + STRATEGY.windowMs;
+    if (this.preWindow.targetStart !== targetStart) {
+      this.preWindow = {
+        targetStart,
+        market: null,
+        quotes: {},
+        nextLookupAt: 0,
+        status: 'WAITING_FOR_PREWINDOW',
+        decision: null,
+      };
+      this.preWindowBusy = false;
+    }
+    const deadline = targetStart - STRATEGY.preWindowEntryDeadlineMs;
+    const scanStart = targetStart - STRATEGY.preWindowScanMs;
+    const state = this.windowState(targetStart);
+
+    if (state.pairEntryStatus === 'FILLED') {
+      this.preWindow.status = now < targetStart
+        ? 'PAIR_FILLED_WAITING_FOR_OPEN' : 'PREWINDOW_COMPLETE';
+      return;
+    }
+    if (now > deadline) {
+      if (state.pairEntryStatus !== 'MISSED_PREWINDOW_DEADLINE') {
+        state.pairEntryStatus = 'MISSED_PREWINDOW_DEADLINE';
+        state.status = 'MISSED_PREWINDOW_DEADLINE';
+        this.preWindow.status = 'MISSED_PREWINDOW_DEADLINE';
+        this.preWindow.decision = {
+          at: now,
+          action: 'SKIP',
+          reason: 'No full paired fill was secured at least 30 seconds before the window opened; no late entry will be made.',
+          windowStart: targetStart,
+        };
+        state.lastDecision = this.preWindow.decision;
+        this.dirty = true;
+      }
+      return;
+    }
+    if (now < scanStart || this.preWindowBusy) return;
+
+    this.preWindowBusy = true;
+    try {
+      if (!this.preWindow.market && now >= this.preWindow.nextLookupAt) {
+        this.preWindow.nextLookupAt = now + 5_000;
+        const market = await this.marketData.getBtcMarket(targetStart, STRATEGY.windowMs);
+        if (!market) {
+          this.preWindow.status = 'WAITING_FOR_FUTURE_MARKET';
+          return;
+        }
+        if (Number(market.start) !== targetStart
+          || Number(market.end) !== targetStart + STRATEGY.windowMs
+          || !market.tokens?.UP || !market.tokens?.DOWN) {
+          this.preWindow.status = 'FUTURE_MARKET_MISMATCH';
+          this.preWindow.decision = {
+            at: this.now(),
+            action: 'SKIP',
+            reason: 'Future market identity or window boundaries did not match; no entry was attempted.',
+            windowStart: targetStart,
+          };
+          return;
+        }
+        this.preWindow.market = market;
+      }
+
+      const market = this.preWindow.market;
+      if (!market || market.raw?.closed || market.raw?.acceptingOrders === false) {
+        this.preWindow.status = 'WAITING_FOR_PREOPEN_BOOK';
+        return;
+      }
+      const books = await Promise.all(['UP', 'DOWN'].map(async (side) => {
+        try {
+          const book = await this.marketData.getBook(market.tokens[side]);
+          const fetchedAt = this.now();
+          if (fetchedAt > deadline || fetchedAt >= targetStart) return [side, null];
+          return [side, quote(book, market, side, fetchedAt)];
+        } catch {
+          return [side, null];
+        }
+      }));
+      this.preWindow.quotes = Object.fromEntries(books.filter(([, q]) => q));
+      const fetchedAt = this.now();
+      if (fetchedAt > deadline || fetchedAt >= targetStart) {
+        this.preWindow.status = 'MISSED_PREWINDOW_DEADLINE';
+        return;
+      }
+      const record = {
+        market,
+        quotes: this.preWindow.quotes,
+        status: this.preWindow.status,
+        decision: this.preWindow.decision,
+      };
+      this.tryPairEntry(record, market, state, fetchedAt);
+      this.preWindow.status = state.pairEntryStatus === 'FILLED'
+        ? 'PAIR_FILLED_WAITING_FOR_OPEN' : state.pairEntryStatus;
+      this.preWindow.decision = record.decision || state.lastDecision;
+      for (const position of this.accounts['5m'].positions) {
+        if (Number(position.windowStart) !== targetStart) continue;
+        position.mark = this.mark(position, this.preWindow.quotes[position.side], fetchedAt);
+      }
+    } finally {
+      this.preWindowBusy = false;
+    }
   }
 
   windowState(windowStart) {
@@ -146,10 +268,43 @@ class PairedBinaryBot extends IndependentPriceRecoveryBot {
     }
 
     if (state.pairEntryStatus !== 'FILLED') {
-      this.tryPairEntry(record, market, state, now);
+      if (state.pairEntryStatus !== 'MISSED_PREWINDOW_DEADLINE') {
+        state.pairEntryStatus = 'MISSED_PREWINDOW_DEADLINE';
+        state.status = 'MISSED_PREWINDOW_ENTRY';
+        this.decide(record, state, 'SKIP',
+          'This window can only be entered before it opens; no after-open entry will be made.',
+          { entryDeadline: Number(market.start) - STRATEGY.preWindowEntryDeadlineMs }, now);
+      }
+      return;
     }
-    if (state.pairEntryStatus === 'FILLED') {
-      this.processTakeProfits(record, market, state, now);
+    this.activateTakeProfits(market, state, now);
+    this.processTakeProfits(record, market, state, now);
+  }
+
+  activateTakeProfits(market, state, now) {
+    if (now < Number(market.start) || state.takeProfitWinner) return;
+    let activated = false;
+    for (const side of SIDES) {
+      const order = state.takeProfitOrders?.[side];
+      if (order?.status !== 'NOT_PLACED') continue;
+      const position = this.accounts['5m'].positions.find((item) =>
+        Number(item.windowStart) === Number(market.start) && item.side === side);
+      if (!position) continue;
+      order.status = 'OPEN';
+      order.placedAt = now;
+      position.status = 'OPEN';
+      position.takeProfitOrder = {
+        ...position.takeProfitOrder,
+        status: 'OPEN',
+        placedAt: now,
+      };
+      activated = true;
+    }
+    if (activated) {
+      state.takeProfitsActivatedAt = now;
+      state.status = 'TAKE_PROFITS_RESTING';
+      this.log(`Window opened; activated both $0.75 limit-sell orders for ${new Date(market.start).toISOString()}.`);
+      this.dirty = true;
     }
   }
 
@@ -235,6 +390,9 @@ class PairedBinaryBot extends IndependentPriceRecoveryBot {
     const combinedAveragePrice = upPlan.entryPrice + downPlan.entryPrice;
     const combinedFees = upPlan.entryFees + downPlan.entryFees;
     const combinedCost = upPlan.cost + downPlan.cost;
+    const preWindow = now < Number(market.start);
+    const initialOrderStatus = preWindow ? 'NOT_PLACED' : 'OPEN';
+    const initialPositionStatus = preWindow ? 'PREWINDOW_PAIR_FILLED' : 'OPEN';
     const plans = { UP: upPlan, DOWN: downPlan };
     for (const side of SIDES) {
       const plan = plans[side];
@@ -264,7 +422,7 @@ class PairedBinaryBot extends IndependentPriceRecoveryBot {
         feeExponent: fees.exponent,
         openedAt: now,
         mark: null,
-        status: 'OPEN',
+         status: initialPositionStatus,
         entryReason: `Bought ${STRATEGY.sharesPerSide} ${side} shares as the paired entry; swept from $${Number(side === 'UP' ? up.bestAsk : down.bestAsk).toFixed(4)} up to $${(side === 'UP' ? upPriceCeiling : downPriceCeiling).toFixed(4)} maximum.`,
         fillModel: 'PAPER_PAIRED_VISIBLE_ASK_ALL_OR_NONE',
         takeProfitOrder: {
@@ -273,23 +431,24 @@ class PairedBinaryBot extends IndependentPriceRecoveryBot {
           requestedShares: STRATEGY.sharesPerSide,
           filledShares: 0,
           remainingShares: STRATEGY.sharesPerSide,
-          status: 'OPEN',
-          placedAt: now,
+          status: initialOrderStatus,
+          placedAt: preWindow ? null : now,
         },
       };
       account.cash -= plan.cost + plan.entryFees;
       position.mark = this.mark(position, record.quotes?.[side], now);
       account.positions.unshift(position);
       const tp = emptyTakeProfitOrder(side);
-      tp.status = 'OPEN';
-      tp.placedAt = now;
+      tp.status = initialOrderStatus;
+      tp.placedAt = preWindow ? null : now;
       state.takeProfitOrders[side] = tp;
     }
 
     state.pairEntryStatus = 'FILLED';
-    state.status = 'PAIR_ACTIVE';
+    state.status = preWindow ? 'PAIR_FILLED_WAITING_FOR_OPEN' : 'PAIR_ACTIVE';
     state.pairEntry = {
       filledAt: now,
+      filledBeforeWindowOpen: preWindow,
       sharesPerSide: STRATEGY.sharesPerSide,
       upAveragePrice: upPlan.entryPrice,
       downAveragePrice: downPlan.entryPrice,
@@ -305,13 +464,17 @@ class PairedBinaryBot extends IndependentPriceRecoveryBot {
       quoteSkewMs,
       upBookAt: up.updatedAt,
       downBookAt: down.updatedAt,
+      upExchangeAt: up.exchangeAt,
+      downExchangeAt: down.exchangeAt,
       positionIds: { UP: `paired-${market.start}-UP`, DOWN: `paired-${market.start}-DOWN` },
     };
-    this.decide(record, state, 'PAIR_FILLED',
-      `Bought 200 UP and 200 DOWN at combined average $${combinedAveragePrice.toFixed(4)} using up to $${STRATEGY.maxSlippagePerSide.toFixed(2)} ask slippage per side; both $0.75 limit-sell orders are active.`,
+    this.decide(record, state, preWindow ? 'PAIR_FILLED_PREWINDOW' : 'PAIR_FILLED',
+      preWindow
+        ? `Bought 200 UP and 200 DOWN at combined average $${combinedAveragePrice.toFixed(4)} before open; both $0.75 limit-sell orders will activate when the window starts.`
+        : `Bought 200 UP and 200 DOWN at combined average $${combinedAveragePrice.toFixed(4)} using up to $${STRATEGY.maxSlippagePerSide.toFixed(2)} ask slippage per side; both $0.75 limit-sell orders are active.`,
       state.pairEntry, now);
-    state.status = 'PAIR_ACTIVE';
-    this.log(`Paired entry: 200 UP at $${upPlan.entryPrice.toFixed(4)} and 200 DOWN at $${downPlan.entryPrice.toFixed(4)}; combined $${combinedAveragePrice.toFixed(4)}, fees $${combinedFees.toFixed(4)}.`);
+    state.status = preWindow ? 'PAIR_FILLED_WAITING_FOR_OPEN' : 'PAIR_ACTIVE';
+    this.log(`${preWindow ? 'Pre-window paired entry' : 'Paired entry'}: 200 UP at $${upPlan.entryPrice.toFixed(4)} and 200 DOWN at $${downPlan.entryPrice.toFixed(4)}; combined $${combinedAveragePrice.toFixed(4)}, fees $${combinedFees.toFixed(4)}.`);
     this.dirty = true;
   }
 
@@ -589,6 +752,11 @@ class PairedBinaryBot extends IndependentPriceRecoveryBot {
     const record = this.records['5m'];
     const market = record?.market;
     const state = market ? this.windowTrades[String(market.start)] || this.windowState(market.start) : null;
+    const upcomingStart = this.preWindow.targetStart
+      || (market ? Number(market.start) + STRATEGY.windowMs
+        : Math.floor(now / STRATEGY.windowMs) * STRATEGY.windowMs + STRATEGY.windowMs);
+    const upcomingState = this.windowTrades[String(upcomingStart)] || null;
+    const upcomingMarket = this.preWindow.market;
     const quotes = Object.fromEntries(SIDES.map((side) => {
       const q = record?.quotes?.[side];
       return [side, q ? {
@@ -639,6 +807,26 @@ class PairedBinaryBot extends IndependentPriceRecoveryBot {
         },
       },
       currentWindow,
+      upcomingWindow: {
+        start: upcomingStart,
+        end: upcomingStart + STRATEGY.windowMs,
+        title: upcomingMarket?.title || 'Next BTC 5-minute window',
+        secondsUntilStart: Math.max(0, Math.ceil((upcomingStart - now) / 1000)),
+        entryDeadlineAt: upcomingStart - STRATEGY.preWindowEntryDeadlineMs,
+        pairEntryStatus: upcomingState?.pairEntryStatus || 'WAITING_FOR_PREWINDOW',
+        pairEntry: upcomingState?.pairEntry || null,
+        status: this.preWindow.status,
+        decision: this.preWindow.decision || upcomingState?.lastDecision || null,
+        quotes: Object.fromEntries(SIDES.map((side) => {
+          const q = this.preWindow.quotes?.[side];
+          return [side, q ? {
+            bestAsk: q.bestAsk,
+            updatedAt: q.updatedAt,
+            exchangeAt: q.exchangeAt,
+            tokenId: q.tokenId,
+          } : null];
+        })),
+      },
       windowTrades: this.windowTrades,
       websocket: this.websocket,
       ledgerReset: this.ledgerReset,

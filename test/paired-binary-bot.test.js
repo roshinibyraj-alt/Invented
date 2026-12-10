@@ -26,7 +26,7 @@ function makeQuote(side, now, {
 }
 
 function setup(options = {}) {
-  let now = START + 1000;
+  let now = START - 45_000;
   const market = {
     id: 'btc-market-1',
     slug: 'btc-updown-5m-test',
@@ -67,10 +67,84 @@ function setup(options = {}) {
   };
 }
 
+function enterPair(ctx) {
+  const state = ctx.bot.windowState(START);
+  ctx.bot.tryPairEntry(ctx.bot.records['5m'], ctx.market, state, ctx.now);
+}
+
+function openWindow(ctx) {
+  ctx.setNow(START + 1000);
+  ctx.setQuote('UP');
+  ctx.setQuote('DOWN');
+  ctx.bot.consider('5m', ctx.now);
+}
+
+test('prebuys the upcoming window by T-minus 30 seconds and activates sell orders at open', async () => {
+  let now = START - 45_000;
+  const priorMarket = {
+    id: 'prior-market',
+    start: START - 300_000,
+    end: START,
+    tokens: { UP: 'prior-up', DOWN: 'prior-down' },
+    raw: { acceptingOrders: true, closed: false },
+  };
+  const futureMarket = {
+    id: 'future-market',
+    slug: 'btc-updown-5m-future',
+    title: 'BTC Up or Down · future window',
+    start: START,
+    end: START + 300_000,
+    tokens: { UP: 'up-token', DOWN: 'down-token' },
+    feesEnabled: false,
+    raw: { acceptingOrders: true, closed: false },
+  };
+  const books = {
+    'up-token': {
+      asset_id: 'up-token', timestamp: now,
+      bids: [{ price: 0.47, size: 500 }], asks: [{ price: 0.48, size: 500 }],
+    },
+    'down-token': {
+      asset_id: 'down-token', timestamp: now,
+      bids: [{ price: 0.52, size: 500 }], asks: [{ price: 0.53, size: 500 }],
+    },
+  };
+  const marketData = {
+    async getBtcMarket(start, windowMs) {
+      assert.equal(start, START);
+      assert.equal(windowMs, 300_000);
+      return futureMarket;
+    },
+    async getBook(tokenId) { return books[tokenId]; },
+    async getMarket() { return { id: futureMarket.id, closed: false }; },
+    resolvedWinner() { return null; },
+  };
+  const bot = new PairedBinaryBot({ marketData, now: () => now });
+  bot.records['5m'].market = priorMarket;
+  await bot.prepareUpcomingWindow(now);
+
+  const state = bot.windowTrades[String(START)];
+  assert.equal(state.pairEntryStatus, 'FILLED');
+  assert.equal(state.pairEntry.filledBeforeWindowOpen, true);
+  assert.equal(state.pairEntry.filledAt, START - 45_000);
+  assert.ok(state.pairEntry.filledAt <= START - 30_000);
+  assert.ok(bot.accounts['5m'].positions.every((position) => position.takeProfitOrder.status === 'NOT_PLACED'));
+
+  now = START + 1000;
+  bot.records['5m'].market = futureMarket;
+  bot.records['5m'].quotes = {
+    UP: makeQuote('UP', now),
+    DOWN: makeQuote('DOWN', now),
+  };
+  bot.consider('5m', now);
+  assert.equal(state.takeProfitOrders.UP.status, 'OPEN');
+  assert.equal(state.takeProfitOrders.DOWN.status, 'OPEN');
+  assert.equal(state.takeProfitsActivatedAt, now);
+});
+
 test('enters both 200-share legs when each side has full depth within its slippage ceiling', () => {
   const ctx = setup();
   const startingCash = ctx.bot.accounts['5m'].cash;
-  ctx.bot.consider('5m', ctx.now);
+  enterPair(ctx);
   const account = ctx.bot.accounts['5m'];
   const state = ctx.bot.windowTrades[String(START)];
 
@@ -81,10 +155,17 @@ test('enters both 200-share legs when each side has full depth within its slippa
   assert.equal(state.pairEntry.upAveragePrice, 0.48);
   assert.equal(state.pairEntry.downAveragePrice, 0.53);
   assert.equal(state.pairEntry.combinedAveragePrice, 1.01);
+  assert.equal(state.pairEntry.filledBeforeWindowOpen, true);
+  assert.equal(state.takeProfitOrders.UP.status, 'NOT_PLACED');
+  assert.equal(state.takeProfitOrders.DOWN.status, 'NOT_PLACED');
+  assert.ok(account.positions.every((position) => position.takeProfitOrder.status === 'NOT_PLACED'));
   assert.ok(account.cash < startingCash);
   assert.equal(state.takeProfitOrders.UP.limitPrice, 0.75);
   assert.equal(state.takeProfitOrders.DOWN.limitPrice, 0.75);
 
+  openWindow(ctx);
+  assert.equal(state.takeProfitOrders.UP.status, 'OPEN');
+  assert.equal(state.takeProfitOrders.DOWN.status, 'OPEN');
   ctx.bot.consider('5m', ctx.now);
   assert.equal(account.positions.length, 2, 'repeated checks cannot open a second pair');
 });
@@ -96,7 +177,7 @@ test('allows a combined average above the illustrative $1.01 when each leg is wi
       asks: [{ price: 0.48, size: 100 }, { price: 0.50, size: 100 }],
     },
   });
-  ctx.bot.consider('5m', ctx.now);
+  enterPair(ctx);
 
   const state = ctx.bot.windowTrades[String(START)];
   assert.equal(ctx.bot.accounts['5m'].positions.length, 2);
@@ -110,7 +191,7 @@ test('allows a combined average above the illustrative $1.01 when each leg is wi
 
 test('does not enter one side or partial size when either ask lacks full depth', () => {
   const ctx = setup({ down: { ask: 0.53, askSize: 199, bid: 0.52 } });
-  ctx.bot.consider('5m', ctx.now);
+  enterPair(ctx);
 
   assert.equal(ctx.bot.accounts['5m'].positions.length, 0);
   assert.equal(ctx.bot.accounts['5m'].cash, 5000);
@@ -124,7 +205,7 @@ test('uses depth up to two cents above best ask but rejects depth beyond the per
       asks: [{ price: 0.48, size: 100 }, { price: 0.51, size: 100 }],
     },
   });
-  ctx.bot.consider('5m', ctx.now);
+  enterPair(ctx);
 
   assert.equal(ctx.bot.accounts['5m'].positions.length, 0);
   assert.equal(ctx.bot.windowTrades[String(START)].pairEntryStatus, 'WAITING_FOR_DEPTH');
@@ -139,7 +220,7 @@ test('fills at the one-cent level when enough shares are available there', () =>
       asks: [{ price: 0.48, size: 100 }, { price: 0.49, size: 100 }],
     },
   });
-  ctx.bot.consider('5m', ctx.now);
+  enterPair(ctx);
 
   const state = ctx.bot.windowTrades[String(START)];
   assert.equal(state.pairEntryStatus, 'FILLED');
@@ -149,12 +230,14 @@ test('fills at the one-cent level when enough shares are available there', () =>
 
 test('charges venue fees on both entry and take-profit fills', () => {
   const ctx = setup({ feesEnabled: true });
-  ctx.bot.consider('5m', ctx.now);
+  enterPair(ctx);
   const state = ctx.bot.windowTrades[String(START)];
   const positions = ctx.bot.accounts['5m'].positions;
   assert.ok(state.pairEntry.combinedFees > 0);
   assert.ok(positions.every((position) => position.entryFees > 0));
+  assert.equal(state.takeProfitOrders.UP.status, 'NOT_PLACED');
 
+  openWindow(ctx);
   ctx.advance(1000);
   ctx.setQuote('UP', { bid: 0.76, bidSize: 200 });
   ctx.setQuote('DOWN', { bid: 0.52, bidSize: 500 });
@@ -167,8 +250,9 @@ test('charges venue fees on both entry and take-profit fills', () => {
 
 test('first full $0.75 take-profit cancels the other order and holds that leg for resolution', () => {
   const ctx = setup();
-  ctx.bot.consider('5m', ctx.now);
+  enterPair(ctx);
 
+  openWindow(ctx);
   ctx.advance(1000);
   ctx.setQuote('UP', { bid: 0.76, bidSize: 200 });
   ctx.setQuote('DOWN', { bid: 0.52, bidSize: 500 });
@@ -189,8 +273,9 @@ test('first full $0.75 take-profit cancels the other order and holds that leg fo
 
 test('limit sells fill only at or above $0.75 and do not reuse a book snapshot', () => {
   const ctx = setup();
-  ctx.bot.consider('5m', ctx.now);
+  enterPair(ctx);
 
+  openWindow(ctx);
   ctx.advance(1000);
   ctx.setQuote('UP', { bid: 0.74, bidSize: 500 });
   ctx.setQuote('DOWN', { bid: 0.52, bidSize: 500 });
@@ -222,7 +307,8 @@ test('limit sells fill only at or above $0.75 and do not reuse a book snapshot',
 
 test('remaining shares settle at the official window result when take-profits do not fill', async () => {
   const ctx = setup();
-  ctx.bot.consider('5m', ctx.now);
+  enterPair(ctx);
+  openWindow(ctx);
   const state = ctx.bot.windowTrades[String(START)];
   ctx.setNow(ctx.market.end + 1000);
   await ctx.bot.settle(ctx.now);
@@ -235,7 +321,7 @@ test('remaining shares settle at the official window result when take-profits do
   assert.equal(state.status, 'RESOLVED');
 });
 
-test('entry waits until the market window starts and requires synchronized fresh books', () => {
+test('window start does not create a late pair when no pre-window pair was secured', () => {
   const ctx = setup();
   ctx.setNow(START - 100);
   ctx.bot.consider('5m', ctx.now);
@@ -244,9 +330,8 @@ test('entry waits until the market window starts and requires synchronized fresh
   ctx.setNow(START + 5000);
   ctx.setQuote('UP');
   ctx.setQuote('DOWN');
-  ctx.bot.records['5m'].quotes.DOWN.updatedAt -= 2500;
   ctx.bot.consider('5m', ctx.now);
   assert.equal(ctx.bot.accounts['5m'].positions.length, 0);
-  assert.equal(ctx.bot.windowTrades[String(START)].pairEntryStatus, 'WAITING_FOR_QUOTES');
+  assert.equal(ctx.bot.windowTrades[String(START)].pairEntryStatus, 'MISSED_PREWINDOW_DEADLINE');
 });
 
