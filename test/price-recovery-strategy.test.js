@@ -2,13 +2,15 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { STRATEGY, RUNGS, WINDOW_MS } = require('../price-recovery-strategy');
+const { STRATEGY, RUNGS, WINDOW_MS, DIP_DETECTION_WINDOW_MS, ENTRY_CUTOFF_MS } = require('../price-recovery-strategy');
 
 test('strategy exposes 200-share first triggers, 400-share add-ons, and a first-triggered-side lock', () => {
   assert.equal(STRATEGY.mode, 'PAPER');
   assert.equal(WINDOW_MS, 300_000);
-  assert.equal(STRATEGY.entryCutoffSeconds, undefined);
-  assert.equal(STRATEGY.entryCutoffMs, undefined);
+  assert.equal(STRATEGY.entryCutoffSeconds, 210);
+  assert.equal(STRATEGY.entryCutoffMs, ENTRY_CUTOFF_MS);
+  assert.equal(ENTRY_CUTOFF_MS, 210_000);
+  assert.equal(DIP_DETECTION_WINDOW_MS, 30_000);
   assert.equal(STRATEGY.dipDetectionWindowMs, 30_000);
   assert.match(STRATEGY.dipDetectionRule, /strictly before window start \+ 30,000 ms/);
   assert.deepEqual(RUNGS.map(({ dipBelow, triggerAtOrAbove, shares }) => ({
@@ -24,8 +26,8 @@ test('strategy exposes 200-share first triggers, 400-share add-ons, and a first-
   assert.deepEqual(RUNGS.map(({ stage }) => stage), [
     'FIRST', 'FIRST', 'FIRST', 'ADD_ON', 'ADD_ON', 'ADD_ON',
   ]);
-  assert.equal(STRATEGY.id, 'invented-btc5m-independent-price-recovery-ladder-v4');
-  assert.equal(STRATEGY.version, 4);
+  assert.equal(STRATEGY.id, 'invented-btc5m-independent-price-recovery-ladder-v5');
+  assert.equal(STRATEGY.version, 5);
   assert.equal(STRATEGY.firstTriggerShares, 200);
   assert.equal(STRATEGY.addOnSharesPerRung, 400);
   assert.equal(STRATEGY.maxSharesPerWindow, 1800);
@@ -35,11 +37,13 @@ test('strategy exposes 200-share first triggers, 400-share add-ons, and a first-
   assert.match(STRATEGY.sideLockRule, /first UP or DOWN recovery trigger locks that side/i);
   assert.match(STRATEGY.entryRule, /first trigger locks the window/i);
   assert.match(STRATEGY.entryRule, /blocks opposite-side entries/i);
+  assert.match(STRATEGY.entryRule, /strictly before window start \+ 30 seconds/i);
+  assert.match(STRATEGY.entryRule, /no new entry may trigger at or after \+3:30/i);
+  assert.match(STRATEGY.entryRule, /pending 500 ms checks are cancelled/i);
   assert.match(STRATEGY.entryRule, /up to six entries totaling 1,800 shares/i);
   assert.match(STRATEGY.entryRule, /add-on at or above \$0\.65/i);
   assert.equal(STRATEGY.candleGate, undefined);
   assert.doesNotMatch(STRATEGY.entryRule, /candle|Binance/i);
-  assert.match(STRATEGY.entryRule, /Pending 500 ms book checks reserve slots/i);
   assert.equal(STRATEGY.maxEntryPrice, 0.99);
   assert.equal(STRATEGY.fillPolicy, 'ALL_OR_NONE');
   assert.match(STRATEGY.executionRule, /fill-or-kill/i);
@@ -47,7 +51,8 @@ test('strategy exposes 200-share first triggers, 400-share add-ons, and a first-
   assert.match(STRATEGY.executionRule, /capped at \$0\.99 per share/i);
   assert.match(STRATEGY.entryRule, /strictly below/);
   assert.match(STRATEGY.entryRule, /at or above/);
-  assert.match(STRATEGY.entryRule, /up to and including \$0\.99/i);
-  assert.match(STRATEGY.entryRule, /until the 5-minute market window ends/);
+  assert.match(STRATEGY.entryRule, /no new entry may trigger at or after \+3:30/i);
+  assert.match(STRATEGY.entryCutoffRule, /pending 500 ms entry checks are cancelled/i);
+  assert.match(STRATEGY.entryCutoffRule, /filled paper positions remain open/i);
   assert.match(STRATEGY.warning, /maximum entry price is \$0\.99/i);
 });

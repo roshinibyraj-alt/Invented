@@ -128,75 +128,28 @@ test('paper history export pages the complete ledger beyond the public snapshot 
   assert.equal(second.history[0].id, 'resolved-100');
 });
 
-test('3:30 shadow comparison filters late fills without affecting active positions', () => {
-  const t = setup();
-  t.bot.shadowComparison = {
-    id: 'btc5m-cutoff-shadow-210s-v1',
-    mode: 'SHADOW_ONLY',
-    cutoffSeconds: 210,
-    startedAt: t.start,
-    activatedAt: t.start - 1000,
-  };
-  t.bot.accounts['5m'].history = [
-    { id: 'early-win', windowStart: t.start, openedAt: t.start + 150_000, status: 'RESOLVED', pnl: 12 },
-    { id: 'late-loss', windowStart: t.start, openedAt: t.start + 240_000, status: 'RESOLVED', pnl: -7 },
-  ];
-  t.bot.accounts['5m'].positions = [{
-    id: 'early-open', windowStart: t.start, windowEnd: t.start + 300_000,
-    openedAt: t.start + 190_000, status: 'OPEN',
-  }];
-
-  const state = t.bot.snapshot();
-  const shadow = state.shadowCutoffComparison;
-  assert.equal(shadow.mode, 'SHADOW_ONLY');
-  assert.equal(shadow.status, 'TRACKING');
-  assert.equal(shadow.cutoffSeconds, 210);
-  assert.equal(shadow.activeStrategyChanged, false);
-  assert.equal(shadow.actual.fills, 3);
-  assert.equal(shadow.actual.resolved, 2);
-  assert.equal(shadow.actual.open, 1);
-  assert.equal(shadow.actual.realizedNetPnl, 5);
-  assert.equal(shadow.shadow.eligibleFills, 2);
-  assert.equal(shadow.shadow.resolved, 1);
-  assert.equal(shadow.shadow.open, 1);
-  assert.equal(shadow.shadow.realizedNetPnl, 12);
-  assert.equal(shadow.lateFills, 1);
-  assert.equal(shadow.lateResolved, 1);
-  assert.equal(shadow.lateRealizedNetPnl, -7);
-  assert.equal(state.account.positions.length, 1);
-  assert.equal(state.strategy.id, Bot.STRATEGY.id);
-});
-
-test('shadow start is saved and restored without resetting the paper ledger', async () => {
+test('snapshot and saved ledger omit shadow strategies while retaining active cutoff data', async () => {
   const t = setup();
   let savedPayload = null;
-  const bot = new Bot({
-    now: t.now,
-    marketData: {},
-    ledgerStore: { async save(payload) { savedPayload = payload; } },
+  t.bot.ledgerStore = { async save(payload) { savedPayload = structuredClone(payload); } };
+  t.bot.restoreLedger({
+    strategyId: Bot.STRATEGY.id,
+    shadowComparison: { id: 'old-cutoff-shadow' },
+    accounts: {
+      '5m': { initialCapital: 5000, cash: 5000, positions: [], history: [], equityCurve: [] },
+    },
+    historyResetRequestId: 'existing-reset-marker',
   });
-  bot.ensureStartingCapital(Bot.STARTING_CAPITAL);
-  bot.accounts['5m'].history = [{
-    id: 'preserved-history', strategyId: Bot.STRATEGY.id, status: 'RESOLVED',
-    openedAt: t.start - 1000, windowStart: t.start - 300_000, pnl: 4,
-  }];
-  bot.historyResetRequestId = Bot.RESET_REQUEST_ID;
-  bot.ledgerReset = { requestId: Bot.RESET_REQUEST_ID, at: t.start - 1000, initialCapital: 5000 };
-  const initialized = bot.initializeShadowComparison();
-  assert.equal(initialized, true);
-  assert.equal(bot.shadowComparison.startedAt, Math.ceil(t.now() / 300_000) * 300_000);
-  await bot.flushLedger();
-  assert.equal(savedPayload.shadowComparison.startedAt, bot.shadowComparison.startedAt);
-
-  const restored = new Bot({ now: t.now, marketData: {} });
-  restored.restoreLedger(savedPayload);
-  assert.deepEqual(restored.shadowComparison, savedPayload.shadowComparison);
-  assert.equal(restored.initializeShadowComparison(), false);
-  assert.equal(restored.accounts['5m'].history.length, 1);
-  assert.equal(restored.accounts['5m'].history[0].id, 'preserved-history');
-  assert.equal(restored.historyResetRequestId, Bot.RESET_REQUEST_ID);
-  assert.equal(restored.ledgerReset.requestId, Bot.RESET_REQUEST_ID);
-  assert.equal(restored.accounts['5m'].initialCapital, 5000);
+  await t.bot.flushLedger();
+  const state = t.bot.snapshot();
+  assert.equal(state.currentWindow.entryCutoffAt, t.start + 210_000);
+  assert.equal(state.currentWindow.secondsUntilEntryCutoff, 210);
+  assert.equal(state.currentWindow.entriesOpen, true);
+  assert.equal(Object.hasOwn(state, 'shadowCutoffComparison'), false);
+  assert.equal(Object.hasOwn(state, 'triggerPriceShadow'), false);
+  assert.equal(Object.hasOwn(savedPayload, 'shadowComparison'), false);
+  assert.equal(t.bot.accounts['5m'].initialCapital, 5000);
+  assert.equal(t.bot.historyResetRequestId, 'existing-reset-marker');
 });
 
 test('window total stays pending when an open entry cannot be valued', () => {
@@ -595,7 +548,7 @@ test('asks above the $0.99 ceiling cannot make up for insufficient eligible dept
   assert.match(rung.reason, /199\.000000 visible/);
 });
 
-test('entries remain eligible after the former 150-second mark until the window closes', () => {
+test('entries remain eligible before +3:30 after the +30s dip-detection period', () => {
   const t = setup();
   let now = t.start + 10_000;
   t.setNow(now);
@@ -618,51 +571,95 @@ test('entries remain eligible after the former 150-second mark until the window 
   assert.equal(Object.hasOwn(t.bot.windowState(t.start), 'cutoffReached'), false);
 });
 
-test('an upgraded current window clears old cutoff markers and resumes armed rungs', () => {
+test('recovery at the +3:30 cutoff is blocked and marked closed', () => {
   const t = setup();
   const state = t.bot.windowState(t.start);
   const rung = state.sides.UP.rungs[RUNGS[0].key];
-  state.cutoffAt = t.start + 150_000;
-  state.cutoffReached = true;
-  state.status = 'ENTRY_CUTOFF';
-  Object.assign(rung, {
-    armed: true,
-    status: 'CANCELLED_AT_CUTOFF',
-    lastAsk: 0.39,
-    lowestAsk: 0.39,
-  });
-  const now = t.start + 200_000;
+  Object.assign(rung, { armed: true, status: 'ARMED', lastAsk: 0.39, lowestAsk: 0.39 });
+  const now = t.start + 210_000;
   t.setNow(now);
   t.setQuotes(0.55, 0.70, now);
   t.consider();
 
-  assert.equal(Object.hasOwn(state, 'cutoffAt'), false);
-  assert.equal(Object.hasOwn(state, 'cutoffReached'), false);
-  assert.notEqual(state.status, 'ENTRY_CUTOFF');
-  assert.equal(rung.status, 'PENDING_LATENCY');
-  assert.equal(t.bot.pendingEntries.size, 1);
+  const snapshot = t.bot.snapshot();
+  assert.equal(state.cutoffAt, t.start + 210_000);
+  assert.equal(state.cutoffReached, true);
+  assert.equal(state.status, 'ENTRY_CUTOFF');
+  assert.equal(rung.status, 'CANCELLED_AT_CUTOFF');
+  assert.equal(t.bot.pendingEntries.size, 0);
+  assert.equal(t.bot.accounts['5m'].positions.length, 0);
+  assert.equal(snapshot.currentWindow.entriesOpen, false);
+  assert.equal(snapshot.currentWindow.entryCutoffReached, true);
+  assert.equal(snapshot.currentWindow.secondsUntilEntryCutoff, 0);
 });
 
-test('pending entry is cancelled at the 5-minute window end and cannot fill after close', () => {
+test('the +3:30 cutoff cancels an in-flight 500 ms check without filling it', () => {
   const t = setup();
   let now = t.start + 10_000;
   t.setNow(now);
   t.setQuotes(0.39, 0.70, now);
   t.consider();
-  now = t.market.end - 1_000;
+  now = t.start + 209_750;
   t.setNow(now);
   t.setQuotes(0.55, 0.70, now);
   t.consider();
   assert.equal(t.bot.pendingEntries.size, 1);
 
-  now = t.market.end;
+  now = t.start + 210_000;
+  t.setNow(now);
+  t.setQuotes(0.56, 0.70, now);
+  t.consider();
+  const rung = t.bot.windowState(t.start).sides.UP.rungs[RUNGS[0].key];
+  assert.equal(t.bot.pendingEntries.size, 0);
+  assert.equal(t.bot.accounts['5m'].positions.length, 0);
+  assert.equal(rung.status, 'CANCELLED_AT_CUTOFF');
+  assert.match(rung.reason, /pending 500 ms book check/i);
+  assert.equal(t.bot.windowState(t.start).entries, 0);
+});
+
+test('the +3:30 cutoff leaves previously filled positions open for settlement', () => {
+  const t = setup();
+  let now = t.start + 10_000;
+  t.setNow(now);
+  t.setQuotes(0.39, 0.70, now);
+  t.consider();
+  now += 1_000;
+  t.setNow(now);
+  t.setQuotes(0.55, 0.70, now);
+  t.consider();
+  now += 501;
+  t.setNow(now);
+  t.setQuotes(0.56, 0.70, now);
+  t.consider();
+  assert.equal(t.bot.accounts['5m'].positions.length, 1);
+  const original = t.bot.accounts['5m'].positions[0];
+
+  now = t.start + 210_000;
+  t.setNow(now);
+  t.setQuotes(0.70, 0.30, now);
+  t.consider();
+  assert.equal(t.bot.accounts['5m'].positions.length, 1);
+  assert.equal(t.bot.accounts['5m'].positions[0].id, original.id);
+  assert.equal(t.bot.accounts['5m'].positions[0].status, 'OPEN');
+  assert.equal(t.bot.windowState(t.start).status, 'ENTRY_CUTOFF');
+});
+
+test('a legacy pending entry is cancelled at the 5-minute window end and cannot fill after close', () => {
+  const t = setup();
+  const state = t.bot.windowState(t.start);
+  const rung = state.sides.UP.rungs[RUNGS[0].key];
+  Object.assign(rung, { armed: true, status: 'PENDING_LATENCY' });
+  const now = t.market.end;
+  t.bot.pendingEntries.set(`${t.start}:UP:${RUNGS[0].key}`, {
+    windowStart: t.start, windowEnd: t.market.end, side: 'UP', rungKey: RUNGS[0].key,
+  });
   t.setNow(now);
   t.setQuotes(0.56, 0.70, now);
   t.consider();
   assert.equal(t.bot.pendingEntries.size, 0);
   assert.equal(t.bot.accounts['5m'].positions.length, 0);
-  assert.equal(t.bot.windowState(t.start).status, 'WINDOW_ENDED');
-  assert.equal(t.bot.windowState(t.start).sides.UP.rungs[RUNGS[0].key].status, 'CANCELLED_AT_WINDOW_END');
+  assert.equal(state.status, 'WINDOW_ENDED');
+  assert.equal(rung.status, 'CANCELLED_AT_WINDOW_END');
 });
 
 test('WebSocket book and price-change messages drive arm and recovery states', () => {
@@ -752,7 +749,7 @@ test('30s dip-detection: quote event time (not processing time) decides arming; 
   assert.equal(rungs[early].armed, true);
   assert.equal(rungs[RUNGS[1].key].armed, false);
   assert.equal(rungs[RUNGS[1].key].status, 'DETECTION_CLOSED');
-  now = t.start + 250_000;
+  now = t.start + 200_000;
   t.setNow(now);
   t.setQuotes(0.55, 0.70, now);
   t.consider();
