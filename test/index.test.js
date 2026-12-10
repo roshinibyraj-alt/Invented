@@ -23,14 +23,14 @@ function makeStubBot() {
   };
 }
 
-test('paper startup banner matches the post-open threshold and single-rearm strategy', () => {
+test('paper startup banner matches the delayed trigger-band market strategy', () => {
   const source = fs.readFileSync(require.resolve('../index'), 'utf8');
-  assert.match(source, /observe both sides for 60 seconds after open without orders/i);
-  assert.match(source, /first side whose best bid rises above \$0\.80/i);
-  assert.match(source, /200 shares at a \$0\.70 limit/i);
-  assert.match(source, /Use a \$0\.50 market stop/i);
-  assert.match(source, /allow one rearm when either side crosses above \$0\.80 again/i);
-  assert.match(source, /archive the old paper ledger once, reset to \$5,000/i);
+  assert.match(source, /place no orders for the first 60 seconds/i);
+  assert.match(source, /first side whose fresh best ask is inside \$0\.70-\$0\.73/i);
+  assert.match(source, /buy 200 shares.*market FOK with no price cap/i);
+  assert.match(source, /There is no stop loss/i);
+  assert.match(source, /opposite side may enter once on a later best-ask return/i);
+  assert.match(source, /archive the previous ledger once, reset to \$5,000/i);
   assert.match(source, /No live orders are submitted/i);
   assert.match(source, /reset to \$5,000/i);
   assert.doesNotMatch(source, /price-recovery ladder/i);

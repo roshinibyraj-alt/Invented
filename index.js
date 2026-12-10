@@ -23,6 +23,8 @@ async function restoreOrResetLedger(bot, savedLedger, strategyId) {
     if (savedLedger && ![
       strategyId,
       PREVIOUS_PRICE_RECOVERY_STRATEGY_ID,
+      'invented-btc5m-paired-binary-tp-v1',
+      'invented-btc5m-post-open-threshold-rearm-v1',
       IndependentPriceRecoveryBot.STRATEGY.id,
       WICK_STRATEGY_ID,
       'invented-btc5m-wick-reclaim-v1',
@@ -235,7 +237,7 @@ async function main() {
   bot.start();
   const server = startServer(bot, process.env.PORT || 3000);
 
-  console.log('MODE: PAPER ONLY -- archive the old paper ledger once, reset to $5,000, and preserve this new reset marker thereafter. For each BTC 5-minute window, observe both sides for 60 seconds after open without orders; lock the first side whose best bid rises above $0.80. Buy 200 shares at a $0.70 limit, or immediately sweep asks up to $0.70 with taker fees when already marketable. Use a $0.50 market stop and $0.99 take-profit with the requested synthetic $1.00 paper credit. After a full stop, allow one rearm when either side crosses above $0.80 again. Resting paper maker fills require all 200 shares; actual rebates are not credited without a verified rate. No live orders are submitted.');
+  console.log('MODE: PAPER ONLY -- archive the previous ledger once, reset to $5,000, and preserve this reset marker. For each BTC 5-minute window, place no orders for the first 60 seconds. Afterward, buy 200 shares on the first side whose fresh best ask is inside $0.70-$0.73, using a fee-bearing market FOK with no price cap; a pre-minute signal must still be in-band at +60 seconds. After the initial fill, the opposite side may enter once on a later best-ask return to $0.70-$0.73, also via no-cap market FOK. There is no stop loss. Each leg keeps its $0.99 paper take-profit (synthetic $1 credit) or settles at official resolution. No live orders are submitted.');
 
   let stopping = false;
   const shutdown = async () => {

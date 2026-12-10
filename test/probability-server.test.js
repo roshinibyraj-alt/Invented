@@ -18,7 +18,7 @@ function quote(side, now, ask, bid) {
   };
 }
 
-test('threshold dashboard is separate at /paired and the existing root dashboard stays unchanged', async (t) => {
+test('new strategy dashboard replaces the old root page and remains available at /paired', async (t) => {
   const now = 1_800_000_000_000;
   const market = {
     id: 'threshold-market', slug: 'btc-threshold-test', title: 'BTC Up or Down · threshold',
@@ -50,24 +50,27 @@ test('threshold dashboard is separate at /paired and the existing root dashboard
   assert.equal((await health.json()).mode, 'PAPER');
   const state = await (await fetch(`${url}/api/state`)).json();
   assert.equal(state.strategy.id, PostOpenThresholdBot.STRATEGY.id);
-  assert.equal(state.strategy.version, 1);
+  assert.equal(state.strategy.version, 2);
   assert.equal(state.strategy.sharesPerEntry, 200);
-  assert.equal(state.strategy.triggerPrice, 0.80);
-  assert.equal(state.strategy.entryLimitPrice, 0.70);
-  assert.equal(state.strategy.stopLossTrigger, 0.50);
+  assert.equal(state.strategy.triggerPrice, 0.70);
+  assert.equal(state.strategy.triggerMaxPrice, 0.73);
+  assert.equal(state.strategy.marketBuyPriceCap, null);
+  assert.equal(state.strategy.stopLossTrigger, null);
+  assert.equal(state.strategy.stopExecution, 'NONE');
   assert.equal(state.strategy.takeProfitLimitPrice, 0.99);
-  assert.equal(state.strategy.rearmAfterStopLoss, 1);
+  assert.equal(state.strategy.maxEntriesPerWindow, 2);
   assert.equal(state.account.positions.length, 0);
   assert.equal(state.currentWindow.postOpenStrategy.phase, 'INITIAL_OBSERVATION');
   assert.equal(state.upcomingWindow.status, 'NO_PREWINDOW_ENTRY');
 
   const root = await (await fetch(url)).text();
   const separate = await (await fetch(`${url}/paired`)).text();
-  assert.match(root, /BTC Two-Step Price-Recovery Ladder · Paper Bot/);
-  assert.match(root, /First recovery trigger locks one side/i);
-  assert.match(separate, /BTC 5-minute · First Cross/);
-  assert.match(separate, /Observe first minute/);
-  assert.match(separate, /One rearm/);
+  assert.equal(root, separate);
+  assert.match(root, /BTC 5-minute · Market Trigger/);
+  assert.match(root, /Wait one minute/);
+  assert.match(root, /Opposite-side market buy/);
+  assert.match(root, /No stop loss/);
+  assert.match(root, /market order can fill above \$0\.73/i);
   assert.match(separate, /synthetic \$1 TP credit is not a real \$0\.99 sale/i);
   assert.match(separate, /color-scheme:\s*dark/i);
   assert.match(separate, /viewport-fit=cover/i);
@@ -101,7 +104,7 @@ test('threshold dashboard is separate at /paired and the existing root dashboard
   assert.match(node('upAsk').textContent, /\$0\.48/);
   assert.match(node('downAsk').textContent, /\$0\.53/);
   assert.match(node('positions').innerHTML, /No open positions/);
-  assert.match(node('windowNotice').textContent, /Observing both sides/);
+  assert.match(node('windowNotice').textContent, /No orders for the first minute/);
   assert.equal(node('curveCurrent').textContent, '$5,100.00');
   assert.equal(node('maxDrawdown').textContent, '$50.00 · 1.00%');
   assert.equal(node('currentDrawdown').textContent, '$0.00');

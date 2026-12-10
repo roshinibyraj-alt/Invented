@@ -57,65 +57,70 @@ function setup({ feesEnabled = true } = {}) {
 
 function signalUp(ctx, at = START + 20_000) {
   ctx.setNow(at);
-  ctx.setQuote('UP', { bid: 0.81, ask: 0.83 });
+  ctx.setQuote('UP', { bid: 0.71, ask: 0.72 });
   ctx.setQuote('DOWN', { bid: 0.18, ask: 0.20 });
   ctx.consider();
 }
 
-function restInitialOrder(ctx) {
+function fillInitial(ctx) {
   signalUp(ctx);
   ctx.setNow(START + 60_000);
-  ctx.setQuote('UP', { bid: 0.80, ask: 0.82 });
+  ctx.setQuote('UP', { bid: 0.71, ask: 0.72 });
   ctx.setQuote('DOWN', { bid: 0.18, ask: 0.20 });
   ctx.consider();
   return ctx.bot.windowTrades[String(START)];
 }
 
-test('waits through the first minute and locks only the earliest side above 0.80', () => {
+test('waits through the first minute and buys the first side still in the trigger band', () => {
   const ctx = setup();
   ctx.setNow(START + 15_000);
-  ctx.setQuote('DOWN', { bid: 0.82, ask: 0.84 });
+  ctx.setQuote('DOWN', { bid: 0.71, ask: 0.72 });
   ctx.consider();
   ctx.setNow(START + 25_000);
-  ctx.setQuote('UP', { bid: 0.83, ask: 0.85 });
+  ctx.setQuote('UP', { bid: 0.71, ask: 0.72 });
   ctx.consider();
 
   const state = ctx.bot.windowTrades[String(START)];
   assert.equal(state.firstSide, 'DOWN');
   assert.equal(state.entryOrder, null);
-  assert.equal(state.status, 'FIRST_SIDE_RECORDED');
+  assert.equal(state.status, 'BAND_SEEN_WAITING_FOR_MINUTE');
 
   ctx.setNow(START + 60_000);
-  ctx.setQuote('DOWN', { bid: 0.79, ask: 0.82 });
-  ctx.setQuote('UP', { bid: 0.81, ask: 0.83 });
+  ctx.setQuote('DOWN', { bid: 0.71, ask: 0.72 });
+  ctx.setQuote('UP', { bid: 0.71, ask: 0.72 });
   ctx.consider();
   assert.equal(state.entryOrder.side, 'DOWN');
-  assert.equal(state.entryOrder.status, 'RESTING');
-  assert.equal(state.entryOrder.limitPrice, 0.70);
+  assert.equal(state.entryOrder.status, 'FILLED');
+  assert.equal(state.entryOrder.type, 'MARKET_BUY_FOK_NO_PRICE_CAP');
+  assert.equal(ctx.bot.accounts['5m'].positions[0].side, 'DOWN');
 });
 
-test('keeps watching after the first minute if no side qualified', () => {
+test('asks above $0.73 do not trigger and the bot waits for a fresh in-band ask', () => {
   const ctx = setup();
+  ctx.setNow(START + 20_000);
+  ctx.setQuote('UP', { bid: 0.74, ask: 0.75 });
+  ctx.consider();
   ctx.setNow(START + 60_000);
+  ctx.setQuote('UP', { bid: 0.74, ask: 0.75 });
   ctx.consider();
   let state = ctx.bot.windowTrades[String(START)];
-  assert.equal(state.phase, 'INITIAL_ENTRY_READY');
+  assert.equal(state.phase, 'WAITING_FOR_FIRST_BAND');
   assert.equal(state.entryOrder, null);
 
   ctx.setNow(START + 80_000);
-  ctx.setQuote('DOWN', { bid: 0.81, ask: 0.84 });
+  ctx.setQuote('DOWN', { bid: 0.71, ask: 0.72 });
   ctx.consider();
   assert.equal(state.firstSide, 'DOWN');
-  assert.equal(state.entryOrder.side, 'DOWN');
-  assert.equal(state.entryOrder.status, 'RESTING');
+  assert.equal(state.entryOrder.status, 'FILLED');
+  assert.equal(ctx.bot.accounts['5m'].positions[0].side, 'DOWN');
 });
 
-test('buys immediately at or below 0.70 only when all 200 shares and fees fit', () => {
+test('market FOK sweeps above the trigger band without a price cap and charges fees', () => {
   const ctx = setup();
   signalUp(ctx);
   ctx.setNow(START + 60_000);
   ctx.setQuote('UP', {
-    bid: 0.68, ask: 0.69, asks: [{ price: 0.69, size: 200 }],
+    bid: 0.71, ask: 0.72, asks: [{ price: 0.72, size: 100 }, { price: 0.75, size: 100 }],
   });
   ctx.setQuote('DOWN', { bid: 0.20, ask: 0.22 });
   ctx.consider();
@@ -124,80 +129,105 @@ test('buys immediately at or below 0.70 only when all 200 shares and fees fit', 
   const position = ctx.bot.accounts['5m'].positions[0];
   assert.equal(position.side, 'UP');
   assert.equal(position.shares, 200);
-  assert.equal(position.execution, 'IMMEDIATE_MARKETABLE_LIMIT');
+  assert.equal(position.execution, 'MARKET_FOK_NO_PRICE_CAP');
+  assert.equal(position.entryPrice, 0.735);
   assert.ok(position.entryFees > 0);
   assert.equal(state.entryOrder.status, 'FILLED');
+  assert.equal(state.entryOrder.priceCap, null);
 });
 
-test('resting maker limit waits for a full 200-share ask-through without partial entry', () => {
-  const ctx = setup();
-  const state = restInitialOrder(ctx);
+test('both $0.70 and $0.73 are inclusive trigger-band boundaries', () => {
+  for (const boundary of [0.70, 0.73]) {
+    const ctx = setup();
+    ctx.setNow(START + 60_000);
+    ctx.setQuote('UP', { bid: boundary - 0.01, ask: boundary });
+    ctx.setQuote('DOWN', { bid: 0.18, ask: 0.20 });
+    ctx.consider();
+    assert.equal(ctx.bot.accounts['5m'].positions[0].side, 'UP');
+    assert.equal(ctx.bot.accounts['5m'].positions[0].entryPrice, boundary);
+  }
+});
 
-  ctx.setNow(START + 70_000);
-  ctx.setQuote('UP', { bid: 0.69, ask: 0.70, asks: [{ price: 0.70, size: 100 }] });
+test('market FOK does not assume a partial 200-share entry', () => {
+  const ctx = setup();
+  signalUp(ctx);
+  const state = ctx.bot.windowTrades[String(START)];
+  ctx.setNow(START + 60_000);
+  ctx.setQuote('UP', { bid: 0.71, ask: 0.72, asks: [{ price: 0.72, size: 100 }] });
+  ctx.setQuote('DOWN', { bid: 0.18, ask: 0.20 });
   ctx.consider();
-  assert.equal(state.entryOrder.status, 'RESTING');
+  assert.equal(state.entryOrder.status, 'WAITING_FOR_FULL_SIZE');
   assert.equal(ctx.bot.accounts['5m'].positions.length, 0);
 
-  ctx.setNow(START + 80_000);
-  ctx.setQuote('UP', { bid: 0.68, ask: 0.69, asks: [{ price: 0.69, size: 200 }] });
+  ctx.setNow(START + 70_000);
+  ctx.setQuote('UP', { bid: 0.71, ask: 0.72, asks: [{ price: 0.72, size: 100 }, { price: 0.74, size: 100 }] });
   ctx.consider();
   assert.equal(state.entryOrder.status, 'FILLED');
   assert.equal(ctx.bot.accounts['5m'].positions.length, 1);
   assert.equal(ctx.bot.accounts['5m'].positions[0].shares, 200);
-  assert.equal(ctx.bot.accounts['5m'].positions[0].entryPrice, 0.70);
-  assert.equal(ctx.bot.accounts['5m'].positions[0].entryFees, 0);
-  assert.equal(ctx.bot.accounts['5m'].positions[0].makerRebateCredited, 0);
+  assert.equal(ctx.bot.accounts['5m'].positions[0].entryPrice, 0.73);
+  assert.ok(ctx.bot.accounts['5m'].positions[0].entryFees > 0);
 });
 
-test('a full market stop charges fees and permits one rearm on either side', () => {
+test('no stop-loss acts at low prices; opposite side buys on a later in-band trigger', () => {
   const ctx = setup();
-  const state = restInitialOrder(ctx);
-  ctx.setNow(START + 70_000);
-  ctx.setQuote('UP', { bid: 0.69, ask: 0.69, asks: [{ price: 0.69, size: 200 }] });
-  ctx.consider();
+  const state = fillInitial(ctx);
+  const initial = ctx.bot.accounts['5m'].positions[0];
+  assert.equal(initial.side, 'UP');
+  assert.equal(initial.stopLoss, undefined);
 
   ctx.setNow(START + 90_000);
-  ctx.setQuote('UP', { bid: 0.50, ask: 0.52, bids: [{ price: 0.50, size: 200 }] });
+  ctx.setQuote('UP', { bid: 0.50, ask: 0.52 });
+  ctx.setQuote('DOWN', { bid: 0.68, ask: 0.69 });
   ctx.consider();
-  assert.equal(state.phase, 'WAITING_FOR_REARM_CROSS');
-  assert.equal(state.rearmAvailable, true);
-  assert.equal(ctx.bot.accounts['5m'].history[0].status, 'STOPPED');
-  assert.ok(ctx.bot.accounts['5m'].history[0].exitFees > 0);
+  assert.equal(ctx.bot.accounts['5m'].positions.length, 1);
+  assert.equal(ctx.bot.accounts['5m'].history.length, 0);
 
   ctx.setNow(START + 100_000);
-  ctx.setQuote('DOWN', { bid: 0.82, ask: 0.84 });
+  ctx.setQuote('UP', { bid: 0.50, ask: 0.52 });
+  ctx.setQuote('DOWN', { bid: 0.71, ask: 0.72 });
   ctx.consider();
-  assert.equal(state.rearmSide, 'DOWN');
-  assert.equal(state.rearmUsed, true);
-  assert.equal(state.rearmCount, 1);
-  assert.equal(state.entryOrder.status, 'RESTING');
+  assert.equal(ctx.bot.accounts['5m'].positions.length, 2);
+  const opposite = ctx.bot.accounts['5m'].positions.find((position) => position.entryCycle === 'OPPOSITE');
+  assert.equal(opposite.side, 'DOWN');
+  assert.equal(opposite.shares, 200);
+  assert.equal(opposite.execution, 'MARKET_FOK_NO_PRICE_CAP');
+  assert.ok(opposite.entryFees > 0);
+  assert.equal(state.oppositeEntryOrder.status, 'FILLED');
+});
+
+test('one leg reaching TP leaves the other open without a stop loss', () => {
+  const ctx = setup({ feesEnabled: false });
+  const state = fillInitial(ctx);
+  ctx.setNow(START + 90_000);
+  ctx.setQuote('UP', { bid: 0.71, ask: 0.72 });
+  ctx.setQuote('DOWN', { bid: 0.69, ask: 0.70 });
+  ctx.consider();
+  ctx.setNow(START + 100_000);
+  ctx.setQuote('UP', { bid: 0.71, ask: 0.72 });
+  ctx.setQuote('DOWN', { bid: 0.71, ask: 0.72 });
+  ctx.consider();
+  assert.equal(ctx.bot.accounts['5m'].positions.length, 2);
 
   ctx.setNow(START + 110_000);
-  ctx.setQuote('DOWN', { bid: 0.69, ask: 0.69, asks: [{ price: 0.69, size: 200 }] });
+  ctx.setQuote('UP', { bid: 0.99, ask: 1, bids: [{ price: 0.99, size: 200 }] });
+  ctx.setQuote('DOWN', { bid: 0.20, ask: 0.22 });
   ctx.consider();
+  assert.equal(ctx.bot.accounts['5m'].history.length, 1);
+  assert.equal(ctx.bot.accounts['5m'].positions.length, 1);
+  assert.equal(state.phase, 'POSITION_OPEN');
   assert.equal(ctx.bot.accounts['5m'].positions[0].side, 'DOWN');
-  assert.equal(ctx.bot.accounts['5m'].positions[0].entryCycle, 'REARM');
 
   ctx.setNow(START + 120_000);
-  ctx.setQuote('DOWN', { bid: 0.49, ask: 0.51, bids: [{ price: 0.49, size: 200 }] });
+  ctx.setQuote('DOWN', { bid: 0.10, ask: 0.12 });
   ctx.consider();
-  assert.equal(state.phase, 'STOPPED_NO_REARM');
-  assert.equal(ctx.bot.accounts['5m'].history.length, 2);
-
-  ctx.setNow(START + 130_000);
-  ctx.setQuote('UP', { bid: 0.85, ask: 0.87 });
-  ctx.consider();
-  assert.equal(state.entryOrder, null);
-  assert.equal(ctx.bot.accounts['5m'].positions.length, 0);
+  assert.equal(ctx.bot.accounts['5m'].positions.length, 1);
+  assert.equal(ctx.bot.accounts['5m'].history.length, 1);
 });
 
 test('take-profit closes at 0.99 but credits the synthetic $1 per share', () => {
-  const ctx = setup();
-  restInitialOrder(ctx);
-  ctx.setNow(START + 70_000);
-  ctx.setQuote('UP', { bid: 0.69, ask: 0.69, asks: [{ price: 0.69, size: 200 }] });
-  ctx.consider();
+  const ctx = setup({ feesEnabled: false });
+  const state = fillInitial(ctx);
   ctx.setNow(START + 90_000);
   ctx.setQuote('UP', { bid: 0.99, ask: 0.995, bids: [{ price: 0.99, size: 200 }] });
   ctx.consider();
@@ -205,33 +235,40 @@ test('take-profit closes at 0.99 but credits the synthetic $1 per share', () => 
   const closed = ctx.bot.accounts['5m'].history[0];
   assert.equal(closed.status, 'TAKE_PROFIT_FILLED');
   assert.equal(closed.proceeds, 200);
-  assert.equal(closed.pnl, 60);
-  assert.equal(ctx.bot.windowTrades[String(START)].phase, 'COMPLETE_TP');
-  assert.equal(ctx.bot.windowTrades[String(START)].rearmAvailable, false);
+  assert.equal(closed.pnl, 56);
+  assert.equal(state.phase, 'COMPLETE_TP');
+  assert.equal(state.initialTakeProfitComplete, true);
+  assert.equal(state.oppositeEntryOrder.status, 'CANCELLED_INITIAL_TP');
 });
 
-test('unfilled limit expires at window end and no paired pre-window entry remains', () => {
+test('unfilled market FOK is canceled at window end and no pre-window entry remains', () => {
   const ctx = setup();
-  const state = restInitialOrder(ctx);
+  signalUp(ctx);
+  const state = ctx.bot.windowTrades[String(START)];
+  ctx.setNow(START + 60_000);
+  ctx.setQuote('UP', { bid: 0.71, ask: 0.72, asks: [{ price: 0.72, size: 100 }] });
+  ctx.setQuote('DOWN', { bid: 0.18, ask: 0.20 });
+  ctx.consider();
+  assert.equal(state.entryOrder.status, 'WAITING_FOR_FULL_SIZE');
   ctx.setNow(START + 300_000);
   ctx.consider();
   assert.equal(state.entryOrder.status, 'CANCELLED_AT_WINDOW_END');
 
   const other = setup();
   other.setNow(START + 20_000);
-  other.setQuote('UP', { bid: 0.83, ask: 0.85 });
+  other.setQuote('UP', { bid: 0.71, ask: 0.72 });
   other.consider();
   assert.equal(other.bot.accounts['5m'].positions.length, 0);
   assert.equal(other.bot.windowTrades[String(START)].entryOrder, null);
   assert.equal(other.bot.windowTrades[String(START)].strategyMode, Bot.STRATEGY.id);
 });
 
-test('new strategy keeps identity but archives and resets once on deployment', async () => {
+test('new strategy archives and resets to $5,000 once on deployment', async () => {
   const { restoreOrResetLedger } = require('../index');
-  const oldStrategyId = 'invented-btc5m-paired-binary-tp-v1';
-  const oldResetRequestId = 'btc5m-paired-binary-reset-20261210-v2';
+  const oldStrategyId = Bot.PREVIOUS_STRATEGY_ID;
+  const oldResetRequestId = 'btc5m-postopen-80-rearm-reset-20261210-v1';
   assert.notEqual(Bot.STRATEGY.id, oldStrategyId);
-  assert.equal(Bot.PREVIOUS_STRATEGY_ID, oldStrategyId);
+  assert.notEqual(Bot.RESET_REQUEST_ID, oldResetRequestId);
   assert.notEqual(Bot.RESET_REQUEST_ID, oldResetRequestId);
   assert.equal(Bot.STARTING_CAPITAL, 5000);
 

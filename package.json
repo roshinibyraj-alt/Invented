@@ -2,7 +2,7 @@
   "name": "invented-btc5m-post-open-threshold-paper-bot",
   "version": "6.0.0",
   "private": true,
-  "description": "BTC 5m paper bot that buys the first side above $0.80, stops at $0.50, and permits one rearm.",
+  "description": "BTC 5m PAPER bot with delayed $0.70-$0.73 market FOK entries, no stop loss, and synthetic take-profit credits.",
   "main": "index.js",
   "scripts": {
     "start": "node index.js",

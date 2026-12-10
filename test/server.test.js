@@ -117,42 +117,31 @@ test('history export requires a bearer token and returns paginated no-cache data
   assert.deepEqual(calls, [{ offset: 100, limit: 10 }]);
 });
 
-test('dashboard serves the first-triggered-side price-recovery paper strategy', async t => {
+test('root and paired routes both serve the current $0.70-$0.73 paper strategy', async t => {
   const server = startServer({ snapshot: () => ({}) }, 0);
   await new Promise(resolve => server.once('listening', resolve));
   t.after(() => new Promise(resolve => server.close(resolve)));
-  const response = await fetch(`http://127.0.0.1:${server.address().port}/`);
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const response = await fetch(base);
   const html = await response.text();
+  const paired = await (await fetch(`${base}/paired`)).text();
   assert.equal(response.status, 200);
-  assert.match(html, /BTC 5-minute paper bot/i);
-  assert.match(html, /three dip levels: \$0\.40.*strictly below.*200-share first trigger at ≥ \$0\.50/i);
-  assert.match(html, /separate 400-share add-on at ≥ \$0\.65/i);
-  assert.match(html, /600 first-stage shares plus up to 1,200 add-on shares/i);
-  assert.match(html, /Both UP and DOWN sides monitor Polymarket asks/i);
-  assert.match(html, /200 shares/i);
-  assert.match(html, /New entries stop at \+3:30/i);
-  assert.match(html, /pending 500 ms checks are cancelled at \+3:30/i);
-  assert.match(html, /already-filled positions remain through official market resolution/i);
-  assert.match(html, /Dips can arm throughout the window; there is no separate 30-second cutoff/i);
-  assert.doesNotMatch(html, /first 30 seconds|Dip detection stops at \+30 seconds/i);
-  assert.match(html, /best ask/i);
-  assert.match(html, /First recovery trigger locks one side/i);
-  assert.match(html, /sweeps remaining visible ask depth/i);
-  assert.match(html, /all-or-none/i);
+  assert.equal(html, paired);
+  assert.match(html, /BTC 5-minute · Market Trigger/i);
+  assert.match(html, /first 60 seconds/i);
+  assert.match(html, /best ask in \$0\.70–\$0\.73/i);
+  assert.match(html, /market FOK/i);
+  assert.match(html, /no price cap/i);
+  assert.match(html, /No stop loss/i);
+  assert.doesNotMatch(html, /0\.80|0\.50|stop.loss trigger|rearm/i);
   assert.match(html, /official market resolution/i);
-  assert.match(html, /Five-minute window results/i);
-  assert.match(html, /Combined net/i);
-  assert.match(html, /Entry time/i);
-  assert.match(html, /5-minute window/i);
-  assert.match(html, /Resolved at/i);
-  assert.doesNotMatch(html, /Binance BTCUSDT|candle gate|doji/i);
   assert.doesNotMatch(html, /wick|strictly below \$0\.50/i);
   assert.match(html, /color-scheme:\s*dark/i);
   assert.match(html, /viewport/);
   assert.match(html, /paper only/i);
   assert.doesNotMatch(html, /Shadow test|SHADOW ONLY|shadowCutoffComparison|triggerPriceShadow/i);
-  assert.ok(html.indexOf('aria-label="Paper account"') < html.indexOf('<h2>Current 5-minute window</h2>'));
-  assert.ok(html.indexOf('<h2>Current 5-minute window</h2>') < html.indexOf('<h2>Open positions</h2>'));
+  assert.ok(html.indexOf('<h2>Equity curve</h2>') < html.indexOf('<h2>Current window</h2>'));
+  assert.ok(html.indexOf('<h2>Current window</h2>') < html.indexOf('<h2>Open positions</h2>'));
 });
 
 test('unknown dashboard paths still return 404', async t => {

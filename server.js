@@ -5,7 +5,6 @@ const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 
-const INDEX_HTML = fs.readFileSync(path.join(__dirname, 'public', 'price-recovery-dashboard.html'));
 const PAIRED_HTML = fs.readFileSync(path.join(__dirname, 'public', 'paired-dashboard.html'));
 function hasValidBearerToken(req, expectedToken) {
   const header = req.headers.authorization || '';
@@ -84,7 +83,7 @@ function startServer(bot, port, options = {}) {
     }
     if (pathname === '/' || pathname === '/index.html') {
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
-      res.end(INDEX_HTML);
+      res.end(PAIRED_HTML);
       return;
     }
     if (pathname === '/paired' || pathname === '/paired-dashboard') {
