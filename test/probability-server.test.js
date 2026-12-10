@@ -3,7 +3,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const vm = require('node:vm');
-const PairedBinaryBot = require('../paired-binary-bot');
+const PostOpenThresholdBot = require('../post-open-threshold-bot');
 const startServer = require('../server');
 
 function quote(side, now, ask, bid) {
@@ -18,41 +18,29 @@ function quote(side, now, ask, bid) {
   };
 }
 
-test('paired dashboard is separate at /paired while the existing root dashboard remains unchanged', async (t) => {
-  let now = 1_800_000_000_000;
-  const targetStart = now + 45_000;
-  const priorMarket = {
-    id: 'prior-market', slug: 'btc-updown-prior', title: 'BTC Up or Down · prior',
-    start: targetStart - 300_000, end: targetStart,
-    tokens: { UP: 'prior-up', DOWN: 'prior-down' },
-    feesEnabled: false, raw: { acceptingOrders: true, closed: false },
-  };
+test('threshold dashboard is separate at /paired and the existing root dashboard stays unchanged', async (t) => {
+  const now = 1_800_000_000_000;
   const market = {
-    id: 'paired-market', slug: 'btc-updown-test', title: 'BTC Up or Down · upcoming',
-    start: targetStart, end: targetStart + 300_000,
+    id: 'threshold-market', slug: 'btc-threshold-test', title: 'BTC Up or Down · threshold',
+    start: now, end: now + 300_000,
     tokens: { UP: 'up-token', DOWN: 'down-token' },
     feesEnabled: false, raw: { acceptingOrders: true, closed: false },
   };
-  const books = {
-    'up-token': { asset_id: 'up-token', timestamp: now, bids: [{ price: .47, size: 300 }], asks: [{ price: .48, size: 300 }] },
-    'down-token': { asset_id: 'down-token', timestamp: now, bids: [{ price: .52, size: 300 }], asks: [{ price: .53, size: 300 }] },
-  };
   const marketData = {
-    async getBtcMarket(start, windowMs) { assert.equal(start, targetStart); assert.equal(windowMs, 300_000); return market; },
-    async getBook(tokenId) { return books[tokenId]; },
+    async getMarket() { return { id: market.id, closed: false }; },
+    resolvedWinner() { return null; },
   };
-  const pairedBot = new PairedBinaryBot({ now: () => now, marketData });
-  pairedBot.records['5m'].market = priorMarket;
-  pairedBot.records['5m'].quotes = {
+  const bot = new PostOpenThresholdBot({ now: () => now, marketData });
+  bot.records['5m'].market = market;
+  bot.records['5m'].quotes = {
     UP: quote('UP', now, 0.48, 0.47),
     DOWN: quote('DOWN', now, 0.53, 0.52),
   };
-  pairedBot.accounts['5m'].initialCapital = 5000;
-  pairedBot.accounts['5m'].cash = 5000;
-  await pairedBot.prepareUpcomingWindow(now);
-  pairedBot.status = 'RUNNING';
+  bot.accounts['5m'].initialCapital = 5000;
+  bot.accounts['5m'].cash = 5000;
+  bot.status = 'RUNNING';
 
-  const server = startServer(pairedBot, 0);
+  const server = startServer(bot, 0);
   await new Promise((resolve) => server.once('listening', resolve));
   t.after(() => new Promise((resolve) => server.close(resolve)));
   const url = `http://127.0.0.1:${server.address().port}`;
@@ -61,29 +49,29 @@ test('paired dashboard is separate at /paired while the existing root dashboard 
   assert.equal(health.status, 200);
   assert.equal((await health.json()).mode, 'PAPER');
   const state = await (await fetch(`${url}/api/state`)).json();
-  assert.equal(state.strategy.id, PairedBinaryBot.STRATEGY.id);
-  assert.equal(state.strategy.sharesPerSide, 200);
-  assert.equal(state.strategy.maxSlippagePerSide, 0.02);
-  assert.equal(state.strategy.maxPricePerLeg, 0.99);
-  assert.equal(state.strategy.preWindowEntryDeadlineMs, 30_000);
-  assert.equal(state.strategy.takeProfitLimitPrice, 0.75);
-  assert.equal(state.account.positions.length, 2);
-  assert.equal(state.upcomingWindow.pairEntryStatus, 'FILLED');
-  assert.equal(state.upcomingWindow.pairEntry.filledBeforeWindowOpen, true);
-  assert.equal(state.windowTrades[String(targetStart)].takeProfitOrders.UP.status, 'NOT_PLACED');
+  assert.equal(state.strategy.id, PostOpenThresholdBot.STRATEGY.id);
+  assert.equal(state.strategy.version, 1);
+  assert.equal(state.strategy.sharesPerEntry, 200);
+  assert.equal(state.strategy.triggerPrice, 0.80);
+  assert.equal(state.strategy.entryLimitPrice, 0.70);
+  assert.equal(state.strategy.stopLossTrigger, 0.50);
+  assert.equal(state.strategy.takeProfitLimitPrice, 0.99);
+  assert.equal(state.strategy.rearmAfterStopLoss, 1);
+  assert.equal(state.account.positions.length, 0);
+  assert.equal(state.currentWindow.postOpenStrategy.phase, 'INITIAL_OBSERVATION');
+  assert.equal(state.upcomingWindow.status, 'NO_PREWINDOW_ENTRY');
 
   const root = await (await fetch(url)).text();
   const separate = await (await fetch(`${url}/paired`)).text();
   assert.match(root, /BTC Two-Step Price-Recovery Ladder · Paper Bot/);
   assert.match(root, /First recovery trigger locks one side/i);
-  assert.match(separate, /BTC Pair Paper Bot/);
-  assert.match(separate, /Upcoming market pre-entry/i);
-  assert.match(separate, /take-profit orders stay unplaced until that window opens/i);
-  assert.match(separate, /After a full take-profit, positive realized net profit after fees is used as a dollar buy on the opposite side/i);
-  assert.match(separate, /Profit-funded add/i);
+  assert.match(separate, /BTC 5-minute · First Cross/);
+  assert.match(separate, /Observe first minute/);
+  assert.match(separate, /One rearm/);
+  assert.match(separate, /synthetic \$1 TP credit is not a real \$0\.99 sale/i);
   assert.match(separate, /color-scheme:\s*dark/i);
   assert.match(separate, /viewport-fit=cover/i);
-  assert.ok(separate.indexOf('Open positions') < separate.indexOf('Recent transactions'));
+  assert.ok(separate.indexOf('Open positions') < separate.indexOf('Recent outcomes'));
 
   const nodes = new Map();
   const node = (id) => {
@@ -98,9 +86,9 @@ test('paired dashboard is separate at /paired while the existing root dashboard 
     Intl,
   }));
   await new Promise((resolve) => setImmediate(resolve));
-  assert.match(node('mode').innerHTML, /PAPER ONLY/);
-  assert.match(node('upAsk').textContent, /\$0\.480/);
-  assert.match(node('downAsk').textContent, /\$0\.530/);
-  assert.match(node('legs').innerHTML, /UP position/);
-  assert.match(node('orders').innerHTML, /0\.750 limit sell/);
+  assert.equal(node('mode').textContent, 'PAPER');
+  assert.match(node('upAsk').textContent, /\$0\.48/);
+  assert.match(node('downAsk').textContent, /\$0\.53/);
+  assert.match(node('positions').innerHTML, /No open positions/);
+  assert.match(node('windowNotice').textContent, /Observing both sides/);
 });

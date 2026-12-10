@@ -5,12 +5,12 @@ const BOX_HISTORY_RESET_REQUEST_ID = 'rotating-boxes-fresh-paper-20261201-v1';
 const BOX_STRATEGY_ID = 'invented-btc5m-rotating-boxes-v12';
 const WickReclaimBot = require('./wick-reclaim-bot');
 const IndependentPriceRecoveryBot = require('./independent-price-recovery-bot');
-const PairedBinaryBot = require('./paired-binary-bot');
+const PostOpenThresholdBot = require('./post-open-threshold-bot');
 const WICK_STRATEGY_ID = WickReclaimBot.STRATEGY.id;
 const WICK_HISTORY_RESET_REQUEST_ID = WickReclaimBot.RESET_REQUEST_ID;
-const PRICE_RECOVERY_STRATEGY_ID = PairedBinaryBot.STRATEGY.id;
-const PRICE_RECOVERY_RESET_REQUEST_ID = PairedBinaryBot.RESET_REQUEST_ID;
-const PREVIOUS_PRICE_RECOVERY_STRATEGY_ID = PairedBinaryBot.PREVIOUS_STRATEGY_ID;
+const PRICE_RECOVERY_STRATEGY_ID = PostOpenThresholdBot.STRATEGY.id;
+const PRICE_RECOVERY_RESET_REQUEST_ID = PostOpenThresholdBot.RESET_REQUEST_ID;
+const PREVIOUS_PRICE_RECOVERY_STRATEGY_ID = PostOpenThresholdBot.PREVIOUS_STRATEGY_ID;
 async function restoreOrResetLedger(bot, savedLedger, strategyId) {
   const savedStrategyId = savedLedger?.snapshot?.strategy?.id || savedLedger?.strategyId;
   if (strategyId === PRICE_RECOVERY_STRATEGY_ID) {
@@ -205,7 +205,7 @@ async function main() {
     return;
   }
 
-  const Bot = PairedBinaryBot;
+  const Bot = PostOpenThresholdBot;
   const startServer = require('./server');
   const fs = require('node:fs');
   const path = require('node:path');
@@ -235,7 +235,7 @@ async function main() {
   bot.start();
   const server = startServer(bot, process.env.PORT || 3000);
 
-  console.log('MODE: PAPER ONLY -- demo capital $5,000. For each BTC 5-minute window, pre-buy 200 UP and 200 DOWN during the 60-to-30-second lead-in; never enter later than 30 seconds before open. Sweep up to $0.02 above each side’s best ask (maximum $0.99 per share); there is no combined-price cap, and fees are charged separately. Activate each $0.75 limit sell only when its window opens. After one side fully takes profit, cancel the opposite take-profit and hold that remaining position for official resolution. No live orders are submitted.');
+  console.log('MODE: PAPER ONLY -- archive the old paper ledger once, reset to $5,000, and preserve this new reset marker thereafter. For each BTC 5-minute window, observe both sides for 60 seconds after open without orders; lock the first side whose best bid rises above $0.80. Buy 200 shares at a $0.70 limit, or immediately sweep asks up to $0.70 with taker fees when already marketable. Use a $0.50 market stop and $0.99 take-profit with the requested synthetic $1.00 paper credit. After a full stop, allow one rearm when either side crosses above $0.80 again. Resting paper maker fills require all 200 shares; actual rebates are not credited without a verified rate. No live orders are submitted.');
 
   let stopping = false;
   const shutdown = async () => {

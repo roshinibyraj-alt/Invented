@@ -23,15 +23,16 @@ function makeStubBot() {
   };
 }
 
-test('paper startup banner matches the paired UP/DOWN strategy and $0.75 take-profit', () => {
+test('paper startup banner matches the post-open threshold and single-rearm strategy', () => {
   const source = fs.readFileSync(require.resolve('../index'), 'utf8');
-  assert.match(source, /buy 200 UP and 200 DOWN/i);
-  assert.match(source, /pre-buy 200 UP and 200 DOWN during the 60-to-30-second lead-in/i);
-  assert.match(source, /sweep up to \$0\.02 above each side’s best ask/i);
-  assert.match(source, /Activate each \$0\.75 limit sell only when its window opens/i);
-  assert.match(source, /After one side fully takes profit, cancel the opposite take-profit/i);
+  assert.match(source, /observe both sides for 60 seconds after open without orders/i);
+  assert.match(source, /first side whose best bid rises above \$0\.80/i);
+  assert.match(source, /200 shares at a \$0\.70 limit/i);
+  assert.match(source, /Use a \$0\.50 market stop/i);
+  assert.match(source, /allow one rearm when either side crosses above \$0\.80 again/i);
+  assert.match(source, /archive the old paper ledger once, reset to \$5,000/i);
   assert.match(source, /No live orders are submitted/i);
-  assert.match(source, /demo capital \$5,000/i);
+  assert.match(source, /reset to \$5,000/i);
   assert.doesNotMatch(source, /price-recovery ladder/i);
 });
 
@@ -238,8 +239,8 @@ test('unfiltered recovery update archives the active v2 ledger and resets to $5,
   assert.equal(saved.historyResetRequestId, Bot.RESET_REQUEST_ID);
 });
 
-test('paired strategy archives the old ladder, clears 41 trades and 2 open positions, and resets once', async () => {
-  const Bot = require('../paired-binary-bot');
+test('post-open strategy archives the old ledger and resets once', async () => {
+  const Bot = require('../post-open-threshold-bot');
   let archived = null;
   let saved = null;
   const store = {
@@ -296,8 +297,8 @@ test('paired strategy archives the old ladder, clears 41 trades and 2 open posit
   assert.equal(archived.accounts['5m'].history.length, 41, 'restart does not archive/reset twice');
 });
 
-test('paired-strategy execution update restores the active ledger and open positions without resetting', async () => {
-  const Bot = require('../paired-binary-bot');
+test('post-open strategy restart restores its current ledger without resetting again', async () => {
+  const Bot = require('../post-open-threshold-bot');
   let archived = 0;
   let flushed = null;
   const position = { id: 'active-down', strategyId: Bot.STRATEGY.id, side: 'DOWN', shares: 200 };
@@ -332,13 +333,13 @@ test('paired-strategy execution update restores the active ledger and open posit
   assert.deepEqual(flushed.accounts['5m'].positions, [position]);
 });
 
-test('approved paired-ledger reset archives current activity once and restarts at $5,000', async () => {
-  const Bot = require('../paired-binary-bot');
-  const previousResetId = 'btc5m-paired-binary-reset-20261210-v1';
-  const position = { id: 'pre-reset-open', strategyId: Bot.STRATEGY.id, side: 'UP', shares: 200 };
-  const trade = { id: 'pre-reset-trade', strategyId: Bot.STRATEGY.id, side: 'DOWN', pnl: -8 };
+test('approved post-open ledger reset archives current activity once and restarts at $5,000', async () => {
+  const Bot = require('../post-open-threshold-bot');
+  const previousResetId = 'btc5m-paired-binary-reset-20261210-v2';
+  const position = { id: 'pre-reset-open', strategyId: Bot.PREVIOUS_STRATEGY_ID, side: 'UP', shares: 200 };
+  const trade = { id: 'pre-reset-trade', strategyId: Bot.PREVIOUS_STRATEGY_ID, side: 'DOWN', pnl: -8 };
   const oldLedger = {
-    strategyId: Bot.STRATEGY.id,
+    strategyId: Bot.PREVIOUS_STRATEGY_ID,
     historyResetRequestId: previousResetId,
     ledgerReset: { requestId: previousResetId, initialCapital: 5000 },
     accounts: { '5m': { initialCapital: 5000, cash: 4400, positions: [position], history: [trade] } },
