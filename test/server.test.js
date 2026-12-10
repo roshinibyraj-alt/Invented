@@ -131,6 +131,8 @@ test('dashboard serves the first-triggered-side price-recovery paper strategy', 
   assert.match(html, /Both UP and DOWN sides monitor Polymarket asks/i);
   assert.match(html, /200 shares/i);
   assert.match(html, /Entries stay open until market resolution/i);
+  assert.match(html, /strictly before \+ ?30|before \+30 s|first 30 seconds/i);
+  assert.match(html, /no 30-second entry cutoff/i);
   assert.match(html, /best ask/i);
   assert.match(html, /First recovery trigger locks one side/i);
   assert.match(html, /sweeps remaining visible ask depth/i);

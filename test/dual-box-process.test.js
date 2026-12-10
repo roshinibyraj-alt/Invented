@@ -30,7 +30,7 @@ test('real process archives the old ledger, resets once, and preserves the reset
   await new Promise(r=>setTimeout(r,50));
  }
  assert.ok(state,'HTTP startup timed out: '+output);
-   assert.equal(state.strategy.id,'invented-btc5m-independent-price-recovery-ladder-v3');
+   assert.equal(state.strategy.id,'invented-btc5m-independent-price-recovery-ladder-v4');
   assert.equal(state.triggerPriceShadow.id,'btc5m-trigger-shadow-050-065-v1');
   assert.equal(state.triggerPriceShadow.mode,'SHADOW_ONLY');
   assert.equal(state.triggerPriceShadow.ordersSubmitted,0);

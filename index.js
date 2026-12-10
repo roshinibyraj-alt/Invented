@@ -26,6 +26,7 @@ async function restoreOrResetLedger(bot, savedLedger, strategyId) {
       'invented-btc5m-wick-reclaim-v1',
       'invented-btc5m-independent-price-recovery-ladder-v1',
       'invented-btc5m-independent-price-recovery-ladder-v2',
+      'invented-btc5m-independent-price-recovery-ladder-v3',
     ].includes(savedStrategyId)) {
       throw new Error('Unexpected ledger identity; refusing to archive or reset a different bot.');
     }

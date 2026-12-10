@@ -597,11 +597,11 @@ test('asks above the $0.99 ceiling cannot make up for insufficient eligible dept
 
 test('entries remain eligible after the former 150-second mark until the window closes', () => {
   const t = setup();
-  let now = t.start + 150_000;
+  let now = t.start + 10_000;
   t.setNow(now);
   t.setQuotes(0.39, 0.70, now);
   t.consider();
-  now += 1_000;
+  now = t.start + 150_000;
   t.setNow(now);
   t.setQuotes(0.55, 0.70, now);
   t.consider();
@@ -645,11 +645,11 @@ test('an upgraded current window clears old cutoff markers and resumes armed run
 
 test('pending entry is cancelled at the 5-minute window end and cannot fill after close', () => {
   const t = setup();
-  let now = t.market.end - 1_000;
+  let now = t.start + 10_000;
   t.setNow(now);
   t.setQuotes(0.39, 0.70, now);
   t.consider();
-  now += 1;
+  now = t.market.end - 1_000;
   t.setNow(now);
   t.setQuotes(0.55, 0.70, now);
   t.consider();
@@ -691,3 +691,72 @@ test('WebSocket book and price-change messages drive arm and recovery states', (
   assert.equal(t.bot.pendingEntries.has(`${t.start}:UP:${RUNGS[0].key}`), true);
 });
 
+
+test('30s dip-detection: dip just before +30s arms and can recover long after +30s', () => {
+  const t = setup();
+  const key = RUNGS[0].key;
+  let now = t.start + 29_999;
+  t.setNow(now);
+  t.setQuotes(0.39, 0.70, now);
+  t.consider();
+  const rung = t.bot.windowState(t.start).sides.UP.rungs[key];
+  assert.equal(rung.armed, true);
+  assert.equal(rung.dipEventAt, now);
+
+  now = t.start + 200_000;
+  t.setNow(now);
+  t.setQuotes(0.55, 0.70, now);
+  t.consider();
+  assert.equal(rung.status, 'PENDING_LATENCY');
+  now += 501;
+  t.setNow(now);
+  t.setQuotes(0.56, 0.70, now);
+  t.consider();
+  assert.equal(rung.status, 'FILLED');
+});
+
+test('30s dip-detection: dip at or after +30s does not arm and cannot trigger', () => {
+  for (const offset of [30_000, 30_001, 120_000]) {
+    const t = setup();
+    const key = RUNGS[0].key;
+    let now = t.start + offset;
+    t.setNow(now);
+    t.setQuotes(0.39, 0.70, now);
+    t.consider();
+    const rung = t.bot.windowState(t.start).sides.UP.rungs[key];
+    assert.equal(rung.armed, false);
+    assert.equal(rung.status, 'DETECTION_CLOSED');
+    assert.match(rung.reason, /Dip detection period ended at \+30s/);
+    now += 1_000;
+    t.setNow(now);
+    t.setQuotes(0.55, 0.70, now);
+    t.consider();
+    assert.equal(t.bot.pendingEntries.size, 0);
+    assert.equal(rung.armed, false);
+  }
+});
+
+test('30s dip-detection: quote event time (not processing time) decides arming; armed rungs stay armed after a later dip-free period', () => {
+  const t = setup();
+  const early = RUNGS[0].key;
+  let now = t.start + 10_000;
+  t.setNow(now);
+  t.setQuotes(0.39, 0.70, now);
+  t.consider();
+  // Late deep dip arms nothing new, but the early-armed rung is unaffected.
+  now = t.start + 45_000;
+  t.setNow(now);
+  t.setQuotes(0.25, 0.70, now);
+  t.consider();
+  const rungs = t.bot.windowState(t.start).sides.UP.rungs;
+  assert.equal(rungs[early].armed, true);
+  assert.equal(rungs[RUNGS[1].key].armed, false);
+  assert.equal(rungs[RUNGS[1].key].status, 'DETECTION_CLOSED');
+  now = t.start + 250_000;
+  t.setNow(now);
+  t.setQuotes(0.55, 0.70, now);
+  t.consider();
+  assert.equal(rungs[early].status, 'PENDING_LATENCY');
+  assert.equal(rungs[RUNGS[1].key].armed, false);
+  assert.equal(t.bot.pendingEntries.has(`${t.start}:UP:${RUNGS[1].key}`), false);
+});

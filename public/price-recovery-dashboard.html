@@ -88,7 +88,7 @@
       <article class="card plan-card">
         <div class="plan-label">Entry</div>
         <div class="plan-main">200-share first entry · 400-share add-on · up to 6 entries/window</div>
-        <p class="plan-detail">Both sides monitor without a BTC candle filter. Each dip below $0.40, $0.30, or $0.20 arms a first 200-share trigger at ≥ $0.55 and a separate 400-share add-on at ≥ $0.70. If all three dips arm, that is 600 first-stage shares plus 1,200 add-on shares. The first side to trigger locks the window; opposite-side entries are blocked. Entries stay open until market resolution.</p>
+        <p class="plan-detail">Both sides monitor without a BTC candle filter. Each dip below $0.40, $0.30, or $0.20 arms a first 200-share trigger at ≥ $0.55 and a separate 400-share add-on at ≥ $0.70. If all three dips arm, that is 600 first-stage shares plus 1,200 add-on shares. The first side to trigger locks the window; opposite-side entries are blocked. Dips only arm a level if they occur in the first 30 seconds of the window (strictly before +30 s); levels armed then may still trigger any time until market close. Entries stay open until market resolution; there is no 30-second entry cutoff.</p>
       </article>
       <article class="card plan-card exit">
         <div class="plan-label">Exit</div>
@@ -137,6 +137,7 @@
       <ul>
         <li>Both UP and DOWN sides monitor Polymarket asks; there is no BTC candle filter. The first recovery trigger locks the window to that side, and opposite-side entries are blocked.</li>
         <li>Each side has three dip levels: $0.40, $0.30, and $0.20. A level arms only when its ask falls strictly below that value. Each armed level has a 200-share first trigger at ≥ $0.55 and a separate 400-share add-on at ≥ $0.70.</li>
+        <li>Dip detection period: a level arms only if its dip event is strictly before window start + 30 seconds. At or after +30 s an unarmed level cannot arm (shown as DETECTION CLOSED). Already-armed levels stay armed and may trigger recovery until market close.</li>
         <li>All eligible dip levels may trigger together. If all three levels are armed, that is 600 first-stage shares plus up to 1,200 add-on shares, for a maximum of 1,800 shares in the window.</li>
         <li>After the 500 ms fresh-book check, each order sweeps remaining visible ask depth at prices up to $0.99 per share. Each rung fills all-or-none only when remaining depth and fee-inclusive cash cover its full 200 or 400 shares; otherwise zero shares fill.</li>
         <li>Entry signals remain eligible throughout the full 5-minute market window. A pending 500 ms book check is cancelled at market close; open positions remain through official market resolution.</li>
@@ -208,8 +209,9 @@
         const low = s.lowestAsk == null ? 'no qualifying dip seen' : `lowest observed ${priceFmt(s.lowestAsk)}`;
         const filled = s.filledShares ? ` · ${Number(s.filledShares).toFixed(2)} shares filled` : '';
         const reason = s.reason || 'Waiting for the dip';
+        const detect = Number(strategy.dipDetectionWindowMs) ? ` · arms only before +${Number(strategy.dipDetectionWindowMs) / 1000}s` : '';
         const stage = r.stage === 'ADD_ON' ? 'add-on' : 'first';
-        return `<div class="rung"><div><div class="name">${stage} · dip &lt; ${priceFmt(r.dipBelow)} → trigger ≥ ${priceFmt(r.triggerAtOrAbove)}</div><div class="desc">${r.shares} shares · ${safe(low)}${safe(filled)}</div></div><div class="state ${cls}">${safe(status.replaceAll('_',' '))}</div><div class="detail">${safe(reason)} · current ask ${priceFmt(quote?.bestAsk)}</div></div>`;
+        return `<div class="rung"><div><div class="name">${stage} · dip &lt; ${priceFmt(r.dipBelow)} → trigger ≥ ${priceFmt(r.triggerAtOrAbove)}</div><div class="desc">${r.shares} shares · ${safe(low)}${safe(filled)}${safe(detect)}</div></div><div class="state ${cls}">${safe(status.replaceAll('_',' '))}</div><div class="detail">${safe(reason)} · current ask ${priceFmt(quote?.bestAsk)}</div></div>`;
       }).join('');
     }
     function renderShadowComparison(shadow) {
@@ -281,7 +283,9 @@
         : 0;
       const maxEntries = Number(state.strategy?.maxEntriesPerWindow) || 6;
       const slotsUsed = (Number(windowState?.entries) || 0) + pendingCount;
-      $('windowEntrySlots').textContent = `${Math.min(slotsUsed, maxEntries)}/${maxEntries} entry slots used${pendingCount ? ` · ${pendingCount} pending` : ''}`;
+      const detectMs = Number(state.strategy?.dipDetectionWindowMs) || 30000;
+      const detectLeft = w ? Math.max(0, Math.ceil((w.start + detectMs - Date.now()) / 1000)) : 0;
+      $('windowEntrySlots').textContent = `${Math.min(slotsUsed, maxEntries)}/${maxEntries} entry slots used${pendingCount ? ` · ${pendingCount} pending` : ''} · dip detection ${detectLeft ? detectLeft + 's left (arms only before +' + detectMs / 1000 + 's)' : 'closed (armed rungs may still recover)'}`;
       const up = w?.quotes?.UP, down = w?.quotes?.DOWN;
       $('upAsk').textContent = priceFmt(up?.bestAsk);
       $('downAsk').textContent = priceFmt(down?.bestAsk);
