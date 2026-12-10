@@ -6,6 +6,7 @@ test('real process archives the old ledger, resets once, and preserves the reset
   const dir=fs.mkdtempSync(path.join(os.tmpdir(),'price-recovery-start-'));
  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
  const file=path.join(dir,'ledger.json');
+  fs.writeFileSync(path.join(dir,'trigger-price-shadow.json'),JSON.stringify({mode:'SHADOW_ONLY',history:[{id:'old-shadow'}]}));
  const now=Date.now(),start=Math.floor(now/300000)*300000-300000;
   const p={id:'legacy-trade-preserved',strategyId:'invented-btc5m-wick-reclaim-opposite-v2',
   side:'UP',windowStart:start,windowEnd:start+300000,timeframe:'5m',
@@ -30,11 +31,10 @@ test('real process archives the old ledger, resets once, and preserves the reset
   await new Promise(r=>setTimeout(r,50));
  }
  assert.ok(state,'HTTP startup timed out: '+output);
-   assert.equal(state.strategy.id,'invented-btc5m-independent-price-recovery-ladder-v4');
-  assert.equal(state.triggerPriceShadow.id,'btc5m-trigger-shadow-050-065-v1');
-  assert.equal(state.triggerPriceShadow.mode,'SHADOW_ONLY');
-  assert.equal(state.triggerPriceShadow.ordersSubmitted,0);
-  assert.ok(fs.existsSync(path.join(dir,'trigger-price-shadow.json')));
+    assert.equal(state.strategy.id,'invented-btc5m-independent-price-recovery-ladder-v5');
+   assert.equal(Object.hasOwn(state,'triggerPriceShadow'),false);
+   assert.equal(Object.hasOwn(state,'shadowCutoffComparison'),false);
+   assert.equal(fs.existsSync(path.join(dir,'trigger-price-shadow.json')),false);
   assert.equal(state.accounts['5m'].cash,5000);assert.equal(state.accounts['5m'].initialCapital,5000);assert.equal(state.accounts['5m'].totalClosed,0);
  assert.equal(state.accounts['5m'].history.length,0);
   assert.equal(state.historyResetRequestId,require('../index').PRICE_RECOVERY_RESET_REQUEST_ID);
@@ -44,8 +44,8 @@ test('real process archives the old ledger, resets once, and preserves the reset
  assert.equal(state.ledgerReset.at,resetAt);
  assert.equal(state.accounts['5m'].positions.length,0);
    assert.equal(state.strategy.maxEntriesPerWindow,6);
-  assert.equal(state.strategy.entryCutoffSeconds,undefined);
-  assert.match(state.strategy.entryRule,/until the 5-minute market window ends/);
+   assert.equal(state.strategy.entryCutoffSeconds,210);
+   assert.match(state.strategy.entryRule,/no new entry may trigger at or after \+3:30/i);
  assert.equal(fs.readdirSync(dir).filter(n=>n.includes('.archive-')).length,1);
  assert.equal(JSON.parse(fs.readFileSync(file)).strategyId,state.strategy.id);
  assert.equal(Object.hasOwn(JSON.parse(fs.readFileSync(file)),'triggerPriceShadow'),false);

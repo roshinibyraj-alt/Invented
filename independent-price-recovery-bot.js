@@ -2,13 +2,16 @@
 
 const { CalibratedBot, quote } = require('./calibrated-bot');
 const defaultMarketData = require('./wick-market-data');
-const { STRATEGY, RUNGS, WINDOW_MS, DIP_DETECTION_WINDOW_MS } = require('./price-recovery-strategy');
+const {
+  STRATEGY, RUNGS, WINDOW_MS, DIP_DETECTION_WINDOW_MS, ENTRY_CUTOFF_MS,
+} = require('./price-recovery-strategy');
 
 const SIDES = ['UP', 'DOWN'];
 const EPSILON = 1e-8;
 const SHARE_SCALE = 1_000_000;
 const SHARE_SCALE_EPSILON = 1e-8;
 const RESET_REQUEST_ID = 'btc5m-independent-price-recovery-reset-20261210-v4';
+const PREVIOUS_STRATEGY_ID = 'invented-btc5m-independent-price-recovery-ladder-v4';
 const STARTING_CAPITAL = 5000;
 const CAPITAL_ADJUSTMENT_ID = 'btc5m-demo-capital-5000-adjustment-20261209-v1';
 const MAX_EVENT_AGE_MS = 5000;
@@ -183,8 +186,6 @@ class IndependentPriceRecoveryBot extends CalibratedBot {
     this.ledgerReset = null;
     this.capitalAdjustment = null;
     this.historyResetRequestId = null;
-    this.shadowComparison = null;
-    this.triggerPriceShadow = null;
     this.tokenRefs = new Map();
     this.streamBooks = Object.fromEntries(SIDES.map((side) => [side, { bids: [], asks: [] }]));
     this.bookSnapshotTokens = new Set();
@@ -222,28 +223,10 @@ class IndependentPriceRecoveryBot extends CalibratedBot {
     const key = String(windowStart);
     if (!this.windowTrades[key]) this.windowTrades[key] = newWindowState(windowStart);
     const state = this.windowTrades[key];
-    if (this.records['5m']?.market?.start === windowStart) {
-      let migrated = false;
-      if (Object.hasOwn(state, 'cutoffAt') || Object.hasOwn(state, 'cutoffReached')
-        || state.status === 'ENTRY_CUTOFF') {
-        delete state.cutoffAt;
-        delete state.cutoffReached;
-        state.status = state.entries ? 'ACTIVE' : 'WATCHING';
-        migrated = true;
-      }
-      for (const side of SIDES) {
-        for (const rungState of Object.values(state.sides?.[side]?.rungs || {})) {
-          if (rungState.status !== 'CANCELLED_AT_CUTOFF' || rungState.fired) continue;
-          rungState.status = rungState.armed ? 'ARMED' : 'WAITING_FOR_DIP';
-          rungState.reason = 'The mid-window cutoff was removed; this rung remains eligible until market close.';
-          migrated = true;
-        }
-      }
-      if (this.restoreWindowSideLock(state, windowStart)) {
-        this.blockOtherSideEntries(this.records['5m'].market, state, state.lockedSide);
-        migrated = true;
-      }
-      if (migrated) this.dirty = true;
+    if (this.records['5m']?.market?.start === windowStart
+      && this.restoreWindowSideLock(state, windowStart)) {
+      this.blockOtherSideEntries(this.records['5m'].market, state, state.lockedSide);
+      this.dirty = true;
     }
     const keys = Object.keys(this.windowTrades).sort((a, b) => Number(a) - Number(b));
     for (const old of keys.slice(0, Math.max(0, keys.length - 40))) {
@@ -353,10 +336,6 @@ class IndependentPriceRecoveryBot extends CalibratedBot {
     return Math.max(0, Number(state?.entries) || 0) + this.pendingEntryCount(windowStart);
   }
 
-  attachTriggerPriceShadow(shadow) {
-    this.triggerPriceShadow = shadow || null;
-  }
-
   freshQuote(record, market, side, now) {
     const q = record?.quotes?.[side];
     return !!q
@@ -397,6 +376,34 @@ class IndependentPriceRecoveryBot extends CalibratedBot {
     }
   }
 
+  applyEntryCutoff(record, market, state, now) {
+    if (state.cutoffReached) return;
+    const cutoffAt = market.start + ENTRY_CUTOFF_MS;
+    for (const [key, pending] of [...this.pendingEntries.entries()]) {
+      if (pending.windowStart !== market.start) continue;
+      this.pendingEntries.delete(key);
+      const rungState = state.sides?.[pending.side]?.rungs?.[pending.rungKey];
+      if (rungState && !rungState.fired) {
+        rungState.status = 'CANCELLED_AT_CUTOFF';
+        rungState.reason = 'The +3:30 entry cutoff cancelled this pending 500 ms book check; no shares filled.';
+      }
+    }
+    for (const side of SIDES) {
+      for (const rungState of Object.values(state.sides?.[side]?.rungs || {})) {
+        if (rungState.fired || rungState.status !== 'ARMED') continue;
+        rungState.status = 'CANCELLED_AT_CUTOFF';
+        rungState.reason = 'The +3:30 entry cutoff passed; this armed rung cannot open a position in this window.';
+      }
+    }
+    state.cutoffAt = cutoffAt;
+    state.cutoffReached = true;
+    this.setDecision(record, state, 'ENTRY_CUTOFF',
+      'The +3:30 entry cutoff passed. No new entries or pending book checks remain; filled paper positions stay open for official market resolution.',
+      { cutoffAt, entries: state.entries, pendingCancelled: true });
+    state.status = 'ENTRY_CUTOFF';
+    this.dirty = true;
+  }
+
   consider(timeframe, now) {
     this.sweepDepthByQuote.clear();
     this.expirePendingEntries(now);
@@ -412,18 +419,15 @@ class IndependentPriceRecoveryBot extends CalibratedBot {
     }
 
     const state = this.windowState(market.start);
-    if (this.triggerPriceShadow) {
-      try {
-        this.triggerPriceShadow.consider(record, market, now);
-      } catch (error) {
-        this.triggerPriceShadow.disable(error);
-      }
-    }
     if (now >= market.end) {
       this.setDecision(record, state, 'WINDOW_END',
         'The 5-minute market has ended. Pending entries are cancelled; open positions remain for official resolution.',
         { windowEnd: market.end, entries: state.entries });
       state.status = 'WINDOW_ENDED';
+      return;
+    }
+    if (now >= market.start + ENTRY_CUTOFF_MS) {
+      this.applyEntryCutoff(record, market, state, now);
       return;
     }
 
@@ -875,8 +879,9 @@ class IndependentPriceRecoveryBot extends CalibratedBot {
     const history = this.accounts['5m'].history;
     const before = new Set(history.map((position) => position.id));
     await super.settle(now);
+    const compatibleStrategyIds = new Set([STRATEGY.id, PREVIOUS_STRATEGY_ID]);
     const newlyResolved = history.filter((position) => !before.has(position.id)
-      && position.strategyId === STRATEGY.id);
+      && compatibleStrategyIds.has(position.strategyId));
     for (const position of newlyResolved) {
       const state = this.windowTrades[String(position.windowStart)];
       if (state) {
@@ -885,13 +890,6 @@ class IndependentPriceRecoveryBot extends CalibratedBot {
           state.status = 'RESOLVED';
         }
         this.dirty = true;
-      }
-    }
-    if (this.triggerPriceShadow) {
-      try {
-        await this.triggerPriceShadow.settle(now, this.data, this.accounts['5m']);
-      } catch (error) {
-        this.triggerPriceShadow.disable(error);
       }
     }
   }
@@ -905,7 +903,6 @@ class IndependentPriceRecoveryBot extends CalibratedBot {
     this.windowTrades = {};
     this.pendingEntries.clear();
     this.capitalAdjustment = null;
-    this.shadowComparison = null;
     this.historyResetRequestId = requestId;
     this.ledgerReset = {
       requestId,
@@ -949,29 +946,15 @@ class IndependentPriceRecoveryBot extends CalibratedBot {
     return true;
   }
 
-  initializeShadowComparison() {
-    if (Number.isFinite(Number(this.shadowComparison?.startedAt))
-      && Number(this.shadowComparison?.cutoffSeconds) === 210) return false;
-    const now = this.now();
-    this.shadowComparison = {
-      id: 'btc5m-cutoff-shadow-210s-v1',
-      mode: 'SHADOW_ONLY',
-      cutoffSeconds: 210,
-      startedAt: Math.ceil(now / WINDOW_MS) * WINDOW_MS,
-      activatedAt: now,
-    };
-    this.dirty = true;
-    return true;
-  }
-
   restoreLedger(saved) {
-    if (saved?.strategyId !== STRATEGY.id || !saved.accounts?.['5m']) {
+    const compatibleStrategyIds = new Set([STRATEGY.id, PREVIOUS_STRATEGY_ID]);
+    if (!compatibleStrategyIds.has(saved?.strategyId) || !saved.accounts?.['5m']) {
       throw new Error('Wrong paper ledger for the independent price-recovery strategy');
     }
     const account = saved.accounts['5m'];
     if (!Number.isFinite(account.cash) || !Array.isArray(account.positions) || !Array.isArray(account.history)
-      || account.positions.some((position) => position.strategyId !== STRATEGY.id)
-      || account.history.some((position) => position.strategyId !== STRATEGY.id)) {
+      || account.positions.some((position) => !compatibleStrategyIds.has(position.strategyId))
+      || account.history.some((position) => !compatibleStrategyIds.has(position.strategyId))) {
       throw new Error('Invalid or mixed price-recovery paper ledger');
     }
     this.accounts = saved.accounts;
@@ -979,7 +962,6 @@ class IndependentPriceRecoveryBot extends CalibratedBot {
     this.windowTrades = saved.windowTrades || {};
     this.ledgerReset = saved.ledgerReset || null;
     this.capitalAdjustment = saved.capitalAdjustment || null;
-    this.shadowComparison = saved.shadowComparison || null;
     this.historyResetRequestId = saved.historyResetRequestId || null;
     this.pendingEntries.clear();
     for (const state of Object.values(this.windowTrades)) {
@@ -1004,7 +986,6 @@ class IndependentPriceRecoveryBot extends CalibratedBot {
       windowTrades: this.windowTrades,
       ledgerReset: this.ledgerReset,
       capitalAdjustment: this.capitalAdjustment,
-      shadowComparison: this.shadowComparison,
       historyResetRequestId: this.historyResetRequestId,
       savedAt: this.now(),
     });
@@ -1124,71 +1105,6 @@ class IndependentPriceRecoveryBot extends CalibratedBot {
     };
   }
 
-  buildShadowCutoffComparison(now) {
-    const config = this.shadowComparison;
-    const cutoffSeconds = 210;
-    if (!Number.isFinite(Number(config?.startedAt))) {
-      return {
-        id: 'btc5m-cutoff-shadow-210s-v1',
-        mode: 'SHADOW_ONLY',
-        status: 'NOT_INITIALIZED',
-        cutoffSeconds,
-        startedAt: null,
-        activeStrategyChanged: false,
-      };
-    }
-
-    const startedAt = Number(config.startedAt);
-    const account = this.accounts['5m'];
-    const history = account.history.filter((position) => Number(position.openedAt) >= startedAt
-      && position.status === 'RESOLVED' && Number.isFinite(Number(position.pnl)));
-    const openPositions = account.positions.filter((position) => Number(position.openedAt) >= startedAt);
-    const actualRows = [...history, ...openPositions];
-    const isShadowEligible = (position) => Number(position.openedAt) - Number(position.windowStart)
-      < cutoffSeconds * 1000;
-    const shadowHistory = history.filter(isShadowEligible);
-    const shadowOpenPositions = openPositions.filter(isShadowEligible);
-    const lateRows = actualRows.filter((position) => !isShadowEligible(position));
-    const lateHistory = history.filter((position) => !isShadowEligible(position));
-    const closedWindowCount = (rows) => new Set(rows.map((position) => position.windowStart)).size;
-    const sumPnl = (rows) => rows.reduce((sum, position) => sum + Number(position.pnl), 0);
-    const shadowWindowStarts = new Set([...shadowHistory, ...shadowOpenPositions]
-      .map((position) => position.windowStart));
-    const actualWindowStarts = new Set(actualRows.map((position) => position.windowStart));
-
-    return {
-      id: config.id || 'btc5m-cutoff-shadow-210s-v1',
-      mode: 'SHADOW_ONLY',
-      status: now < startedAt ? 'SCHEDULED' : 'TRACKING',
-      cutoffSeconds,
-      startedAt,
-      activatedAt: Number(config.activatedAt) || startedAt,
-      activeStrategyChanged: false,
-      basis: 'Recorded fill/open time; net P&L includes recorded fees.',
-      actual: {
-        fills: actualRows.length,
-        resolved: history.length,
-        open: openPositions.length,
-        resolvedWindows: closedWindowCount(history),
-        realizedNetPnl: sumPnl(history),
-      },
-      shadow: {
-        eligibleFills: shadowHistory.length + shadowOpenPositions.length,
-        resolved: shadowHistory.length,
-        open: shadowOpenPositions.length,
-        resolvedWindows: closedWindowCount(shadowHistory),
-        realizedNetPnl: sumPnl(shadowHistory),
-      },
-      lateFills: lateRows.length,
-      lateResolved: lateHistory.length,
-      lateRealizedNetPnl: sumPnl(lateHistory),
-      windowsObserved: actualWindowStarts.size,
-      windowsWithShadowFills: shadowWindowStarts.size,
-      windowsWithoutShadowFills: [...actualWindowStarts].filter((start) => !shadowWindowStarts.has(start)).length,
-      updatedAt: now,
-    };
-  }
-
   snapshot() {
     const now = this.now();
     const account = this.account('5m', now);
@@ -1202,7 +1118,10 @@ class IndependentPriceRecoveryBot extends CalibratedBot {
       title: market.title,
       secondsElapsed: Math.max(0, Math.floor((now - market.start) / 1000)),
       secondsRemaining: Math.max(0, Math.ceil((market.end - now) / 1000)),
-      entriesOpen: now >= market.start && now < market.end,
+      entryCutoffAt: market.start + ENTRY_CUTOFF_MS,
+      secondsUntilEntryCutoff: Math.max(0, Math.ceil((market.start + ENTRY_CUTOFF_MS - now) / 1000)),
+      entryCutoffReached: now >= market.start + ENTRY_CUTOFF_MS || !!state?.cutoffReached,
+      entriesOpen: now >= market.start && now < market.start + ENTRY_CUTOFF_MS && now < market.end,
       quotes: Object.fromEntries(SIDES.map((side) => {
         const q = record.quotes?.[side];
         return [side, q ? {
@@ -1228,10 +1147,6 @@ class IndependentPriceRecoveryBot extends CalibratedBot {
       currentWindow,
       pendingEntries: [...this.pendingEntries.values()],
       windowTrades: this.windowTrades,
-      shadowCutoffComparison: this.buildShadowCutoffComparison(now),
-      triggerPriceShadow: this.triggerPriceShadow
-        ? this.triggerPriceShadow.snapshot(this.accounts['5m'], now)
-        : null,
       websocket: this.websocket,
       ledgerReset: this.ledgerReset,
       capitalAdjustment: this.capitalAdjustment,
@@ -1249,6 +1164,7 @@ class IndependentPriceRecoveryBot extends CalibratedBot {
 IndependentPriceRecoveryBot.STRATEGY = STRATEGY;
 IndependentPriceRecoveryBot.RUNGS = RUNGS;
 IndependentPriceRecoveryBot.RESET_REQUEST_ID = RESET_REQUEST_ID;
+IndependentPriceRecoveryBot.PREVIOUS_STRATEGY_ID = PREVIOUS_STRATEGY_ID;
 IndependentPriceRecoveryBot.STARTING_CAPITAL = STARTING_CAPITAL;
 IndependentPriceRecoveryBot.CAPITAL_ADJUSTMENT_ID = CAPITAL_ADJUSTMENT_ID;
 IndependentPriceRecoveryBot.normalizeTimestamp = normalizeTimestamp;

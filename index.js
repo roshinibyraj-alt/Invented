@@ -5,12 +5,11 @@ const BOX_HISTORY_RESET_REQUEST_ID = 'rotating-boxes-fresh-paper-20261201-v1';
 const BOX_STRATEGY_ID = 'invented-btc5m-rotating-boxes-v12';
 const WickReclaimBot = require('./wick-reclaim-bot');
 const IndependentPriceRecoveryBot = require('./independent-price-recovery-bot');
-const TriggerPriceShadow = require('./trigger-price-shadow');
-const TriggerPriceShadowStore = require('./trigger-price-shadow-store');
 const WICK_STRATEGY_ID = WickReclaimBot.STRATEGY.id;
 const WICK_HISTORY_RESET_REQUEST_ID = WickReclaimBot.RESET_REQUEST_ID;
 const PRICE_RECOVERY_STRATEGY_ID = IndependentPriceRecoveryBot.STRATEGY.id;
 const PRICE_RECOVERY_RESET_REQUEST_ID = IndependentPriceRecoveryBot.RESET_REQUEST_ID;
+const PREVIOUS_PRICE_RECOVERY_STRATEGY_ID = IndependentPriceRecoveryBot.PREVIOUS_STRATEGY_ID;
 async function restoreOrResetLedger(bot, savedLedger, strategyId) {
   const savedStrategyId = savedLedger?.snapshot?.strategy?.id || savedLedger?.strategyId;
   if (strategyId === PRICE_RECOVERY_STRATEGY_ID) {
@@ -19,6 +18,12 @@ async function restoreOrResetLedger(bot, savedLedger, strategyId) {
       bot.restoreLedger(savedLedger);
       await bot.flushLedger();
       return 'restored';
+    }
+    if (savedLedger && savedStrategyId === PREVIOUS_PRICE_RECOVERY_STRATEGY_ID) {
+      bot.restoreLedger({ ...savedLedger, strategyId });
+      bot.log('Activated the +3:30 entry cutoff while preserving the existing paper ledger and positions.');
+      await bot.flushLedger();
+      return 'migrated';
     }
     if (savedLedger && ![
       strategyId,
@@ -174,11 +179,18 @@ async function main() {
   const PaperLedgerStore = require('./paper-ledger-store');
   const ledgerPath = process.env.PAPER_LEDGER_PATH || null;
   const ledgerStore = ledgerPath ? new PaperLedgerStore(ledgerPath) : null;
-  const triggerShadowStore = ledgerStore
-    ? new TriggerPriceShadowStore(path.join(path.dirname(ledgerStore.filePath), 'trigger-price-shadow.json'))
-    : null;
   if (ledgerPath && !fs.existsSync(path.dirname(ledgerStore.filePath))) {
     throw new Error(`Paper-history storage is not mounted at ${path.dirname(ledgerStore.filePath)}.`);
+  }
+  if (ledgerStore) {
+    const shadowHistoryFile = path.join(path.dirname(ledgerStore.filePath), 'trigger-price-shadow.json');
+    const hadShadowHistory = fs.existsSync(shadowHistoryFile);
+    fs.rmSync(shadowHistoryFile, { force: true });
+    if (hadShadowHistory) {
+      console.log('Removed the separate trigger-price shadow history; active paper ledger preserved.');
+    } else {
+      console.log('No separate trigger-price shadow history file exists; active paper ledger preserved.');
+    }
   }
   const bot = new Bot({ ledgerStore });
   const savedLedger = ledgerStore?.load() || PaperLedgerStore.decodeBootstrap(process.env.PAPER_LEDGER_BOOTSTRAP);
@@ -186,27 +198,11 @@ async function main() {
   if (typeof bot.ensureStartingCapital === 'function') {
     bot.ensureStartingCapital(Bot.STARTING_CAPITAL);
   }
-  const triggerPriceShadow = new TriggerPriceShadow({
-    now: bot.now,
-    planPurchase: Bot.planAllOrNonePurchase,
-    freshQuote: bot.freshQuote.bind(bot),
-    feesForMarket: Bot.validFeeSchedule,
-    store: triggerShadowStore,
-    startingCapital: Bot.STARTING_CAPITAL,
-  });
-  bot.attachTriggerPriceShadow(triggerPriceShadow);
-  try {
-    await triggerPriceShadow.initialize(triggerShadowStore?.load() || null);
-  } catch (error) {
-    triggerPriceShadow.state.status = 'ERROR';
-    triggerPriceShadow.state.error = error.message;
-  }
-  bot.initializeShadowComparison();
   await bot.flushLedger();
   bot.start();
   const server = startServer(bot, process.env.PORT || 3000);
 
-  console.log('MODE: PAPER ONLY -- demo capital $5,000. Both UP and DOWN monitor Polymarket asks without a BTC candle filter. The first recovery trigger locks the window to its side and blocks the opposite side. Each dip below $0.40/$0.30/$0.20 arms a 200-share first trigger at >= $0.50 and a separate 400-share add-on at >= $0.65. All armed triggers may fire together, up to six entries totaling 1,800 shares per window. Entries remain eligible until window close; fills use 500 ms latency, shared fresh visible ask depth, the $0.99 maximum ask, exact all-or-none sizing, official fees, and cash limits. Positions hold to resolution. A separate 200/$0.50 and 400/$0.65 shadow-only comparator (now matching the active thresholds) tracks 100 filled windows in its own file; it sends no orders and does not change the active strategy or account ledger.');
+  console.log('MODE: PAPER ONLY -- demo capital $5,000. Dip levels arm only during the first 30 seconds; new entries and pending 500 ms checks stop at +3:30. Filled positions stay open through official resolution. Both UP and DOWN monitor Polymarket asks; the first recovery trigger locks that side. $0.40/$0.30/$0.20 dips arm 200-share entries at $0.50 and 400-share add-ons at $0.65, up to six entries / 1,800 shares. Fills use fresh visible ask depth, all-or-none sizing, fees, cash limits, and a $0.99 ceiling. No shadow strategies are running.');
 
   let stopping = false;
   const shutdown = async () => {
@@ -216,7 +212,6 @@ async function main() {
     const forcedExit = setTimeout(() => process.exit(1), 10_000);
     forcedExit.unref?.();
     await bot.flushLedger();
-    await triggerPriceShadow.flush();
     server.close(() => {
       clearTimeout(forcedExit);
       process.exit(0);

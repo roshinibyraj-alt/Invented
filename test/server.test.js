@@ -124,15 +124,16 @@ test('dashboard serves the first-triggered-side price-recovery paper strategy', 
   const response = await fetch(`http://127.0.0.1:${server.address().port}/`);
   const html = await response.text();
   assert.equal(response.status, 200);
-  assert.match(html, /Two-step first-triggered-side recovery ladder/i);
-  assert.match(html, /dip below \$0\.40.*first 200-share trigger at ≥ \$0\.50/i);
+  assert.match(html, /BTC 5-minute paper bot/i);
+  assert.match(html, /three dip levels: \$0\.40.*strictly below.*200-share first trigger at ≥ \$0\.50/i);
   assert.match(html, /separate 400-share add-on at ≥ \$0\.65/i);
-  assert.match(html, /600 first-stage shares plus 1,200 add-on shares/i);
+  assert.match(html, /600 first-stage shares plus up to 1,200 add-on shares/i);
   assert.match(html, /Both UP and DOWN sides monitor Polymarket asks/i);
   assert.match(html, /200 shares/i);
-  assert.match(html, /Entries stay open until market resolution/i);
-  assert.match(html, /strictly before \+ ?30|before \+30 s|first 30 seconds/i);
-  assert.match(html, /no 30-second entry cutoff/i);
+  assert.match(html, /New entries stop at \+3:30/i);
+  assert.match(html, /pending 500 ms checks are cancelled at \+3:30/i);
+  assert.match(html, /already-filled positions remain through official market resolution/i);
+  assert.match(html, /dip detection stops at \+30 seconds/i);
   assert.match(html, /best ask/i);
   assert.match(html, /First recovery trigger locks one side/i);
   assert.match(html, /sweeps remaining visible ask depth/i);
@@ -148,10 +149,9 @@ test('dashboard serves the first-triggered-side price-recovery paper strategy', 
   assert.match(html, /color-scheme:\s*dark/i);
   assert.match(html, /viewport/);
   assert.match(html, /paper only/i);
-  assert.match(html, /Shadow test · 3:30 entry cutoff/i);
-  assert.match(html, /SHADOW ONLY/);
-  assert.ok(html.indexOf('<h2>Equity curve</h2>') < html.indexOf('<h2>Shadow test · 3:30 entry cutoff</h2>'));
-  assert.ok(html.indexOf('<h2>Shadow test · 3:30 entry cutoff</h2>') < html.indexOf('<h2>Open positions</h2>'));
+  assert.doesNotMatch(html, /Shadow test|SHADOW ONLY|shadowCutoffComparison|triggerPriceShadow/i);
+  assert.ok(html.indexOf('aria-label="Paper account"') < html.indexOf('<h2>Current 5-minute window</h2>'));
+  assert.ok(html.indexOf('<h2>Current 5-minute window</h2>') < html.indexOf('<h2>Open positions</h2>'));
 });
 
 test('unknown dashboard paths still return 404', async t => {

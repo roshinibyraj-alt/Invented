@@ -25,15 +25,15 @@ function makeStubBot() {
 
 test('paper startup banner matches unfiltered two-stage entries and the $0.99 ask ceiling', () => {
   const source = fs.readFileSync(require.resolve('../index'), 'utf8');
-  assert.match(source, /both UP and DOWN monitor Polymarket asks without a BTC candle filter/i);
-  assert.match(source, /first recovery trigger locks the window/);
-  assert.match(source, /200-share first trigger at >=\s*\$0\.50 and a separate 400-share add-on at >=\s*\$0\.65/i);
-  assert.match(source, /up to six entries totaling 1,800 shares per window/i);
-  assert.match(source, /shared fresh visible ask depth/i);
+  assert.match(source, /Both UP and DOWN monitor Polymarket asks; the first recovery trigger locks that side/i);
+  assert.match(source, /first recovery trigger locks that side/);
+  assert.match(source, /200-share entries at \$0\.50 and 400-share add-ons at \$0\.65/i);
+  assert.match(source, /up to six entries \/ 1,800 shares/i);
+  assert.match(source, /fresh visible ask depth/i);
   assert.doesNotMatch(source, /Binance BTCUSDT closed 5-minute candle gates entries/i);
   assert.match(source, /demo capital \$5,000/i);
-  assert.match(source, /Entries remain eligible until window close/);
-  assert.match(source, /\$0\.99 maximum ask/);
+  assert.match(source, /new entries and pending 500 ms checks stop at \+3:30/);
+  assert.match(source, /a \$0\.99 ceiling/i);
   assert.doesNotMatch(source, /No new fills at or after 150 seconds/);
 });
 
@@ -234,9 +234,9 @@ test('capital increase tops the active $1,500 ledger to $5,000 once without clea
   assert.equal(restarted.accounts['5m'].history.length, 1);
 });
 
-test('v4 deployment archives the open v3 ledger and resets once, preserving archive/reset marker', async () => {
+test('v5 deployment archives the open v3 ledger and resets once, preserving archive/reset marker', async () => {
   const Bot = require('../independent-price-recovery-bot');
-  assert.match(Bot.STRATEGY.id, /ladder-v4$/);
+  assert.match(Bot.STRATEGY.id, /ladder-v5$/);
   assert.match(Bot.RESET_REQUEST_ID, /v4$/);
   let archived = null;
   let saved = null;
@@ -275,4 +275,49 @@ test('v4 deployment archives the open v3 ledger and resets once, preserving arch
   assert.equal(await restoreOrResetLedger(again, saved, Bot.STRATEGY.id), 'restored');
   assert.equal(again.ledgerReset.archiveFile, 'v3.archive.json');
   assert.equal(again.historyResetRequestId, Bot.RESET_REQUEST_ID);
+});
+
+test('v5 migration preserves the active v4 ledger, reset marker and open positions without archiving', async () => {
+  const Bot = require('../independent-price-recovery-bot');
+  const previousId = Bot.PREVIOUS_STRATEGY_ID;
+  let archived = 0;
+  let saved = null;
+  const store = {
+    async archive() { archived += 1; throw new Error('v4 ledger must not be archived'); },
+    async save(ledger) { saved = structuredClone(ledger); },
+  };
+  const position = {
+    id: 'v4-open-position', strategyId: previousId, windowStart: 1_799_999_700_000,
+    windowEnd: 1_800_000_000_000, status: 'OPEN', side: 'UP',
+  };
+  const history = {
+    id: 'v4-closed-position', strategyId: previousId, windowStart: 1_799_999_400_000,
+    windowEnd: 1_799_999_700_000, status: 'RESOLVED', pnl: 12,
+  };
+  const ledger = {
+    strategyId: previousId,
+    historyResetRequestId: Bot.RESET_REQUEST_ID,
+    ledgerReset: { requestId: Bot.RESET_REQUEST_ID, toStrategyId: previousId, initialCapital: 5000 },
+    shadowComparison: { id: 'obsolete-shadow-metadata' },
+    accounts: { '5m': {
+      initialCapital: 5000, cash: 4700, positions: [position], history: [history],
+      equityCurve: [{ at: 1_800_000_000_000, equity: 4920 }],
+    } },
+    events: [{ at: 1_800_000_000_000, message: 'kept event' }],
+    windowTrades: { '1': { entries: 1 } },
+  };
+  const bot = new Bot({ now: () => 1_800_000_000_100, marketData: {} });
+  bot.ledgerStore = store;
+  assert.equal(await restoreOrResetLedger(bot, ledger, Bot.STRATEGY.id), 'migrated');
+  assert.equal(archived, 0);
+  assert.equal(bot.accounts['5m'].cash, 4700);
+  assert.deepEqual(bot.accounts['5m'].positions, [position]);
+  assert.deepEqual(bot.accounts['5m'].history, [history]);
+  assert.deepEqual(bot.accounts['5m'].equityCurve, ledger.accounts['5m'].equityCurve);
+  assert.deepEqual(bot.events, ledger.events);
+  assert.deepEqual(bot.windowTrades, ledger.windowTrades);
+  assert.equal(bot.historyResetRequestId, Bot.RESET_REQUEST_ID);
+  assert.equal(bot.ledgerReset.toStrategyId, previousId);
+  assert.equal(saved.strategyId, Bot.STRATEGY.id);
+  assert.equal(Object.hasOwn(saved, 'shadowComparison'), false);
 });
