@@ -10,6 +10,7 @@ The service runs a paper-only BTC 5-minute strategy. It does not sign or submit 
 - Each entry is an all-or-none paper taker sweep of **100 shares** using fresh visible asks and the market fee schedule. The bot allows at most **five successful buys per five-minute window**, with at least **15 seconds** between successful buys. Available cash and visible depth can prevent an entry.
 - There is no take-profit, stop-loss, flip, or recovery entry. Open shares remain until official market resolution and settle at $1 or $0 per share.
 - The previous paper ledger is archived. The active ledger is reset to **$5,000**, with no positions or trade history, and a persistent reset marker prevents subsequent restarts from resetting it again.
+- The model-based value gate uses Polymarket PolyBolt's authenticated Chainlink price stream. Add `POLYMARKET_CLOB_API_KEY`, `POLYMARKET_CLOB_SECRET`, `POLYMARKET_CLOB_PASSPHRASE`, and `POLYMARKET_CHAINLINK_API_KEY` to the Railway service variables to enable it. Do not paste credentials into chat. Until all four are present and the Chainlink stream is fresh, the model stays in `WAITING`; the independent below-$0.50 entry rule remains active.
 
 The dashboard shows the current 15-minute candle, selected direction, model values and entry checks, five-minute window buy count, paper positions, outcomes, and equity curve. It labels the model as experimental; the strategy is not evidence of profitability.
 
@@ -23,6 +24,8 @@ npm start
 ```
 
 Set `PAPER_LEDGER_PATH` to persistent storage (Railway volume mounted at `/data`). `PORT` defaults to 3000. Setting `LIVE_TRADING=true` refuses startup. Dashboard `/`; state `/api/state`; health `/api/healthz`.
+
+The live Chainlink price feed uses Polymarket's authenticated [PolyBolt channel](https://docs.polymarket.com/migrate/rtds-to-polybolt). Its CLOB API credentials and Chainlink Data Streams key belong in Railway's secret variables, never in source control or chat.
 
 ## Protected full-history export
 

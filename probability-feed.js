@@ -2,12 +2,25 @@
 const { probabilityModel } = require('./probability-model');
 
 class ProbabilityFeed {
-  constructor({ now = Date.now, fetchImpl = globalThis.fetch, WebSocketImpl = globalThis.WebSocket } = {}) {
+  constructor({
+    now = Date.now,
+    fetchImpl = globalThis.fetch,
+    WebSocketImpl = globalThis.WebSocket,
+    apiKey = process.env.POLYMARKET_CLOB_API_KEY,
+    secret = process.env.POLYMARKET_CLOB_SECRET,
+    passphrase = process.env.POLYMARKET_CLOB_PASSPHRASE,
+    chainlinkApiKey = process.env.POLYMARKET_CHAINLINK_API_KEY,
+  } = {}) {
     this.now = now; this.fetch = fetchImpl; this.WebSocket = WebSocketImpl;
+    this.credentials = { apiKey, secret, passphrase, chainlinkApiKey };
+    this.hasCredentials = Object.values(this.credentials).every(value => typeof value === 'string' && value.length > 0);
     this.binance = []; this.chainlink = []; this.reference = null;
     this.socket = null; this.closed = true; this.nextHistory = 0; this.nextReference = 0;
     this.historyError = null; this.referenceError = null; this.socketError = null;
     this.socketStatus = 'WAITING';
+    this.authenticated = false; this.subscribed = false;
+    this.authRid = 'btc-price-auth'; this.subscribeRid = 'btc-price-subscribe';
+    this.lastMessageAt = null;
   }
   async json(url) {
     const r = await this.fetch(url, { signal: AbortSignal.timeout(8000), headers: { 'Accept': 'application/json' } });
@@ -16,46 +29,110 @@ class ProbabilityFeed {
   }
   ingest(message) {
     const p = message?.payload;
-    if (!p || p.symbol !== 'btc/usd' || !['crypto_prices_chainlink', 'crypto_prices'].includes(message.topic)
-      || (message.topic === 'crypto_prices' && message.type !== 'subscribe')) return;
+    const polyBolt = message?.channel === 'price.crypto';
+    const legacy = ['crypto_prices_chainlink', 'crypto_prices'].includes(message?.topic);
+    if (!p || (!polyBolt && !legacy)) return;
+    const symbol = String(p.symbol || '').toLowerCase();
+    const source = String(p.source || '').toLowerCase();
+    if ((symbol && !['btcusd', 'btc/usd'].includes(symbol))
+      || (polyBolt && source !== 'chainlink')
+      || (legacy && symbol !== 'btc/usd')
+      || (legacy && message.topic === 'crypto_prices' && message.type !== 'subscribe')) return;
     const points = Array.isArray(p.data) ? p.data : [p];
     const map = new Map(this.chainlink.map(x => [x.at, x]));
     for (const row of points) {
-      const at = Number(row.timestamp), price = Number(row.value);
+      let at = Number(row.timestamp ?? message.ts ?? message.timestamp);
+      if (at > 0 && at < 1e12) at *= 1000;
+      const price = Number(row.full_accuracy_value ?? row.value);
       if (Number.isFinite(at) && at <= this.now() && at >= this.now() - 900000
         && Number.isFinite(price) && price > 0) map.set(at, { at, price });
     }
     this.chainlink = [...map.values()].filter(x => x.at >= this.now() - 900000).sort((a, b) => a.at - b.at);
-    if (this.chainlink.length) this.socketError = null;
+    if (this.chainlink.length) {
+      this.socketError = null;
+      this.socketStatus = 'READY';
+    }
   }
-  start() { this.closed = false; this.connect(); }
+  start() {
+    this.closed = false;
+    if (!this.hasCredentials) {
+      this.socketStatus = 'AUTH_REQUIRED';
+      this.socketError = 'PolyBolt requires Polymarket CLOB API credentials and a Chainlink Data Streams API key in Railway.';
+      return;
+    }
+    this.connect();
+  }
   connect() {
     if (this.closed) return;
     this.socketStatus = 'CONNECTING';
     let ws;
-    try { ws = this.socket = new this.WebSocket('wss://ws-live-data.polymarket.com'); }
+    try { ws = this.socket = new this.WebSocket('wss://ws-live-v2.polymarket.com/ws'); }
     catch (e) { this.socketError = e.message; this.retry(); return; }
     const heartbeat = () => {
-      if (ws.readyState === 1) ws.send('PING');
-      if (this.now() - (this.chainlink.at(-1)?.at || 0) > 20000) ws.close();
+      if (ws.readyState === 1 && this.now() - (this.lastMessageAt || this.connectedAt || this.now()) > 20000) ws.close();
     };
     ws.addEventListener('open', () => {
       if (this.closed || ws !== this.socket) return;
       this.socketStatus = 'CONNECTED';
-      ws.send(JSON.stringify({ action: 'subscribe', subscriptions: [
-        { topic: 'crypto_prices_chainlink', type: '*', filters: JSON.stringify({ symbol: 'btc/usd' }) },
-      ] }));
+      this.connectedAt = this.now();
+      this.authenticated = false;
+      this.subscribed = false;
+      ws.send(JSON.stringify({
+        op: 'auth',
+        rid: this.authRid,
+        auth: {
+          apiKey: this.credentials.apiKey,
+          secret: this.credentials.secret,
+          passphrase: this.credentials.passphrase,
+        },
+        chainlink_api_key: this.credentials.chainlinkApiKey,
+      }));
       clearInterval(this.ping); this.ping = setInterval(heartbeat, 5000); this.ping.unref?.();
     });
     ws.addEventListener('message', e => {
       if (this.closed || ws !== this.socket) return;
-      try { this.ingest(JSON.parse(String(e.data))); } catch (_) { /* heartbeat/non-price frame */ }
+      try { this.onMessage(JSON.parse(String(e.data)), ws); } catch (_) { /* ignore non-JSON heartbeat frames */ }
     });
     ws.addEventListener('error', () => { this.socketError = 'Chainlink WebSocket connection error'; });
     ws.addEventListener('close', () => {
       if (ws !== this.socket) return;
-      clearInterval(this.ping); this.socketStatus = 'DISCONNECTED'; this.retry();
+      clearInterval(this.ping); this.socketStatus = 'DISCONNECTED'; this.authenticated = false;
+      this.subscribed = false; this.retry();
     });
+  }
+  onMessage(message, ws = this.socket) {
+    this.lastMessageAt = this.now();
+    if (message?.op === 'authed' && message.rid === this.authRid) {
+      this.authenticated = true;
+      this.socketStatus = 'AUTHENTICATED';
+      ws?.send(JSON.stringify({
+        op: 'subscribe',
+        rid: this.subscribeRid,
+        subscriptions: [{
+          channel: 'price.crypto',
+          filter: { symbol: 'btcusd', provider: 'chainlink' },
+        }],
+      }));
+      return;
+    }
+    if (message?.op === 'subscribed' && message.rid === this.subscribeRid) {
+      if (message.provider !== 'chainlink') {
+        this.socketError = 'PolyBolt did not confirm the Chainlink price provider; refusing a different provider.';
+        this.socketStatus = 'PROVIDER_MISMATCH';
+        return;
+      }
+      this.subscribed = true;
+      this.socketStatus = 'SUBSCRIBED';
+      return;
+    }
+    if (message?.op === 'error') {
+      const code = String(message.code || 'unknown');
+      this.socketError = `PolyBolt rejected the price subscription (${code}).`;
+      this.socketStatus = code === 'auth_required' || code === 'auth_invalid' || code === 'chainlink_key_required'
+        ? 'AUTH_ERROR' : 'SUBSCRIPTION_ERROR';
+      return;
+    }
+    if (message?.channel === 'price.crypto' && this.subscribed) this.ingest(message);
   }
   retry() {
     if (this.closed) return;
@@ -103,12 +180,17 @@ class ProbabilityFeed {
     } catch (e) { this.referenceError = e.message; }
   }
   evaluate(market) {
+    if (!this.hasCredentials) {
+      return { status: 'WAITING',
+        reason: 'The time-value model needs Polymarket CLOB API credentials and a Chainlink Data Streams API key configured in Railway.' };
+    }
     return probabilityModel({ now: this.now(), end: market.end,
       beatPrice: this.reference?.start === market.start ? this.reference.price : null,
       binance: this.binance, chainlink: this.chainlink });
   }
   snapshot() {
-    return { chainlink: { status: this.socketStatus, latest: this.chainlink.at(-1) || null, error: this.socketError },
+    return { chainlink: { status: this.socketStatus, latest: this.chainlink.at(-1) || null,
+      error: this.socketError, authenticated: this.authenticated, subscribed: this.subscribed },
       binance: { samples: this.binance.length, latest: this.binance.at(-1) || null, error: this.historyError },
       reference: this.reference, referenceError: this.referenceError };
   }
