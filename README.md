@@ -1,18 +1,18 @@
-# BTC 5-minute candle-value paper bot
+# BTC 5-minute candle-pattern paper bot
 
 The service runs a paper-only BTC 5-minute strategy. It does not sign or submit live Polymarket orders.
 
 ## Active strategy
 
-- The most recent fully closed Binance BTCUSDT 15-minute spot candle sets the side for each following five-minute window: green allows UP only; red allows DOWN only. A doji, missing candle, or candle older than 15 minutes blocks entries.
+- The most recent fully closed Binance BTCUSDT 15-minute spot candle selects a sequence for its next three 5-minute windows: green → DOWN 100, UP 100, UP 200; red → UP 100, DOWN 100, DOWN 200. A doji, missing candle, or candle outside that three-window sequence blocks entries.
 - The existing Chainlink-aligned, time-aware model estimates the probability of each 5-minute outcome from spot-to-beat distance, time remaining, recent BTC movement, and uncertainty-aware mean reversion. It remains an experimental, uncalibrated estimate.
 - The selected side may be bought when its best ask is strictly below **$0.50**, or when its conservative model probability exceeds the executable ask plus the market taker fee. The two tests are alternatives; the $0.50 trigger does not depend on model readiness.
-- Each entry is an all-or-none paper taker sweep of **100 shares** using fresh visible asks and the market fee schedule. The bot allows at most **five successful buys per five-minute window**, with at least **15 seconds** between successful buys. Available cash and visible depth can prevent an entry.
+- Each 5-minute window allows at most **one successful buy**. The first two windows use **100 shares** each; the third uses **200 shares**. Entries are all-or-none paper taker sweeps using fresh visible asks and the market fee schedule. Available cash and visible depth can prevent an entry.
 - There is no take-profit, stop-loss, flip, or recovery entry. Open shares remain until official market resolution and settle at $1 or $0 per share.
 - The previous paper ledger is archived. The active ledger is reset to **$5,000**, with no positions or trade history, and a persistent reset marker prevents subsequent restarts from resetting it again.
 - The model-based value gate uses Polymarket PolyBolt's authenticated Chainlink price stream. Add `POLYMARKET_CLOB_API_KEY`, `POLYMARKET_CLOB_SECRET`, `POLYMARKET_CLOB_PASSPHRASE`, and `POLYMARKET_CHAINLINK_API_KEY` to the Railway service variables to enable it. Do not paste credentials into chat. Until all four are present and the Chainlink stream is fresh, the model stays in `WAITING`; the independent below-$0.50 entry rule remains active.
 
-The dashboard shows the current 15-minute candle, selected direction, model values and entry checks, five-minute window buy count, paper positions, outcomes, and equity curve. It labels the model as experimental; the strategy is not evidence of profitability.
+The dashboard shows the current 15-minute candle, selected pattern side and share size for the current 5-minute slot, model values and entry checks, per-window buy status, paper positions, outcomes, and equity curve. It labels the model as experimental; the strategy is not evidence of profitability.
 
 ## Run
 

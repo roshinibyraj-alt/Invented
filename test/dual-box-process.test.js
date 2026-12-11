@@ -54,9 +54,8 @@ test('real process archives old history, resets once, and restores the new ledge
     const Bot = require('../fifteen-minute-value-bot');
     assert.equal(state.strategy.id, Bot.STRATEGY.id);
     assert.equal(state.strategy.signalTimeframe, '15m');
-    assert.equal(state.strategy.sharesPerBuy, 100);
-    assert.equal(state.strategy.maxBuysPerWindow, 5);
-    assert.equal(state.strategy.minimumSecondsBetweenBuys, 15);
+    assert.deepEqual(state.strategy.sharesByWindow, [100, 100, 200]);
+    assert.equal(state.strategy.maxBuysPerWindow, 1);
     assert.equal(state.strategy.liveTradingEnabled, false);
     assert.match(state.strategy.entryRule, /strictly below \$0\.50 OR/i);
     assert.match(state.strategy.exits, /No intra-window take-profit, stop-loss or recovery buy/i);

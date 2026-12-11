@@ -5,8 +5,7 @@ const { Binance15mCandleFeed } = require('./binance-15m-candle-feed');
 const STRATEGY = require('./fifteen-minute-value-strategy');
 
 const STARTING_CAPITAL = 5000;
-const RESET_REQUEST_ID = 'btc15m-candle-value-fresh-ledger-20261211-v1';
-const EPSILON = 1e-6;
+const RESET_REQUEST_ID = 'btc15m-candle-pattern-fresh-ledger-20261211-v2';
 const SIDES = ['UP', 'DOWN'];
 
 function emptyAccount() {
@@ -167,16 +166,8 @@ class FifteenMinuteValueBot extends ProbabilityBot {
     }
     if (schedule.entries.length >= STRATEGY.maxBuysPerWindow) {
       schedule.status = 'MAX_ENTRIES_REACHED';
-      this.decide(r, 'MAX_ENTRIES', `The five-buy limit is reached for this 5-minute window.`,
+      this.decide(r, 'MAX_ENTRIES', 'The one-buy limit is reached for this 5-minute window.',
         { side: direction.side, entries: schedule.entries.length, maxEntries: STRATEGY.maxBuysPerWindow });
-      return;
-    }
-    const nextEntryAt = schedule.lastEntryAt == null ? Number(market.start)
-      : schedule.lastEntryAt + STRATEGY.minimumSecondsBetweenBuys * 1000;
-    if (now < nextEntryAt) {
-      schedule.status = 'BUY_COOLDOWN';
-      this.decide(r, 'WAIT', `Waiting until ${new Date(nextEntryAt).toISOString()} before another 100-share buy.`,
-        { side: direction.side, entries: schedule.entries.length, nextEntryAt });
       return;
     }
     const q = r.quotes?.[direction.side];
@@ -218,11 +209,19 @@ class FifteenMinuteValueBot extends ProbabilityBot {
       if (!Number.isFinite(lowerProbability)) return false;
       return lowerProbability > levelPrice + feePerShare(levelPrice, fees);
     };
-    const plan = fixedSharePlan(book, account.cash, fees, allowPrice, STRATEGY.sharesPerBuy);
+    const sharesForWindow = Number(direction.shares)
+      || STRATEGY.sharesByWindow[Number(direction.slotIndex)];
+    if (![100, 200].includes(sharesForWindow)) {
+      schedule.status = 'WAITING_FOR_SEQUENCE_SLOT';
+      this.decide(r, 'WAIT', 'The 15-minute candle sequence did not assign a valid share size to this window.',
+        { side: direction.side, windowNumber: direction.windowNumber });
+      return;
+    }
+    const plan = fixedSharePlan(book, account.cash, fees, allowPrice, sharesForWindow);
     if (!plan) {
       schedule.status = 'WAITING_FOR_CASH_OR_DEPTH';
       this.decide(r, 'WAIT',
-        `A full ${STRATEGY.sharesPerBuy}-share ${direction.side} entry is not available within the qualifying asks, current cash and visible depth.`,
+        `A full ${sharesForWindow}-share ${direction.side} entry is not available within the qualifying asks, current cash and visible depth.`,
         { side: direction.side, ask: q.bestAsk, lowerProbability, priceGate, modelGate,
           entries: schedule.entries.length, cash: account.cash });
       return;
@@ -231,7 +230,7 @@ class FifteenMinuteValueBot extends ProbabilityBot {
     const reasonParts = [];
     if (priceGate) reasonParts.push('best ask below $0.50');
     if (modelGate) reasonParts.push('conservative time-value estimate exceeds executable ask plus fee');
-    const entryReason = `15m ${direction.color.toLowerCase()} candle allows ${direction.side}; ${reasonParts.join(' and ')}.`;
+    const entryReason = `15m ${direction.color.toLowerCase()} candle selects ${direction.side} in 5m window ${direction.windowNumber} of 3 at ${sharesForWindow} shares; ${reasonParts.join(' and ')}.`;
     const position = {
       id: `value-${market.start}-${++this.tradeSequence}`,
       strategyId: STRATEGY.id,
@@ -287,10 +286,10 @@ class FifteenMinuteValueBot extends ProbabilityBot {
       lowerProbability, orderShares: position.initialShares, entryPrice: position.entryPrice,
     };
     this.dirty = true;
-    this.decide(r, 'BOUGHT', `Bought ${STRATEGY.sharesPerBuy} ${direction.side} shares at $${plan.entryPrice.toFixed(4)} VWAP; ${schedule.entries.length}/${STRATEGY.maxBuysPerWindow} buys used.`,
+    this.decide(r, 'BOUGHT', `Bought ${sharesForWindow} ${direction.side} shares at $${plan.entryPrice.toFixed(4)} VWAP; ${schedule.entries.length}/${STRATEGY.maxBuysPerWindow} buy used.`,
       { side: direction.side, shares: position.initialShares, entryPrice: position.entryPrice,
         entries: schedule.entries.length, maxEntries: STRATEGY.maxBuysPerWindow,
-        priceGate, modelGate, lowerProbability, reason: entryReason });
+        windowNumber: direction.windowNumber, priceGate, modelGate, lowerProbability, reason: entryReason });
     this.log(`${direction.side} BUY ${position.initialShares} shares at $${plan.entryPrice.toFixed(4)} VWAP; fees $${plan.fees.toFixed(4)}. ${entryReason}`);
   }
 
@@ -312,7 +311,7 @@ class FifteenMinuteValueBot extends ProbabilityBot {
       archivedClosed: previous?.history?.length || 0,
       archivedOpen: previous?.positions?.length || 0,
       previousCash: previous?.cash ?? null,
-      reason: 'User requested the new 15-minute candle strategy with a clean $5,000 paper ledger.',
+      reason: 'User requested the three-window 15-minute candle pattern with a clean $5,000 paper ledger.',
     };
     this.historyResetRequestId = requestId;
     this.dirty = true;
@@ -331,7 +330,7 @@ class FifteenMinuteValueBot extends ProbabilityBot {
     const ids = new Set();
     for (const position of [...account.positions, ...account.history]) {
       if (!position || ids.has(position.id) || position.strategyId !== STRATEGY.id
-        || !SIDES.includes(position.side) || Math.abs(Number(position.initialShares) - STRATEGY.sharesPerBuy) > EPSILON
+        || !SIDES.includes(position.side) || !STRATEGY.sharesByWindow.includes(Number(position.initialShares))
         || !Number.isFinite(Number(position.cost)) || !Number.isFinite(Number(position.entryFees))
         || !Number.isFinite(Number(position.proceeds || 0))
         || !Number.isFinite(Number(position.exitFees || 0))) {
@@ -422,9 +421,9 @@ class FifteenMinuteValueBot extends ProbabilityBot {
       entries: schedule?.entries || [],
       entryCount: schedule?.entries?.length || 0,
       maxEntries: STRATEGY.maxBuysPerWindow,
-      nextEntryAt: schedule?.lastEntryAt == null
-        ? market?.start ?? null
-        : schedule.lastEntryAt + STRATEGY.minimumSecondsBetweenBuys * 1000,
+      plannedShares: direction?.shares ?? null,
+      windowNumber: direction?.windowNumber ?? null,
+      nextEntryAt: schedule?.entries?.length ? null : market?.start ?? null,
       scheduleStatus: schedule?.status || 'WAITING_FOR_SIGNAL',
       direction,
       model: record.model || null,
@@ -443,7 +442,8 @@ class FifteenMinuteValueBot extends ProbabilityBot {
         availableCash: this.accounts['5m'].cash,
         buysThisWindow: currentWindow.entryCount,
         maxBuysPerWindow: STRATEGY.maxBuysPerWindow,
-        sharesPerBuy: STRATEGY.sharesPerBuy,
+        plannedShares: currentWindow.plannedShares,
+        sharesByWindow: STRATEGY.sharesByWindow,
       },
       ledgerReset: this.ledgerReset,
       historyResetRequestId: this.historyResetRequestId,

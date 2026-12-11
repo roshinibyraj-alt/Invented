@@ -23,11 +23,10 @@ function makeStubBot() {
   };
 }
 
-test('paper startup banner describes the 15-minute candle value strategy', () => {
+test('paper startup banner describes the three-window 15-minute candle pattern', () => {
   const source = fs.readFileSync(require.resolve('../index'), 'utf8');
-  assert.match(source, /each closed Binance BTC 15-minute candle selects UP \(green\) or DOWN \(red\)/i);
-  assert.match(source, /maximum five buys per window/i);
-  assert.match(source, /at least 15 seconds apart/i);
+  assert.match(source, /green => DOWN 100, UP 100, UP 200; red => UP 100, DOWN 100, DOWN 200/i);
+  assert.match(source, /one entry per 5-minute window/i);
   assert.match(source, /Positions hold to official resolution/i);
   assert.match(source, /paper ledger is reset to \$5,000 and the previous ledger is archived/i);
   assert.match(source, /No live orders are submitted/i);

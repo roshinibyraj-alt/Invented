@@ -36,8 +36,9 @@ test('the active state and mobile dashboard show 15m direction, value checks and
     start: async () => ({}), stop: () => {},
     snapshot: () => ({ status: 'CONNECTED', historyStatus: 'READY' }),
     signalForWindow: () => ({
-      status: 'GREEN_15M_CANDLE', side: 'UP', color: 'GREEN',
-      reason: 'The latest completed 15-minute candle is green; only UP entries are allowed.',
+      status: 'GREEN_15M_CANDLE_SLOT_1', side: 'DOWN', color: 'GREEN',
+      slotIndex: 0, windowNumber: 1, shares: 100,
+      reason: 'The previous 15-minute candle is green; this is 5-minute window 1 of 3, so the strategy selects DOWN for 100 shares.',
       candle: { start: now - 900_000, end: now, open: 100, close: 101, color: 'GREEN' },
     }),
   };
@@ -62,21 +63,21 @@ test('the active state and mobile dashboard show 15m direction, value checks and
   const state = await (await fetch(`${url}/api/state`)).json();
   assert.equal(state.strategy.id, FifteenMinuteValueBot.STRATEGY.id);
   assert.equal(state.strategy.signalTimeframe, '15m');
-  assert.equal(state.strategy.sharesPerBuy, 100);
-  assert.equal(state.strategy.maxBuysPerWindow, 5);
+  assert.deepEqual(state.strategy.sharesByWindow, [100, 100, 200]);
+  assert.equal(state.strategy.maxBuysPerWindow, 1);
   assert.equal(state.account.initialCapital, 5000);
   assert.equal(state.account.equity, 5000);
-  assert.equal(state.directionSignal.side, 'UP');
+  assert.equal(state.directionSignal.side, 'DOWN');
   assert.equal(state.currentWindow.quotes.UP.bestAsk, 0.48);
   assert.equal(state.currentWindow.entryCount, 0);
 
   const root = await (await fetch(url)).text();
   const paired = await (await fetch(`${url}/paired`)).text();
   assert.equal(root, paired);
-  assert.match(root, /BTC 5-minute · 15m Candle Value/);
-  assert.match(root, /15-minute direction signal/);
+  assert.match(root, /BTC 5-minute · 15m Candle Pattern/);
+  assert.match(root, /Previous 15-minute candle/);
   assert.match(root, /Time-aware value check/);
-  assert.match(root, /Five buys per 5-minute window/);
+  assert.match(root, /One buy per 5-minute window/);
   assert.match(root, /No intra-window take-profit, stop-loss or recovery buy/);
   assert.match(root, /Paper equity curve/);
   assert.doesNotMatch(root, /Two-Stop Shadow Gate|Recovery flip/);
@@ -98,11 +99,11 @@ test('the active state and mobile dashboard show 15m direction, value checks and
   }));
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(node('mode').textContent, 'PAPER ONLY');
-  assert.equal(node('allowedSide').textContent, 'UP');
+  assert.equal(node('allowedSide').textContent, 'DOWN');
   assert.equal(node('candleColor').textContent, 'GREEN');
   assert.match(node('upAsk').textContent, /\$0\.48/);
   assert.match(node('downAsk').textContent, /\$0\.53/);
-  assert.equal(node('buyCount').textContent, '0 / 5');
+  assert.equal(node('buyCount').textContent, '0 / 1');
   assert.match(node('windowNotice').textContent, /qualifying selected-side ask/i);
   assert.equal(node('equity').textContent, '$5,000.00');
 });

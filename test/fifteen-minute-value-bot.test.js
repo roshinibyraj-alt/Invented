@@ -17,8 +17,11 @@ const market = {
   raw: { closed: false, acceptingOrders: true },
 };
 
-function makeBot({ signalSide = 'UP', modelStatus = 'WAITING', lowerUp = null, lowerDown = null,
+function makeBot({ signalColor = 'GREEN', windowNumber = 1, modelStatus = 'WAITING', lowerUp = null, lowerDown = null,
   askUp = 0.40, askDown = 0.60, now = market.start + 20_000 } = {}) {
+  const sequence = signalColor === 'GREEN' ? ['DOWN', 'UP', 'UP'] : ['UP', 'DOWN', 'DOWN'];
+  const signalSide = sequence[windowNumber - 1];
+  const shares = windowNumber === 3 ? 200 : 100;
   const model = {
     status: modelStatus,
     reason: modelStatus === 'READY' ? 'test model ready' : 'test reference waiting',
@@ -40,11 +43,14 @@ function makeBot({ signalSide = 'UP', modelStatus = 'WAITING', lowerUp = null, l
     stop: () => {},
     snapshot: () => ({ status: 'CONNECTED', historyStatus: 'READY' }),
     signalForWindow: () => ({
-      status: signalSide === 'UP' ? 'GREEN_15M_CANDLE' : 'RED_15M_CANDLE',
+      status: `${signalColor}_15M_CANDLE_SLOT_${windowNumber}`,
       side: signalSide,
-      color: signalSide === 'UP' ? 'GREEN' : 'RED',
-      reason: `Test candle allows ${signalSide}.`,
-      candle: { start: market.start - 900_000, end: market.start, open: 100, close: signalSide === 'UP' ? 101 : 99 },
+      color: signalColor,
+      slotIndex: windowNumber - 1,
+      windowNumber,
+      shares,
+      reason: `Test candle selects ${signalSide}.`,
+      candle: { start: market.start - 900_000, end: market.start, open: 100, close: signalColor === 'GREEN' ? 101 : 99 },
     }),
   };
   const bot = new FifteenMinuteValueBot({
@@ -73,12 +79,12 @@ function quote(tokenId, ask, now, size = 1000) {
   };
 }
 
-test('price-under-50 alternate gate buys only the 15-minute candle side', () => {
-  const { bot } = makeBot({ signalSide: 'UP', modelStatus: 'WAITING', askUp: 0.40, askDown: 0.20 });
+test('price-under-50 alternate gate buys the green candle pattern side for the slot', () => {
+  const { bot } = makeBot({ signalColor: 'GREEN', windowNumber: 1, modelStatus: 'WAITING', askUp: 0.20, askDown: 0.40 });
   bot.consider('5m', market.start + 20_000);
   const account = bot.accounts['5m'];
   assert.equal(account.positions.length, 1);
-  assert.equal(account.positions[0].side, 'UP');
+  assert.equal(account.positions[0].side, 'DOWN');
   assert.equal(account.positions[0].initialShares, 100);
   assert.equal(account.positions[0].entryPrice, 0.40);
   assert.equal(account.positions[0].entryPriceGate, true);
@@ -90,12 +96,12 @@ test('price-under-50 alternate gate buys only the 15-minute candle side', () => 
 
 test('conservative model value can qualify the selected side above 50 cents', () => {
   const { bot } = makeBot({
-    signalSide: 'UP', modelStatus: 'READY', lowerUp: 0.75, lowerDown: 0.25,
-    askUp: 0.60, askDown: 0.20,
+    signalColor: 'GREEN', modelStatus: 'READY', lowerUp: 0.25, lowerDown: 0.75,
+    askUp: 0.20, askDown: 0.60,
   });
   bot.consider('5m', market.start + 20_000);
   const position = bot.accounts['5m'].positions[0];
-  assert.equal(position.side, 'UP');
+  assert.equal(position.side, 'DOWN');
   assert.equal(position.entryPriceGate, false);
   assert.equal(position.entryModelGate, true);
   assert.equal(position.initialShares, 100);
@@ -103,8 +109,8 @@ test('conservative model value can qualify the selected side above 50 cents', ()
 
 test('an unattractive selected side is not replaced by the cheap opposite side', () => {
   const { bot } = makeBot({
-    signalSide: 'UP', modelStatus: 'READY', lowerUp: 0.51, lowerDown: 0.95,
-    askUp: 0.60, askDown: 0.10,
+    signalColor: 'GREEN', modelStatus: 'READY', lowerUp: 0.95, lowerDown: 0.51,
+    askUp: 0.10, askDown: 0.60,
   });
   bot.consider('5m', market.start + 20_000);
   assert.equal(bot.accounts['5m'].positions.length, 0);
@@ -114,7 +120,7 @@ test('an unattractive selected side is not replaced by the cheap opposite side',
 
 test('an empty ask book is not treated as a zero-cent qualifying price', () => {
   const now = market.start + 20_000;
-  const { bot } = makeBot({ signalSide: 'DOWN', askDown: 0.40 });
+  const { bot } = makeBot({ signalColor: 'GREEN', askDown: 0.40 });
   bot.records['5m'].quotes.DOWN = {
     tokenId: 'token-down', updatedAt: now, exchangeAt: now,
     bestBid: null, bestAsk: null, bids: [], asks: [],
@@ -125,40 +131,21 @@ test('an empty ask book is not treated as a zero-cent qualifying price', () => {
   assert.match(bot.records['5m'].decision.reason, /fresh DOWN ask/i);
 });
 
-test('only five successful buys are allowed and they must be 15 seconds apart', () => {
-  let now = market.start + 10_000;
-  const { bot } = makeBot({ signalSide: 'UP', askUp: 0.40, askDown: 0.70, now });
-  for (let i = 0; i < 5; i += 1) {
-    const size = (i + 1) * 100;
-    bot.records['5m'].quotes.UP = quote('token-up', 0.40, now, size);
-    bot.consider('5m', now);
-    assert.equal(bot.accounts['5m'].positions.length, i + 1);
-    if (i < 4) {
-      now += 15_000;
-      bot.records['5m'].quotes.UP = quote('token-up', 0.40, now, (i + 2) * 100);
-    }
+test('one buy is allowed in each sequence window with 100, 100, then 200 shares', () => {
+  for (const [windowNumber, side, shares] of [[1, 'DOWN', 100], [2, 'UP', 100], [3, 'UP', 200]]) {
+    const { bot } = makeBot({
+      signalColor: 'GREEN', windowNumber,
+      askUp: side === 'UP' ? 0.40 : 0.70,
+      askDown: side === 'DOWN' ? 0.40 : 0.70,
+    });
+    bot.consider('5m', market.start + 20_000);
+    assert.equal(bot.accounts['5m'].positions.length, 1);
+    assert.equal(bot.accounts['5m'].positions[0].side, side);
+    assert.equal(bot.accounts['5m'].positions[0].initialShares, shares);
+    bot.consider('5m', market.start + 40_000);
+    assert.equal(bot.accounts['5m'].positions.length, 1, 'rechecking cannot add a second entry in the same window');
+    assert.equal(bot.records['5m'].decision.action, 'MAX_ENTRIES');
   }
-  now += 15_000;
-  bot.records['5m'].quotes.UP = quote('token-up', 0.40, now, 1000);
-  bot.consider('5m', now);
-  assert.equal(bot.accounts['5m'].positions.length, 5);
-  assert.equal(bot.records['5m'].decision.action, 'MAX_ENTRIES');
-  assert.equal(bot.accounts['5m'].positions.reduce((sum, p) => sum + p.initialShares, 0), 500);
-});
-
-test('entries stay blocked until the 15-second spacing passes', () => {
-  let now = market.start + 10_000;
-  const { bot } = makeBot({ askUp: 0.40, askDown: 0.70, now });
-  bot.consider('5m', now);
-  assert.equal(bot.accounts['5m'].positions.length, 1);
-  now += 14_999;
-  bot.records['5m'].quotes.UP = quote('token-up', 0.40, now, 2000);
-  bot.consider('5m', now);
-  assert.equal(bot.accounts['5m'].positions.length, 1);
-  now += 1;
-  bot.records['5m'].quotes.UP = quote('token-up', 0.40, now, 3000);
-  bot.consider('5m', now);
-  assert.equal(bot.accounts['5m'].positions.length, 2);
 });
 
 test('a doji direction blocks even a cheap ask', () => {

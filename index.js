@@ -260,7 +260,7 @@ async function main() {
   bot.start();
   const server = startServer(bot, process.env.PORT || 3000);
 
-  console.log('MODE: PAPER ONLY -- each closed Binance BTC 15-minute candle selects UP (green) or DOWN (red) for the following 5-minute windows. Buy that side in 100-share entries when its ask is below $0.50 or conservative time-value probability exceeds ask plus taker fee; maximum five buys per window, at least 15 seconds apart. Positions hold to official resolution. The paper ledger is reset to $5,000 and the previous ledger is archived; no live orders are submitted.');
+  console.log('MODE: PAPER ONLY -- the latest closed Binance BTC 15-minute candle selects a 3-window 5-minute sequence: green => DOWN 100, UP 100, UP 200; red => UP 100, DOWN 100, DOWN 200. One entry per 5-minute window uses the existing below-$0.50 OR conservative model-value gate, fresh asks, depth, fees and cash. Positions hold to official resolution. The paper ledger is reset to $5,000 and the previous ledger is archived; no live orders are submitted.');
 
   let stopping = false;
   const shutdown = async () => {

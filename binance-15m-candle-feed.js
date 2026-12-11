@@ -1,6 +1,7 @@
 'use strict';
 
 const CANDLE_MS = 15 * 60 * 1000;
+const FIVE_MINUTE_MS = 5 * 60 * 1000;
 const STREAM_URL = 'wss://data-stream.binance.vision/ws/btcusdt@kline_15m';
 const HISTORY_URL = 'https://data-api.binance.vision/api/v3/klines?symbol=BTCUSDT&interval=15m&limit=24';
 
@@ -182,7 +183,7 @@ class Binance15mCandleFeed {
       };
     }
     const ageMs = start - Number(candle.end);
-    if (ageMs < 0 || ageMs > CANDLE_MS) {
+    if (ageMs < 0 || ageMs >= CANDLE_MS) {
       return {
         status: 'STALE_15M_CANDLE',
         side: null,
@@ -191,16 +192,25 @@ class Binance15mCandleFeed {
         reason: 'The last closed 15-minute candle is too old to set this window’s direction.',
       };
     }
+    const slotIndex = Math.floor(ageMs / FIVE_MINUTE_MS);
     const color = candleColor(candle);
-    const side = color === 'GREEN' ? 'UP' : color === 'RED' ? 'DOWN' : null;
+    const greenSequence = ['DOWN', 'UP', 'UP'];
+    const redSequence = ['UP', 'DOWN', 'DOWN'];
+    const side = color === 'GREEN' ? greenSequence[slotIndex]
+      : color === 'RED' ? redSequence[slotIndex] : null;
+    const shares = slotIndex === 2 ? 200 : 100;
     return {
-      status: color === 'DOJI' ? 'DOJI_NO_DIRECTION' : `${color}_15M_CANDLE`,
+      status: color === 'DOJI' ? 'DOJI_NO_DIRECTION' : `${color}_15M_CANDLE_SLOT_${slotIndex + 1}`,
       side,
       color,
       ageMs,
+      slotIndex,
+      windowNumber: slotIndex + 1,
+      shares,
+      sequence: color === 'GREEN' ? greenSequence : color === 'RED' ? redSequence : null,
       candle: { ...candle, color },
       reason: side
-        ? `The most recent closed 15-minute BTC candle is ${color.toLowerCase()}; only ${side} entries are allowed.`
+        ? `The previous 15-minute BTC candle is ${color.toLowerCase()}; this is 5-minute window ${slotIndex + 1} of 3, so the strategy selects ${side} for ${shares} shares.`
         : 'The most recent closed 15-minute BTC candle is a doji; no side is selected.',
     };
   }
@@ -220,4 +230,6 @@ class Binance15mCandleFeed {
   }
 }
 
-module.exports = { Binance15mCandleFeed, candleColor, parseHistoryRow, CANDLE_MS, STREAM_URL, HISTORY_URL };
+module.exports = {
+  Binance15mCandleFeed, candleColor, parseHistoryRow, CANDLE_MS, FIVE_MINUTE_MS, STREAM_URL, HISTORY_URL,
+};

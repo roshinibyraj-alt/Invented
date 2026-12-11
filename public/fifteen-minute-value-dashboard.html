@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#0b1220">
-  <title>BTC 5m · 15m Candle Value Paper Bot</title>
+  <title>BTC 5m · 15m Candle Pattern Paper Bot</title>
   <style>
     :root{color-scheme:dark;--bg:#0b1220;--panel:#131f33;--panel2:#192943;--line:#2b3b57;--text:#f4f7ff;--muted:#a6b5cd;--green:#3fe0a1;--red:#ff7185;--amber:#ffd166;--blue:#78a9ff;--violet:#b79bff}
     *{box-sizing:border-box}body{margin:0;background:linear-gradient(145deg,#101c31,var(--bg) 46%);color:var(--text);font:500 15px/1.45 system-ui,-apple-system,Segoe UI,sans-serif}
@@ -33,17 +33,18 @@
 <body>
 <main>
   <header class="top">
-    <div><h1>BTC 5-minute · 15m Candle Value</h1><div id="updated" class="sub">Connecting to paper state…</div></div>
+    <div><h1>BTC 5-minute · 15m Candle Pattern</h1><div id="updated" class="sub">Connecting to paper state…</div></div>
     <span id="mode" class="badge good">PAPER ONLY</span>
   </header>
 
   <section class="card">
-    <div class="head"><div><h2>15-minute direction signal</h2><div class="sub">Most recent completed Binance BTC spot candle</div></div><span id="feedStatus" class="badge warn">WAITING</span></div>
+    <div class="head"><div><h2>Previous 15-minute candle</h2><div class="sub">Its color selects the next three 5-minute windows</div></div><span id="feedStatus" class="badge warn">WAITING</span></div>
     <div class="signal">
       <div class="tile"><label>Candle color</label><strong id="candleColor" class="largeSignal">—</strong></div>
-      <div class="tile"><label>Allowed side</label><strong id="allowedSide" class="largeSignal">Waiting</strong></div>
+      <div class="tile"><label>This window side</label><strong id="allowedSide" class="largeSignal">Waiting</strong></div>
       <div class="tile"><label>Open → close</label><strong id="candlePrices">—</strong></div>
       <div class="tile"><label>Candle closed</label><strong id="candleClosedAt">—</strong></div>
+      <div class="tile"><label>Window / size</label><strong id="windowPlan" class="largeSignal">—</strong></div>
     </div>
     <div id="directionReason" class="notice warn sectionGap">Waiting for a completed 15-minute candle.</div>
   </section>
@@ -59,8 +60,8 @@
     <div class="head"><div><h2>Current BTC 5-minute window</h2><div id="windowTitle" class="sub">Waiting for market</div></div><span id="countdown" class="badge warn">—</span></div>
     <div class="signal">
       <div class="tile"><label>Selected side</label><strong id="windowSide">—</strong></div>
-      <div class="tile"><label>Buys this window</label><strong id="buyCount">0 / 5</strong></div>
-      <div class="tile"><label>Next buy allowed</label><strong id="nextBuy">—</strong></div>
+      <div class="tile"><label>Entry this window</label><strong id="buyCount">0 / 1</strong></div>
+      <div class="tile"><label>Entry size</label><strong id="nextBuy">—</strong></div>
       <div class="tile"><label>Model status</label><strong id="modelStatus">Waiting</strong></div>
     </div>
     <div class="book sectionGap">
@@ -100,10 +101,10 @@
       <section class="card">
         <div class="head"><div><h2>Strategy rules</h2><div class="sub">Direction, value filter, sizing and settlement</div></div></div>
         <div class="list">
-          <div class="row"><div class="rowMain"><b>15-minute candle sets direction</b><small>Green allows UP only; red allows DOWN only. A doji or stale candle blocks entries.</small></div><span class="badge">15M</span></div>
+          <div class="row"><div class="rowMain"><b>Three-window candle pattern</b><small>Green → DOWN 100, UP 100, UP 200. Red → UP 100, DOWN 100, DOWN 200. A doji or stale candle blocks entries.</small></div><span class="badge">15M → 5M</span></div>
           <div class="row"><div class="rowMain"><b>Time-aware value check</b><small>Estimate the selected side’s conservative settlement probability from BTC spot-to-beat distance, time remaining and recent movement.</small></div><span class="badge blue">MODEL</span></div>
           <div class="row"><div class="rowMain"><b>Two alternate entry gates</b><small>Buy when the selected-side ask is strictly below $0.50, or when conservative model value is above ask plus taker fee.</small></div><span class="badge good">OR</span></div>
-          <div class="row"><div class="rowMain"><b>Five buys per 5-minute window</b><small>Each buy is exactly 100 shares. Wait at least 15 seconds between successful entries; cash and visible asks still constrain fills.</small></div><span class="badge">5 × 100</span></div>
+          <div class="row"><div class="rowMain"><b>One buy per 5-minute window</b><small>Windows one and two use 100 shares; window three uses 200. The bot waits for the existing value gate, fresh visible asks, sufficient depth and cash.</small></div><span class="badge">100 / 100 / 200</span></div>
           <div class="row"><div class="rowMain"><b>Hold to official resolution</b><small>No intra-window take-profit, stop-loss or recovery buy. Winning shares settle at $1; losing shares at $0.</small></div><span class="badge warn">NO TP / SL</span></div>
         </div>
         <div id="modelNotice" class="notice warn sectionGap">Paper only. The time-value model is experimental and uncalibrated; below-$0.50 entries can occur even while the model is unavailable.</div>
@@ -114,7 +115,7 @@
       </section>
     </div>
   </div>
-  <footer class="foot">PAPER ONLY · No real Polymarket orders are sent · Each 5-minute window permits at most five 100-share buys on the 15-minute candle direction.</footer>
+  <footer class="foot">PAPER ONLY · No real Polymarket orders are sent · One qualifying buy per 5-minute window, following the previous 15-minute candle pattern.</footer>
 </main>
 <script>
   const $ = id => document.getElementById(id);
@@ -163,8 +164,9 @@
     $('countdown').textContent=win.secondsRemaining==null?'—':`${win.secondsRemaining}s left`;
     $('countdown').className=`badge ${Number(win.secondsRemaining)<30?'warn':'good'}`;
     $('windowSide').textContent=side||'Waiting';$('windowSide').className=`${side==='UP'?'green':side==='DOWN'?'violet':'amber'}`;
-    $('buyCount').textContent=`${Number(win.entryCount||0)} / ${Number(win.maxEntries||5)}`;
-    const next=num(win.nextEntryAt);$('nextBuy').textContent=next==null?'—':next<=Number(state.now)?'Now':time(next);
+    $('windowPlan').textContent=signal.windowNumber?`${signal.windowNumber} of 3 · ${signal.shares} sh`:'—';
+    $('buyCount').textContent=`${Number(win.entryCount||0)} / ${Number(win.maxEntries||1)}`;
+    $('nextBuy').textContent=win.plannedShares==null?'—':`${Number(win.plannedShares)} shares`;
     $('modelStatus').textContent=model.status||'Waiting';$('modelStatus').className=model.status==='READY'?'green':'amber';
     for(const s of ['UP','DOWN']){
       const q=win.quotes?.[s]||{},e=edges[s]||{};
