@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
 
-const html = fs.readFileSync(require.resolve('../public/fifteen-minute-value-dashboard.html'), 'utf8');
+const html = fs.readFileSync(require.resolve('../public/btc-one-minute-pattern-dashboard.html'), 'utf8');
 const script = html.match(/<script>([\s\S]*?)<\/script>/)?.[1];
 assert.ok(script, 'dashboard script should exist');
 
@@ -84,7 +84,7 @@ test('equity chart clears stale paths when there are no valid samples', async ()
   assert.equal(elements.get('maxDrawdown').textContent, '—');
 });
 
-test('dashboard clearly shows the candle pattern side, model status and one-entry window cap', async () => {
+test('dashboard prints all five minute candles and shows additive stage buys', async () => {
   const elements = await renderDashboard({
     now: 4_000,
     mode: 'PAPER',
@@ -99,33 +99,51 @@ test('dashboard clearly shows the candle pattern side, model status and one-entr
     },
     events: [],
     candleFeed: { status: 'CONNECTED', historyStatus: 'READY' },
+    minuteFeed: { status: 'CONNECTED', historyStatus: 'READY' },
     directionSignal: {
-      status: 'GREEN_15M_CANDLE_SLOT_3', side: 'UP', color: 'GREEN',
-      windowNumber: 3, shares: 200,
-      reason: 'Latest closed candle is green; third slot selects UP at 200 shares.',
+      status: 'GREEN_PREVIOUS_5M_CANDLE', side: 'UP', color: 'GREEN',
+      reason: 'Green previous 5m candle selects UP.',
       candle: { open: 100, close: 101, end: 3_000 },
     },
     currentWindow: {
       title: 'BTC 5m test',
       secondsRemaining: 180,
       entryCount: 1,
-      maxEntries: 1,
-      plannedShares: 200,
+      sharesEntered: 100,
+      maxEntries: 3,
+      nextStage: { shares: 100 },
+      side: 'UP',
+      previousCandleColor: 'GREEN',
+      previousCandle: { open: 100, close: 101, end: 3_000 },
+      directionReason: 'Green previous 5m candle selects UP.',
+      minuteCandles: [
+        { minute: 1, status: 'CLOSED', open: 100, high: 101, low: 99, close: 99, color: 'RED', effectiveColor: 'RED' },
+        { minute: 2, status: 'CLOSED', open: 99, high: 100, low: 98, close: 99, color: 'DOJI', rawColor: 'DOJI', effectiveColor: 'RED' },
+        { minute: 3, status: 'FORMING', open: 99, high: 101, low: 99, close: 101, color: 'GREEN' },
+        { minute: 4, status: 'WAITING', color: null },
+        { minute: 5, status: 'WAITING', color: null },
+      ],
+      stages: [
+        { id: 'minute-1', minute: 1, shares: 100, expectedColors: ['RED'], actualColors: ['RED'], ready: true, matches: true, status: 'FILLED', attempt: { status: 'FILLED', reason: 'Filled.' } },
+        { id: 'minute-2', minute: 2, shares: 100, expectedColors: ['RED', 'RED'], actualColors: ['RED', 'RED'], ready: true, matches: true, status: 'SIGNAL' },
+        { id: 'minute-3', minute: 3, shares: 300, expectedColors: ['RED', 'RED', 'GREEN'], actualColors: [], ready: false, matches: false, status: 'WAITING' },
+      ],
       quotes: {
         UP: { bestAsk: 0.48, bestBid: 0.47 },
         DOWN: { bestAsk: 0.53, bestBid: 0.52 },
       },
-      model: { status: 'WAITING', reason: 'Reference not ready.' },
-      edges: {},
-      decision: { action: 'WAIT', reason: 'Waiting for the selected-side entry.' },
+      decision: { action: 'WAIT', reason: 'Waiting for minute 2 to close.' },
     },
   });
   assert.equal(elements.get('mode').textContent, 'PAPER ONLY');
   assert.equal(elements.get('allowedSide').textContent, 'UP');
   assert.equal(elements.get('candleColor').textContent, 'GREEN');
-  assert.equal(elements.get('buyCount').textContent, '1 / 1');
-  assert.equal(elements.get('windowPlan').textContent, '3 of 3 · 200 sh');
-  assert.equal(elements.get('nextBuy').textContent, '200 shares');
+  assert.equal(elements.get('buyCount').textContent, '1 / 3');
+  assert.equal(elements.get('sharesEntered').textContent, '100 / 500');
+  assert.equal(elements.get('nextBuy').textContent, '100 shares');
   assert.equal(elements.get('upAsk').textContent, '$0.48');
-  assert.match(elements.get('windowNotice').textContent, /selected-side entry/i);
+  assert.match(elements.get('minuteCandles').innerHTML, /MIN 5/);
+  assert.match(elements.get('minuteCandles').innerHTML, /Doji → RED/);
+  assert.match(elements.get('stages').innerHTML, /RED \+ RED \+ GREEN/);
+  assert.match(elements.get('windowNotice').textContent, /minute 2/i);
 });

@@ -117,7 +117,7 @@ test('history export requires a bearer token and returns paginated no-cache data
   assert.deepEqual(calls, [{ offset: 100, limit: 10 }]);
 });
 
-test('root and paired routes serve the 15-minute candle-pattern strategy dashboard', async t => {
+test('root and paired routes serve the 5-minute one-minute-pattern dashboard', async t => {
   const server = startServer({ snapshot: () => ({}) }, 0);
   await new Promise(resolve => server.once('listening', resolve));
   t.after(() => new Promise(resolve => server.close(resolve)));
@@ -127,15 +127,14 @@ test('root and paired routes serve the 15-minute candle-pattern strategy dashboa
   const paired = await (await fetch(`${base}/paired`)).text();
   assert.equal(response.status, 200);
   assert.equal(html, paired);
-  assert.match(html, /BTC 5-minute · 15m Candle Pattern/i);
-  assert.match(html, /Previous 15-minute candle/i);
-  assert.match(html, /Green → DOWN 100, UP 100, UP 200\. Red → UP 100, DOWN 100, DOWN 200/i);
-  assert.match(html, /strictly below \$0\.50/i);
-  assert.match(html, /conservative model value is above ask plus taker fee/i);
-  assert.match(html, /One buy per 5-minute window/i);
-  assert.match(html, /Windows one and two use 100 shares; window three uses 200/i);
+  assert.match(html, /BTC 5-minute · 1m Pattern/i);
+  assert.match(html, /Previous 5-minute candle/i);
+  assert.match(html, /red buys 100, then red-red buys another 100/i);
+  assert.match(html, /All five 1-minute candles/i);
+  assert.match(html, /No price or model gates/i);
+  assert.match(html, /Each matched stage adds its own paper buy/i);
   assert.match(html, /hold to official resolution/i);
-  assert.match(html, /no intra-window take-profit, stop-loss or recovery/i);
+  assert.match(html, /No take-profit, stop-loss, flip or recovery buy/i);
   assert.match(html, /PAPER ONLY/i);
   assert.doesNotMatch(html, /Two-Stop Shadow Gate|two stops in one window|recovery flip|0\.70–0\.73/i);
   assert.match(html, /official resolution/i);
@@ -144,7 +143,7 @@ test('root and paired routes serve the 15-minute candle-pattern strategy dashboa
   assert.match(html, /viewport/);
   assert.match(html, /paper only/i);
   assert.doesNotMatch(html, /Shadow test|SHADOW ONLY|shadowCutoffComparison|triggerPriceShadow/i);
-  assert.ok(html.indexOf('<h2>Previous 15-minute candle</h2>') < html.indexOf('<h2>Current BTC 5-minute window</h2>'));
+  assert.ok(html.indexOf('<h2>Previous 5-minute candle</h2>') < html.indexOf('<h2>Current BTC 5-minute window</h2>'));
   assert.ok(html.indexOf('<h2>Current BTC 5-minute window</h2>') < html.indexOf('<h2>Paper equity curve</h2>'));
 });
 

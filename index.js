@@ -6,7 +6,7 @@ const BOX_STRATEGY_ID = 'invented-btc5m-rotating-boxes-v12';
 const WickReclaimBot = require('./wick-reclaim-bot');
 const IndependentPriceRecoveryBot = require('./independent-price-recovery-bot');
 const PostOpenThresholdBot = require('./post-open-threshold-bot');
-const FifteenMinuteValueBot = require('./fifteen-minute-value-bot');
+const BtcOneMinutePatternBot = require('./btc-one-minute-pattern-bot');
 const WICK_STRATEGY_ID = WickReclaimBot.STRATEGY.id;
 const WICK_HISTORY_RESET_REQUEST_ID = WickReclaimBot.RESET_REQUEST_ID;
 const PRICE_RECOVERY_STRATEGY_ID = PostOpenThresholdBot.STRATEGY.id;
@@ -14,9 +14,9 @@ const PRICE_RECOVERY_RESET_REQUEST_ID = PostOpenThresholdBot.RESET_REQUEST_ID;
 const PREVIOUS_PRICE_RECOVERY_STRATEGY_ID = PostOpenThresholdBot.PREVIOUS_STRATEGY_ID;
 async function restoreOrResetLedger(bot, savedLedger, strategyId) {
   const savedStrategyId = savedLedger?.snapshot?.strategy?.id || savedLedger?.strategyId;
-  if (strategyId === FifteenMinuteValueBot.STRATEGY.id) {
+  if (strategyId === BtcOneMinutePatternBot.STRATEGY.id) {
     if (savedLedger && savedStrategyId === strategyId
-      && savedLedger.historyResetRequestId === FifteenMinuteValueBot.RESET_REQUEST_ID) {
+      && savedLedger.historyResetRequestId === BtcOneMinutePatternBot.RESET_REQUEST_ID) {
       bot.restoreLedger(savedLedger);
       await bot.flushLedger();
       return 'restored';
@@ -28,7 +28,7 @@ async function restoreOrResetLedger(bot, savedLedger, strategyId) {
       }
       archive = await bot.ledgerStore.archive(savedLedger);
     }
-    bot.resetPaperHistory(savedLedger, archive, FifteenMinuteValueBot.RESET_REQUEST_ID);
+    bot.resetPaperHistory(savedLedger, archive, BtcOneMinutePatternBot.RESET_REQUEST_ID);
     await bot.flushLedger();
     return savedLedger ? 'reset' : 'fresh';
   }
@@ -227,7 +227,7 @@ async function main() {
     return;
   }
 
-  const Bot = FifteenMinuteValueBot;
+  const Bot = BtcOneMinutePatternBot;
   const startServer = require('./server');
   const fs = require('node:fs');
   const path = require('node:path');
@@ -243,13 +243,13 @@ async function main() {
   if (ledgerPath && savedStrategyId !== Bot.STRATEGY.id) {
     const legacyShadowFile = path.join(path.dirname(ledgerStore.filePath), 'trigger-price-shadow.json');
     if (fs.existsSync(legacyShadowFile)) {
-      let archivePath = `${legacyShadowFile}.archive-before-15m-${Date.now()}`;
+      let archivePath = `${legacyShadowFile}.archive-before-one-minute-pattern-${Date.now()}`;
       let suffix = 1;
       while (fs.existsSync(archivePath)) {
-        archivePath = `${legacyShadowFile}.archive-before-15m-${Date.now()}-${suffix++}`;
+        archivePath = `${legacyShadowFile}.archive-before-one-minute-pattern-${Date.now()}-${suffix++}`;
       }
       fs.renameSync(legacyShadowFile, archivePath);
-      console.log('Archived the inactive legacy shadow history before resetting the paper strategy.');
+      console.log('Archived the inactive legacy shadow history before resetting the new paper strategy.');
     }
   }
   await restoreOrResetLedger(bot, savedLedger, Bot.STRATEGY.id);
@@ -260,7 +260,7 @@ async function main() {
   bot.start();
   const server = startServer(bot, process.env.PORT || 3000);
 
-  console.log('MODE: PAPER ONLY -- the latest closed Binance BTC 15-minute candle selects a 3-window 5-minute sequence: green => DOWN 100, UP 100, UP 200; red => UP 100, DOWN 100, DOWN 200. One entry per 5-minute window uses the existing below-$0.50 OR conservative model-value gate, fresh asks, depth, fees and cash. Positions hold to official resolution. The paper ledger is reset to $5,000 and the previous ledger is archived; no live orders are submitted.');
+  console.log('MODE: PAPER ONLY -- the previous closed Binance BTC 5-minute candle selects UP after green or DOWN after red. The first three closed 1-minute candle colors are checked against the three-stage opposite-color pattern: 100 shares at minute 1, another 100 at minute 2, then 300 at minute 3 when the first two remain opposite and the third returns to the prior 5-minute color. One-minute dojis inherit the preceding effective candle color. There are no price/model gates; fills remain fresh-book, visible-depth, market-fee, cash-backed paper taker sweeps. Positions hold to official resolution. The $5,000 paper ledger is reset and prior records archived; no live orders are submitted.');
 
   let stopping = false;
   const shutdown = async () => {
@@ -289,5 +289,5 @@ if (require.main === module) {
 module.exports = {
   restoreOrResetLedger, HISTORY_RESET_REQUEST_ID, BOX_HISTORY_RESET_REQUEST_ID,
   WICK_HISTORY_RESET_REQUEST_ID, PRICE_RECOVERY_RESET_REQUEST_ID,
-  FIFTEEN_MINUTE_VALUE_RESET_REQUEST_ID: FifteenMinuteValueBot.RESET_REQUEST_ID,
+  BTC_ONE_MINUTE_PATTERN_RESET_REQUEST_ID: BtcOneMinutePatternBot.RESET_REQUEST_ID,
 };

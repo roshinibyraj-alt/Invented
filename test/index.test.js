@@ -23,24 +23,25 @@ function makeStubBot() {
   };
 }
 
-test('paper startup banner describes the three-window 15-minute candle pattern', () => {
+test('paper startup banner describes the three-stage one-minute pattern', () => {
   const source = fs.readFileSync(require.resolve('../index'), 'utf8');
-  assert.match(source, /green => DOWN 100, UP 100, UP 200; red => UP 100, DOWN 100, DOWN 200/i);
-  assert.match(source, /one entry per 5-minute window/i);
+  assert.match(source, /previous closed Binance BTC 5-minute candle selects UP after green or DOWN after red/i);
+  assert.match(source, /100 shares at minute 1, another 100 at minute 2, then 300 at minute 3/i);
+  assert.match(source, /no price\/model gates/i);
   assert.match(source, /Positions hold to official resolution/i);
-  assert.match(source, /paper ledger is reset to \$5,000 and the previous ledger is archived/i);
+  assert.match(source, /paper ledger is reset and prior records archived/i);
   assert.match(source, /No live orders are submitted/i);
   assert.doesNotMatch(source, /price-recovery ladder/i);
 });
 
-test('15-minute strategy archives the old ledger, resets to $5,000 once, then restores', async () => {
-  const Bot = require('../fifteen-minute-value-bot');
+test('one-minute pattern archives the old ledger, resets to $5,000 once, then restores', async () => {
+  const Bot = require('../btc-one-minute-pattern-bot');
   let archived = null;
   let saved = null;
   const store = {
     async archive(ledger) {
       archived = structuredClone(ledger);
-      return '/data/paper-ledger.archive-before-15m.json';
+      return '/data/paper-ledger.archive-before-one-minute-pattern.json';
     },
     async save(ledger) { saved = structuredClone(ledger); },
   };
@@ -62,7 +63,7 @@ test('15-minute strategy archives the old ledger, resets to $5,000 once, then re
   assert.deepEqual(saved.accounts['5m'].equityCurve, []);
   assert.equal(saved.ledgerReset.archivedClosed, 2);
   assert.equal(saved.ledgerReset.archivedOpen, 1);
-  assert.equal(saved.ledgerReset.archiveFile, 'paper-ledger.archive-before-15m.json');
+  assert.equal(saved.ledgerReset.archiveFile, 'paper-ledger.archive-before-one-minute-pattern.json');
   assert.equal(saved.historyResetRequestId, Bot.RESET_REQUEST_ID);
 
   const restarted = new Bot({ now: () => 1_800_000_000_001, marketData: {} });

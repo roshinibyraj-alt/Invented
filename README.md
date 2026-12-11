@@ -1,18 +1,17 @@
-# BTC 5-minute candle-pattern paper bot
+# BTC 5-minute one-minute-pattern paper bot
 
 The service runs a paper-only BTC 5-minute strategy. It does not sign or submit live Polymarket orders.
 
 ## Active strategy
 
-- The most recent fully closed Binance BTCUSDT 15-minute spot candle selects a sequence for its next three 5-minute windows: green → DOWN 100, UP 100, UP 200; red → UP 100, DOWN 100, DOWN 200. A doji, missing candle, or candle outside that three-window sequence blocks entries.
-- The existing Chainlink-aligned, time-aware model estimates the probability of each 5-minute outcome from spot-to-beat distance, time remaining, recent BTC movement, and uncertainty-aware mean reversion. It remains an experimental, uncalibrated estimate.
-- The selected side may be bought when its best ask is strictly below **$0.50**, or when its conservative model probability exceeds the executable ask plus the market taker fee. The two tests are alternatives; the $0.50 trigger does not depend on model readiness.
-- Each 5-minute window allows at most **one successful buy**. The first two windows use **100 shares** each; the third uses **200 shares**. Entries are all-or-none paper taker sweeps using fresh visible asks and the market fee schedule. Available cash and visible depth can prevent an entry.
+- The previous fully closed Binance BTCUSDT 5-minute spot candle selects the side for the current 5-minute Polymarket window: green selects **UP**, red selects **DOWN**. A 5-minute doji inherits the nearest earlier non-doji 5-minute candle.
+- The bot monitors the first three closed Binance 1-minute candles in that market window. If the previous 5-minute candle was green, red triggers a 100-share UP buy, red-red triggers another 100-share UP buy, and red-red-green triggers another 300-share UP buy. If the previous 5-minute candle was red, the exact opposite color sequence buys DOWN.
+- A 1-minute doji counts as the previous effective candle color. The dashboard prints all five 1-minute candles in the current window, including forming candles and OHLC values; only the first three closed candles can trigger entries.
+- Each matching stage can buy once. Each all-or-none paper taker sweep requires a fresh visible ask book, the market fee schedule, enough depth, and available cash. There is no entry price cap or model-value gate. A qualifying stage retries for up to one minute after its signal candle closes.
 - There is no take-profit, stop-loss, flip, or recovery entry. Open shares remain until official market resolution and settle at $1 or $0 per share.
 - The previous paper ledger is archived. The active ledger is reset to **$5,000**, with no positions or trade history, and a persistent reset marker prevents subsequent restarts from resetting it again.
-- The model-based value gate uses Polymarket PolyBolt's authenticated Chainlink price stream. Add `POLYMARKET_CLOB_API_KEY`, `POLYMARKET_CLOB_SECRET`, `POLYMARKET_CLOB_PASSPHRASE`, and `POLYMARKET_CHAINLINK_API_KEY` to the Railway service variables to enable it. Do not paste credentials into chat. Until all four are present and the Chainlink stream is fresh, the model stays in `WAITING`; the independent below-$0.50 entry rule remains active.
 
-The dashboard shows the current 15-minute candle, selected pattern side and share size for the current 5-minute slot, model values and entry checks, per-window buy status, paper positions, outcomes, and equity curve. It labels the model as experimental; the strategy is not evidence of profitability.
+The dashboard shows the previous 5-minute candle, all five 1-minute candles in the current window, the three stage states, Polymarket prices, paper positions, outcomes, and equity curve. The strategy is experimental and is not evidence of profitability.
 
 ## Run
 
@@ -25,7 +24,7 @@ npm start
 
 Set `PAPER_LEDGER_PATH` to persistent storage (Railway volume mounted at `/data`). `PORT` defaults to 3000. Setting `LIVE_TRADING=true` refuses startup. Dashboard `/`; state `/api/state`; health `/api/healthz`.
 
-The live Chainlink price feed uses Polymarket's authenticated [PolyBolt channel](https://docs.polymarket.com/migrate/rtds-to-polybolt). Its CLOB API credentials and Chainlink Data Streams key belong in Railway's secret variables, never in source control or chat.
+The candle colors come from Binance BTCUSDT spot klines. Order-book prices and visible depth come from Polymarket's CLOB; this bot only simulates taker fills.
 
 ## Protected full-history export
 

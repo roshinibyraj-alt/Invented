@@ -3,7 +3,7 @@ const test=require('node:test'),assert=require('node:assert/strict');
 const fs=require('node:fs'),os=require('node:os'),path=require('node:path'),net=require('node:net');
 const {spawn}=require('node:child_process');
 test('real process archives old history, resets once, and restores the new ledger on restart', async t => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), '15m-value-start-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'one-minute-pattern-start-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const file = path.join(dir, 'ledger.json');
   const legacyShadowFile = path.join(dir, 'trigger-price-shadow.json');
@@ -51,14 +51,14 @@ test('real process archives old history, resets once, and restores the new ledge
       await new Promise(resolve => setTimeout(resolve, 50));
     }
     assert.ok(state, `HTTP startup timed out: ${output}`);
-    const Bot = require('../fifteen-minute-value-bot');
+    const Bot = require('../btc-one-minute-pattern-bot');
     assert.equal(state.strategy.id, Bot.STRATEGY.id);
-    assert.equal(state.strategy.signalTimeframe, '15m');
-    assert.deepEqual(state.strategy.sharesByWindow, [100, 100, 200]);
-    assert.equal(state.strategy.maxBuysPerWindow, 1);
+    assert.equal(state.strategy.signalTimeframe, '5m + first three 1m candles');
+    assert.deepEqual(state.strategy.stageShares, [100, 100, 300]);
+    assert.equal(state.strategy.maxBuysPerWindow, 3);
     assert.equal(state.strategy.liveTradingEnabled, false);
-    assert.match(state.strategy.entryRule, /strictly below \$0\.50 OR/i);
-    assert.match(state.strategy.exits, /No intra-window take-profit, stop-loss or recovery buy/i);
+    assert.match(state.strategy.entryRule, /No price or model gate/i);
+    assert.match(state.strategy.exits, /No take-profit, stop-loss, flip, or recovery entry/i);
     assert.equal(state.accounts['5m'].cash, 5000);
     assert.equal(state.accounts['5m'].initialCapital, 5000);
     assert.equal(state.accounts['5m'].totalClosed, 0);
@@ -70,7 +70,7 @@ test('real process archives old history, resets once, and restores the new ledge
     if (run === 0) resetAt = state.ledgerReset.at;
     assert.equal(state.ledgerReset.at, resetAt);
     if (run === 0) {
-      shadowArchive = fs.readdirSync(dir).find(name => name.startsWith('trigger-price-shadow.json.archive-before-15m-'));
+      shadowArchive = fs.readdirSync(dir).find(name => name.startsWith('trigger-price-shadow.json.archive-before-one-minute-pattern-'));
       assert.ok(shadowArchive);
       assert.equal(fs.existsSync(legacyShadowFile), false);
     } else {
