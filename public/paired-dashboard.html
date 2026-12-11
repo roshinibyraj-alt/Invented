@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#0b1220">
-  <title>BTC 5m · $0.30 Stop + Recovery Flip Paper Bot</title>
+  <title>BTC 5m · Two-Stop Shadow Gate Paper Bot</title>
   <style>
     :root{color-scheme:dark;--bg:#0b1220;--panel:#131f33;--panel2:#192943;--line:#2b3b57;--text:#f4f7ff;--muted:#a6b5cd;--green:#3fe0a1;--red:#ff7185;--amber:#ffd166;--blue:#78a9ff;--violet:#b79bff}
     *{box-sizing:border-box}body{margin:0;background:linear-gradient(145deg,#101c31,var(--bg) 46%);color:var(--text);font:500 15px/1.45 system-ui,-apple-system,Segoe UI,sans-serif}
@@ -33,9 +33,19 @@
 <body>
 <main>
   <header class="top">
-      <div><h1>BTC 5-minute · Stop + Recovery Flip</h1><div id="updated" class="sub">Connecting to paper state…</div></div>
+      <div><h1>BTC 5-minute · Two-Stop Shadow Gate</h1><div id="updated" class="sub">Connecting to paper state…</div></div>
     <div id="mode" class="badge warn">PAPER</div>
   </header>
+  <section class="card" style="margin-bottom:12px">
+    <div class="head"><div><h2>Mode gate</h2><div class="sub">Shadow qualifies exactly one next paper-trading window.</div></div><span id="cycleMode" class="badge warn">SHADOW</span></div>
+    <div class="signal">
+      <div class="tile"><label>Controller now</label><strong id="cycleCurrent">SHADOW</strong></div>
+      <div class="tile"><label>Shadow stop-losses this window</label><strong id="cycleStops">0 / 2</strong></div>
+      <div class="tile"><label>Next window</label><strong id="cycleNext">SHADOW</strong></div>
+      <div class="tile"><label>Shadow ledger</label><strong id="shadowResults">—</strong></div>
+    </div>
+    <div id="cycleNotice" class="notice warn" style="margin-top:10px">Shadow mode simulates the strategy without using the trading ledger.</div>
+  </section>
   <section class="grid metrics">
     <article class="card metric"><label>Account value</label><strong id="equity">—</strong></article>
     <article class="card metric"><label>Available cash</label><strong id="cash">—</strong></article>
@@ -88,8 +98,12 @@
     </div>
     <div class="stack">
       <section class="card">
-        <div class="head"><div><h2>How this strategy works</h2><div class="sub">One initial position, one stop, and at most one recovery flip.</div></div></div>
+        <div class="head"><div><h2>How this strategy works</h2><div class="sub">Two simulated stop exits gate one paper-trading window.</div></div></div>
         <div class="list">
+          <div class="row"><div class="rowMain"><b>Start in shadow</b><small>Run the complete strategy against live books, but keep its simulated positions and results out of the paper-trading ledger.</small></div><span class="badge warn">NO ORDERS</span></div>
+          <div class="row"><div class="rowMain"><b>Require two stops in one window</b><small>Only two fully simulated $0.30 stop-loss fills in the same 5-minute shadow window qualify the next window.</small></div><span class="badge">2 STOPS</span></div>
+          <div class="row"><div class="rowMain"><b>Trade exactly one next window</b><small>Run the existing entry, stop, recovery-flip and take-profit rules in PAPER mode for the next 5-minute window.</small></div><span class="badge good">1 WINDOW</span></div>
+          <div class="row"><div class="rowMain"><b>Return to shadow at close</b><small>After that window ends, return to shadow regardless of its win or loss. Any unresolved paper position remains tracked for resolution.</small></div><span class="badge warn">SHADOW</span></div>
           <div class="row"><div class="rowMain"><b>Wait one minute</b><small>No orders in the first 60 seconds. A pre-minute signal must still be in the trigger band at +60 seconds.</small></div><span class="badge blue">60 SEC</span></div>
           <div class="row"><div class="rowMain"><b>Initial market buy</b><small>Buy 200 shares on the first side with a fresh best ask in $0.70–$0.73. No-cap market FOK; taker fees apply.</small></div><span class="badge">200</span></div>
           <div class="row"><div class="rowMain"><b>Stop at $0.30</b><small>Market-sell the full position with fees. The FOK waits if the full remaining size is not visible; execution can be below $0.30.</small></div><span class="badge warn">$0.30</span></div>
@@ -99,7 +113,7 @@
           <div class="row"><div class="rowMain"><b>Window close</b><small>Any remaining shares settle against the official market resolution.</small></div><span class="badge">5 MIN</span></div>
         </div>
         <div class="line"></div>
-        <div id="modelNotice" class="notice warn">PAPER ONLY. Market orders have no price cap/floor; stop fills can be below $0.30. The recovery buy is not sent unless the full size is available and affordable. Synthetic $1 TP credits are not real proceeds.</div>
+        <div id="modelNotice" class="notice warn">PAPER ONLY. Shadow simulations do not place orders or change the trading ledger. Paper-trading windows use market fills with fees; the $1/share take-profit credit is synthetic, not real proceeds.</div>
       </section>
       <section class="card">
         <div class="head"><div><h2>Decision log</h2><div class="sub">Signals, market buys, take-profits and window events.</div></div></div>
@@ -107,7 +121,7 @@
       </section>
     </div>
   </div>
-  <footer class="foot">PAPER ONLY · $0.30 full-position market FOK stop · One dynamically sized opposite recovery flip · Synthetic $1 TP credit is not a real $0.99 sale.</footer>
+  <footer class="foot">PAPER ONLY · Two fully simulated $0.30 stop exits in one shadow window unlock one paper-trading window · Then shadow resumes.</footer>
 </main>
 <script>
   const $ = (id) => document.getElementById(id);
@@ -197,9 +211,29 @@
     const account = state.account || {};
     const window = state.currentWindow || {};
     const rule = window.postOpenStrategy;
+    const cycle = state.modeCycle || {};
+    const currentMode = cycle.activeMode || state.executionMode || rule?.executionMode || 'SHADOW';
+    const nextMode = cycle.nextWindowMode || state.upcomingWindow?.executionMode || 'SHADOW';
+    const shadowAccount = state.shadowAccount || {};
     const quotes = window.quotes || {};
     $('mode').textContent = state.mode || 'PAPER';
     $('mode').className = 'badge good';
+    $('cycleMode').textContent = currentMode === 'PAPER_TRADING' ? 'PAPER TRADE' : 'SHADOW';
+    $('cycleMode').className = `badge ${currentMode === 'PAPER_TRADING' ? 'good' : 'warn'}`;
+    $('cycleCurrent').textContent = currentMode === 'PAPER_TRADING' ? 'PAPER TRADING' : 'SHADOW';
+    $('cycleStops').textContent = `${Number(rule?.stopLossCount || 0)} / ${Number(rule?.shadowStopLossesRequired || cycle.shadowStopLossesRequired || 2)}`;
+    $('cycleNext').textContent = nextMode === 'PAPER_TRADING' ? 'PAPER TRADING' : 'SHADOW';
+    $('shadowResults').textContent = `${Number(shadowAccount.totalClosed || 0)} closed · ${(shadowAccount.positions || []).length} open`;
+    if (currentMode === 'PAPER_TRADING') {
+      $('cycleNotice').textContent = 'This is the one qualified paper-trading window. At its close the bot returns to shadow regardless of result.';
+      $('cycleNotice').className = 'notice good';
+    } else if (nextMode === 'PAPER_TRADING') {
+      $('cycleNotice').textContent = 'Two full simulated stop-loss exits occurred in this shadow window. The next window will run the existing strategy in PAPER mode.';
+      $('cycleNotice').className = 'notice good';
+    } else {
+      $('cycleNotice').textContent = 'Shadow mode simulates the complete strategy without using the trading ledger. Two fully filled stop-loss exits must occur in this same window.';
+      $('cycleNotice').className = 'notice warn';
+    }
     $('updated').textContent = `Updated ${new Date(Number(state.now)).toLocaleTimeString()} · ${esc(state.status || 'RUNNING')}`;
     $('equity').textContent = money(account.equity);
     $('cash').textContent = money(account.cash);
@@ -264,12 +298,13 @@
       const pnl = Number(p.pnl || 0);
       return `<div class="row"><div class="rowMain"><b class="${p.side === 'UP' ? 'green' : 'violet'}">${esc(p.side)} · ${esc(p.status || 'CLOSED')}</b><small>${esc(p.entryCycle || 'Trade')} · ${time(p.closedAt)} · ${Number(p.initialShares || p.shares || 0).toFixed(2)} shares</small></div><div class="value ${pnl >= 0 ? 'green' : 'red'}">${money(pnl)}</div></div>`;
     }).join('') : '<div class="empty">No closed trades yet</div>';
-    const events = [...(rule?.events || []), ...(state.events || []).slice(0,8)].slice(0,12);
+      const events = [...(rule?.events || []), ...(state.events || []).slice(0,8)].slice(0,12);
     $('events').innerHTML = events.length ? events.map((e) => {
       const name = phaseLabel(e.type || e.action || e.message || 'EVENT');
       const side = e.side ? ` · ${esc(e.side)}` : '';
+        const eventMode = e.mode ? ` · ${e.mode === 'SHADOW' ? 'SHADOW' : 'PAPER'}` : '';
       const detail = e.reason || e.message || (e.pnl != null ? `Net ${money(e.pnl)}` : '');
-      return `<div class="row"><div class="rowMain"><b>${name}${side}</b><small>${esc(detail)}</small></div><small class="muted">${time(e.at)}</small></div>`;
+        return `<div class="row"><div class="rowMain"><b>${name}${side}<span class="sub">${eventMode}</span></b><small>${esc(detail)}</small></div><small class="muted">${time(e.at)}</small></div>`;
     }).join('') : '<div class="empty">Waiting for the first signal</div>';
   }
   async function poll() {

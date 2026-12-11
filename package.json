@@ -2,7 +2,7 @@
   "name": "invented-btc5m-post-open-threshold-paper-bot",
   "version": "6.0.0",
   "private": true,
-  "description": "BTC 5m PAPER bot with delayed $0.70-$0.73 entries, a $0.30 full-position stop, one dynamically sized recovery flip, and synthetic take-profit credits.",
+  "description": "BTC 5m PAPER bot with a two-stop shadow gate, one qualified paper-trading window, then automatic return to shadow.",
   "main": "index.js",
   "scripts": {
     "start": "node index.js",

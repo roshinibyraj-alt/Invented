@@ -84,3 +84,47 @@ test('equity chart clears stale paths when there are no valid samples', async ()
   assert.equal(elements.get('curveCurrent').textContent, '$5,000.00');
   assert.equal(elements.get('maxDrawdown').textContent, '—');
 });
+
+test('dashboard clearly shows the shadow gate and next paper-trading window', async () => {
+  const elements = await renderDashboard({
+    now: 4_000,
+    mode: 'PAPER',
+    executionMode: 'SHADOW',
+    status: 'RUNNING',
+    modeCycle: {
+      activeMode: 'SHADOW',
+      nextWindowMode: 'PAPER_TRADING',
+      shadowStopLossesRequired: 2,
+    },
+    shadowAccount: { totalClosed: 2, positions: [] },
+    account: {
+      equity: 5_000,
+      cash: 5_000,
+      realizedPnl: 0,
+      positions: [],
+      history: [],
+      equityCurve: [],
+    },
+    currentWindow: {
+      title: 'BTC 5m test',
+      secondsElapsed: 120,
+      secondsRemaining: 180,
+      quotes: {},
+      postOpenStrategy: {
+        status: 'POSITION_OPEN',
+        phase: 'POSITION_OPEN',
+        executionMode: 'SHADOW',
+        stopLossCount: 2,
+        shadowStopLossesRequired: 2,
+        observationEndsAt: 0,
+        events: [],
+      },
+    },
+  });
+  assert.equal(elements.get('mode').textContent, 'PAPER');
+  assert.equal(elements.get('cycleMode').textContent, 'SHADOW');
+  assert.equal(elements.get('cycleCurrent').textContent, 'SHADOW');
+  assert.equal(elements.get('cycleStops').textContent, '2 / 2');
+  assert.equal(elements.get('cycleNext').textContent, 'PAPER TRADING');
+  assert.match(elements.get('cycleNotice').textContent, /next window will run the existing strategy in PAPER mode/i);
+});
