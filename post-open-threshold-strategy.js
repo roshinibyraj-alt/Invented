@@ -1,13 +1,19 @@
 'use strict';
 
 module.exports = Object.freeze({
-  id: 'invented-btc5m-post-open-070-stop-flip-v1',
+  id: 'invented-btc5m-shadow-two-stop-gate-v1',
   version: 1,
-  name: 'BTC 5m · $0.30 stop with one $10 recovery flip',
+  name: 'BTC 5m · Two-stop shadow gate',
   mode: 'PAPER',
+  liveTradingEnabled: false,
   timeframes: ['5m'],
   source: 'Polymarket BTC 5-minute UP/DOWN CLOB',
   windowMs: 300_000,
+  modePolicy: 'Start every window in SHADOW. Count fully simulated $0.30 stop-loss exits within that same shadow window; after two, run exactly the next 5-minute window in PAPER_TRADING mode, then return to SHADOW regardless of its result.',
+  shadowStopLossesRequired: 2,
+  shadowStopLossScope: 'Two fully simulated stop-loss fills within one 5-minute window; never carry a stop count across windows.',
+  paperTradeWindowsAfterQualification: 1,
+  afterPaperTradeMode: 'SHADOW',
   observationMs: 60_000,
   triggerPrice: 0.70,
   triggerMaxPrice: 0.73,
@@ -34,5 +40,5 @@ module.exports = Object.freeze({
   exitRule: 'A full-position market-sell FOK stop activates when best bid is at or below $0.30; it sweeps visible bids with fees and no price floor. Only after the initial stop fully closes, buy the opposite side once with a dynamically sized no-cap market FOK. Size the recovery so the combined window is projected to net +$10 after fees if that position reaches the existing $0.99 TP (synthetic $1/share paper credit). The flipped leg has the same $0.30 stop; if hit, no third entry is allowed.',
   resolutionRule: 'Cancel unfilled entries at window close. Any remaining position settles against the official market outcome. An unfilled stop FOK remains open and blocks the opposite entry until the full close executes.',
   executionRule: 'PAPER ONLY. Initial and recovery buys use no-cap market FOKs with taker fees. Stops use no-floor market-sell FOKs with taker fees; if visible depth cannot fill the full remaining position, no partial close or flip is recorded. A market order can execute materially beyond its trigger.',
-  warning: 'Experimental paper simulation, not live execution or a profit guarantee. The $0.30 stop can fill below $0.30; a recovery buy can sweep at unfavorable prices or remain unfilled if depth/cash is insufficient. The $1/share take-profit credit is synthetic and is not a real $0.99 sale.',
+  warning: 'PAPER ONLY; no live orders. Shadow windows simulate the complete strategy against current books and never alter the trading ledger. Two completed simulated stop-loss exits must occur within one shadow window to qualify exactly the next window for paper trading. The bot returns to shadow mode after that one window regardless of outcome. The $0.30 stop can fill below $0.30; recovery fills and synthetic $1/share take-profit credits are not guarantees or real proceeds.',
 });

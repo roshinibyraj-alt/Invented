@@ -23,17 +23,15 @@ function makeStubBot() {
   };
 }
 
-test('paper startup banner matches the stop-and-one-flip recovery strategy', () => {
+test('paper startup banner describes the two-stop shadow gate and paper-only trade window', () => {
   const source = fs.readFileSync(require.resolve('../index'), 'utf8');
-  assert.match(source, /place no orders for the first 60 seconds/i);
-  assert.match(source, /first side whose fresh best ask is in \$0\.70-\$0\.73/i);
-  assert.match(source, /buy 200 shares.*no-cap market FOK/i);
-  assert.match(source, /best bid at or below \$0\.30/i);
-  assert.match(source, /at most one no-cap market FOK buy on the opposite side/i);
-  assert.match(source, /projected \+\$10 whole-window net/i);
-  assert.match(source, /archive the previous ledger once, reset to \$5,000/i);
+  assert.match(source, /every BTC 5-minute window starts in SHADOW/i);
+  assert.match(source, /without trading-ledger orders/i);
+  assert.match(source, /Two fully filled simulated \$0\.30 stop exits in the same shadow window/i);
+  assert.match(source, /exactly the next window for PAPER_TRADING/i);
+  assert.match(source, /After the paper-trading window closes, return to SHADOW regardless of result/i);
+  assert.match(source, /archive and reset the paper ledger to \$5,000/i);
   assert.match(source, /No live orders are submitted/i);
-  assert.match(source, /reset to \$5,000/i);
   assert.doesNotMatch(source, /price-recovery ladder/i);
 });
 
@@ -283,6 +281,11 @@ test('post-open strategy archives the old ledger and resets once', async () => {
   assert.deepEqual(saved.accounts['5m'].positions, []);
   assert.deepEqual(saved.accounts['5m'].history, []);
   assert.deepEqual(saved.accounts['5m'].equityCurve, []);
+  assert.equal(saved.shadowAccount.initialCapital, 5000);
+  assert.equal(saved.shadowAccount.cash, 5000);
+  assert.deepEqual(saved.shadowAccount.positions, []);
+  assert.deepEqual(saved.shadowAccount.history, []);
+  assert.equal(saved.modeCycle.activeMode, 'SHADOW');
   assert.deepEqual(saved.windowTrades, {});
   assert.equal(saved.ledgerReset.archivedClosed, 41);
   assert.equal(saved.ledgerReset.archivedOpen, 2);
@@ -316,6 +319,21 @@ test('post-open strategy restart restores its current ledger without resetting a
         history: [closedTrade],
       },
     },
+    shadowAccount: {
+      initialCapital: 5000,
+      cash: 5_000,
+      positions: [],
+      history: [],
+      equityCurve: [],
+    },
+    modeCycle: {
+      activeMode: 'PAPER_TRADING',
+      currentWindowStart: 1_800_000_000_000,
+      nextTradeWindowStart: null,
+      lastTradeWindowStart: 1_800_000_000_000,
+      lastTradeWindowCompletedAt: null,
+      lastShadowQualifiedWindowStart: null,
+    },
     events: [],
     windowTrades: { '123': { pairEntryStatus: 'FILLED' } },
   };
@@ -332,6 +350,7 @@ test('post-open strategy restart restores its current ledger without resetting a
   assert.deepEqual(bot.windowTrades, { '123': { pairEntryStatus: 'FILLED' } });
   assert.equal(bot.historyResetRequestId, Bot.RESET_REQUEST_ID);
   assert.deepEqual(flushed.accounts['5m'].positions, [position]);
+  assert.equal(bot.modeCycle.activeMode, 'PAPER_TRADING');
 });
 
 test('approved post-open ledger reset archives current activity once and restarts at $5,000', async () => {

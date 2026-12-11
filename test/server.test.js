@@ -127,11 +127,14 @@ test('root and paired routes both serve the current $0.70-$0.73 paper strategy',
   const paired = await (await fetch(`${base}/paired`)).text();
   assert.equal(response.status, 200);
   assert.equal(html, paired);
-  assert.match(html, /BTC 5-minute · Stop \+ Recovery Flip/i);
+  assert.match(html, /BTC 5-minute · Two-Stop Shadow Gate/i);
+  assert.match(html, /Mode gate/i);
+  assert.match(html, /Start in shadow/i);
+  assert.match(html, /two stops in one window/i);
   assert.match(html, /first 60 seconds/i);
   assert.match(html, /best ask in \$0\.70–\$0\.73/i);
   assert.match(html, /market FOK/i);
-  assert.match(html, /no price cap/i);
+  assert.match(html, /no-cap market FOK/i);
   assert.match(html, /stop at \$0\.30/i);
   assert.match(html, /one recovery flip/i);
   assert.doesNotMatch(html, /0\.80|0\.50|no stop loss|rearm/i);

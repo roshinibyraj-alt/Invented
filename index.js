@@ -23,6 +23,7 @@ async function restoreOrResetLedger(bot, savedLedger, strategyId) {
     if (savedLedger && ![
       strategyId,
       PREVIOUS_PRICE_RECOVERY_STRATEGY_ID,
+      'invented-btc5m-post-open-dual-trigger-market-v2',
       'invented-btc5m-paired-binary-tp-v1',
       'invented-btc5m-post-open-threshold-rearm-v1',
       IndependentPriceRecoveryBot.STRATEGY.id,
@@ -237,7 +238,7 @@ async function main() {
   bot.start();
   const server = startServer(bot, process.env.PORT || 3000);
 
-  console.log('MODE: PAPER ONLY -- archive the previous ledger once, reset to $5,000, and preserve the new reset marker. For each BTC 5-minute window, place no orders for the first 60 seconds; afterward buy 200 shares on the first side whose fresh best ask is in $0.70-$0.73 with a fee-bearing no-cap market FOK. Do not enter the other side on a band touch. If the open position reaches a best bid at or below $0.30, market-sell the full position with fees using FOK; after the initial stop fully closes, make at most one no-cap market FOK buy on the opposite side, dynamically sized for a projected +$10 whole-window net if it reaches the existing synthetic $1/share TP. The recovery leg has the same $0.30 stop; no third entry. Remaining positions settle at official resolution. No live orders are submitted.');
+  console.log('MODE: PAPER ONLY -- archive and reset the paper ledger to $5,000, then preserve the new reset marker. Every BTC 5-minute window starts in SHADOW: simulate the existing strategy against live books without trading-ledger orders. Two fully filled simulated $0.30 stop exits in the same shadow window qualify exactly the next window for PAPER_TRADING. That one window uses the existing 60-second observation, $0.70-$0.73 first-side trigger, 200-share no-cap market FOK, full-position $0.30 stop, at most one dynamically sized opposite recovery flip, and synthetic $1/share TP. After the paper-trading window closes, return to SHADOW regardless of result; no live orders are submitted.');
 
   let stopping = false;
   const shutdown = async () => {

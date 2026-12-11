@@ -18,7 +18,7 @@ function q(side, now, { bid = 0.40, ask = 0.42, bidSize = 500, askSize = 500, bi
   };
 }
 
-function setup({ feesEnabled = true } = {}) {
+function setup({ feesEnabled = true, executionMode = 'PAPER_TRADING' } = {}) {
   let now = START + 10_000;
   const market = {
     id: 'threshold-market',
@@ -36,6 +36,9 @@ function setup({ feesEnabled = true } = {}) {
     resolvedWinner() { return null; },
   };
   const bot = new Bot({ marketData, now: () => now });
+  if (executionMode === 'PAPER_TRADING') {
+    bot.modeCycle.nextTradeWindowStart = START;
+  }
   bot.records['5m'].market = market;
   bot.records['5m'].quotes = {
     UP: q('UP', now),
@@ -53,6 +56,12 @@ function setup({ feesEnabled = true } = {}) {
     },
     consider() { bot.consider('5m', now); },
   };
+}
+
+function replaceCurrentMarket(ctx, start) {
+  ctx.market.start = start;
+  ctx.market.end = start + Bot.STRATEGY.windowMs;
+  ctx.bot.records['5m'].market = ctx.market;
 }
 
 function signalUp(ctx, at = START + 20_000) {
@@ -93,6 +102,122 @@ test('waits through the first minute and buys the first side still in the trigge
   assert.equal(state.entryOrder.status, 'FILLED');
   assert.equal(state.entryOrder.type, 'MARKET_BUY_FOK_NO_PRICE_CAP');
   assert.equal(ctx.bot.accounts['5m'].positions[0].side, 'DOWN');
+});
+
+test('shadow simulates the existing entry without changing the paper-trading ledger', () => {
+  const ctx = setup({ executionMode: 'SHADOW' });
+  signalUp(ctx);
+  ctx.setNow(START + 60_000);
+  ctx.setQuote('UP', { bid: 0.71, ask: 0.72 });
+  ctx.setQuote('DOWN', { bid: 0.18, ask: 0.20 });
+  ctx.consider();
+
+  const state = ctx.bot.windowTrades[String(START)];
+  assert.equal(state.executionMode, 'SHADOW');
+  assert.equal(ctx.bot.shadowAccount.positions.length, 1);
+  assert.equal(ctx.bot.shadowAccount.positions[0].side, 'UP');
+  assert.equal(ctx.bot.accounts['5m'].positions.length, 0);
+  assert.equal(ctx.bot.accounts['5m'].cash, 5000);
+  assert.ok(state.events.every((event) => event.mode === 'SHADOW'));
+});
+
+test('shadow resolution records the simulated result without changing trading cash', async () => {
+  const ctx = setup({ executionMode: 'SHADOW' });
+  signalUp(ctx);
+  ctx.setNow(START + 60_000);
+  ctx.setQuote('UP', { bid: 0.71, ask: 0.72 });
+  ctx.setQuote('DOWN', { bid: 0.18, ask: 0.20 });
+  ctx.consider();
+  ctx.bot.data.resolvedWinner = () => 'UP';
+
+  ctx.setNow(START + Bot.STRATEGY.windowMs + 1);
+  await ctx.bot.settle(ctx.now);
+
+  assert.equal(ctx.bot.shadowAccount.positions.length, 0);
+  assert.equal(ctx.bot.shadowAccount.history.length, 1);
+  assert.equal(ctx.bot.shadowAccount.history[0].status, 'RESOLVED');
+  assert.ok(ctx.bot.shadowAccount.history[0].pnl > 0);
+  assert.equal(ctx.bot.accounts['5m'].cash, 5000);
+  assert.equal(ctx.bot.accounts['5m'].history.length, 0);
+});
+
+test('a shadow stop trigger with insufficient full-size depth does not count toward the gate', () => {
+  const ctx = setup({ executionMode: 'SHADOW' });
+  signalUp(ctx);
+  ctx.setNow(START + 60_000);
+  ctx.setQuote('UP', { bid: 0.71, ask: 0.72 });
+  ctx.setQuote('DOWN', { bid: 0.18, ask: 0.20 });
+  ctx.consider();
+
+  ctx.setNow(START + 80_000);
+  ctx.setQuote('UP', { bid: 0.30, ask: 0.31, bids: [{ price: 0.30, size: 100 }] });
+  ctx.setQuote('DOWN', { bid: 0.41, ask: 0.42, asks: [{ price: 0.42, size: 10_000 }] });
+  ctx.consider();
+
+  const state = ctx.bot.windowTrades[String(START)];
+  assert.equal(state.stopLossCount, 0);
+  assert.equal(state.phase, 'POSITION_OPEN');
+  assert.equal(ctx.bot.shadowAccount.positions[0].stopOrder.status, 'WAITING_FOR_STOP_DEPTH');
+  assert.equal(ctx.bot.modeCycle.nextTradeWindowStart, null);
+  assert.equal(ctx.bot.accounts['5m'].positions.length, 0);
+});
+
+test('two full shadow stops qualify exactly one next paper window, then shadow resumes', () => {
+  const ctx = setup({ executionMode: 'SHADOW' });
+  signalUp(ctx);
+  ctx.setNow(START + 60_000);
+  ctx.setQuote('UP', { bid: 0.71, ask: 0.72 });
+  ctx.setQuote('DOWN', { bid: 0.18, ask: 0.20 });
+  ctx.consider();
+  const shadowState = ctx.bot.windowTrades[String(START)];
+
+  ctx.setNow(START + 80_000);
+  ctx.setQuote('UP', { bid: 0.30, ask: 0.31, bids: [{ price: 0.30, size: 500 }] });
+  ctx.setQuote('DOWN', { bid: 0.41, ask: 0.42, asks: [{ price: 0.42, size: 10_000 }] });
+  ctx.consider();
+  assert.equal(shadowState.stopLossCount, 1);
+  assert.equal(ctx.bot.modeCycle.nextTradeWindowStart, null);
+
+  ctx.setNow(START + 100_000);
+  ctx.setQuote('DOWN', { bid: 0.30, ask: 0.31, bids: [{ price: 0.30, size: 10_000 }] });
+  ctx.setQuote('UP', { bid: 0.20, ask: 0.22 });
+  ctx.consider();
+  assert.equal(shadowState.stopLossCount, 2);
+  assert.equal(ctx.bot.shadowAccount.history.length, 2);
+  assert.equal(ctx.bot.modeCycle.nextTradeWindowStart, START + Bot.STRATEGY.windowMs);
+  assert.equal(ctx.bot.accounts['5m'].history.length, 0);
+  assert.equal(ctx.bot.accounts['5m'].positions.length, 0);
+
+  const tradeStart = START + Bot.STRATEGY.windowMs;
+  replaceCurrentMarket(ctx, tradeStart);
+  ctx.setNow(tradeStart + 30_000);
+  ctx.setQuote('UP', { bid: 0.71, ask: 0.72 });
+  ctx.setQuote('DOWN', { bid: 0.18, ask: 0.20 });
+  ctx.consider();
+  const tradeState = ctx.bot.windowTrades[String(tradeStart)];
+  assert.equal(tradeState.executionMode, 'PAPER_TRADING');
+  assert.equal(ctx.bot.accounts['5m'].positions.length, 0);
+
+  ctx.setNow(tradeStart + 60_000);
+  ctx.setQuote('UP', { bid: 0.71, ask: 0.72 });
+  ctx.setQuote('DOWN', { bid: 0.18, ask: 0.20 });
+  ctx.consider();
+  assert.equal(ctx.bot.accounts['5m'].positions.length, 1);
+  assert.equal(ctx.bot.accounts['5m'].positions[0].entryCycle, 'INITIAL');
+  assert.equal(ctx.bot.shadowAccount.positions.length, 0);
+
+  ctx.setNow(tradeStart + Bot.STRATEGY.windowMs);
+  ctx.consider();
+  assert.equal(ctx.bot.modeCycle.activeMode, 'SHADOW');
+  assert.equal(ctx.bot.snapshot().executionMode, 'SHADOW');
+  assert.equal(tradeState.nextWindowMode, 'SHADOW');
+
+  const followingStart = tradeStart + Bot.STRATEGY.windowMs;
+  replaceCurrentMarket(ctx, followingStart);
+  ctx.setNow(followingStart + 20_000);
+  ctx.consider();
+  assert.equal(ctx.bot.windowTrades[String(followingStart)].executionMode, 'SHADOW');
+  assert.equal(ctx.bot.modeCycle.nextTradeWindowStart, null);
 });
 
 test('asks above $0.73 do not trigger and the bot waits for a fresh in-band ask', () => {
@@ -344,7 +469,7 @@ test('unfilled market FOK is canceled at window end and no pre-window entry rema
 test('new strategy archives and resets to $5,000 once on deployment', async () => {
   const { restoreOrResetLedger } = require('../index');
   const oldStrategyId = Bot.PREVIOUS_STRATEGY_ID;
-  const oldResetRequestId = 'btc5m-postopen-070-market-reset-20261211-v1';
+  const oldResetRequestId = 'btc5m-postopen-070-stop-flip-reset-20261211-v1';
   assert.notEqual(Bot.STRATEGY.id, oldStrategyId);
   assert.notEqual(Bot.RESET_REQUEST_ID, oldResetRequestId);
   assert.equal(Bot.STARTING_CAPITAL, 5000);
@@ -382,6 +507,12 @@ test('new strategy archives and resets to $5,000 once on deployment', async () =
   assert.equal(saved.accounts['5m'].cash, 5000);
   assert.equal(saved.accounts['5m'].history.length, 0);
   assert.equal(saved.accounts['5m'].positions.length, 0);
+  assert.equal(saved.shadowAccount.initialCapital, 5000);
+  assert.equal(saved.shadowAccount.cash, 5000);
+  assert.equal(saved.shadowAccount.history.length, 0);
+  assert.equal(saved.shadowAccount.positions.length, 0);
+  assert.equal(saved.modeCycle.activeMode, 'SHADOW');
+  assert.equal(saved.modeCycle.nextTradeWindowStart, null);
 
   const restarted = setup().bot;
   restarted.ledgerStore = ctx.bot.ledgerStore;
@@ -389,4 +520,6 @@ test('new strategy archives and resets to $5,000 once on deployment', async () =
   assert.equal(archiveCount, 1);
   assert.equal(restarted.accounts['5m'].history.length, 0);
   assert.equal(restarted.historyResetRequestId, Bot.RESET_REQUEST_ID);
+  assert.equal(restarted.shadowAccount.cash, 5000);
+  assert.equal(restarted.modeCycle.activeMode, 'SHADOW');
 });

@@ -61,6 +61,11 @@ test('new strategy dashboard replaces the old root page and remains available at
   assert.equal(state.strategy.recoveryTargetNetProfit, 10);
   assert.equal(state.strategy.takeProfitLimitPrice, 0.99);
   assert.equal(state.strategy.maxEntriesPerWindow, 2);
+  assert.equal(state.strategy.shadowStopLossesRequired, 2);
+  assert.equal(state.strategy.paperTradeWindowsAfterQualification, 1);
+  assert.equal(state.strategy.afterPaperTradeMode, 'SHADOW');
+  assert.equal(state.executionMode, 'SHADOW');
+  assert.equal(state.currentWindow.postOpenStrategy.executionMode, 'SHADOW');
   assert.equal(state.account.positions.length, 0);
   assert.equal(state.currentWindow.postOpenStrategy.phase, 'INITIAL_OBSERVATION');
   assert.equal(state.upcomingWindow.status, 'NO_PREWINDOW_ENTRY');
@@ -68,12 +73,14 @@ test('new strategy dashboard replaces the old root page and remains available at
   const root = await (await fetch(url)).text();
   const separate = await (await fetch(`${url}/paired`)).text();
   assert.equal(root, separate);
-  assert.match(root, /BTC 5-minute · Stop \+ Recovery Flip/);
+  assert.match(root, /BTC 5-minute · Two-Stop Shadow Gate/);
+  assert.match(root, /Mode gate/);
+  assert.match(root, /Two simulated stop exits gate one paper-trading window/);
   assert.match(root, /Wait one minute/);
   assert.match(root, /One recovery flip/);
   assert.match(root, /\$0\.30 stop/i);
   assert.match(root, /execution can be below \$0\.30/i);
-  assert.match(separate, /synthetic \$1 TP credit is not a real \$0\.99 sale/i);
+  assert.match(separate, /synthetic, not real proceeds/i);
   assert.match(separate, /color-scheme:\s*dark/i);
   assert.match(separate, /viewport-fit=cover/i);
   assert.match(separate, /Equity curve/);

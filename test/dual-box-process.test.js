@@ -31,7 +31,7 @@ test('real process archives the old ledger, resets once, and preserves the reset
   await new Promise(r=>setTimeout(r,50));
  }
  assert.ok(state,'HTTP startup timed out: '+output);
-     assert.equal(state.strategy.id,'invented-btc5m-post-open-070-stop-flip-v1');
+    assert.equal(state.strategy.id,'invented-btc5m-shadow-two-stop-gate-v1');
    assert.equal(Object.hasOwn(state,'triggerPriceShadow'),false);
    assert.equal(Object.hasOwn(state,'shadowCutoffComparison'),false);
    assert.equal(fs.existsSync(path.join(dir,'trigger-price-shadow.json')),false);
@@ -54,6 +54,15 @@ test('real process archives the old ledger, resets once, and preserves the reset
     assert.equal(state.strategy.recoveryTargetNetProfit,10);
   assert.equal(state.strategy.takeProfitLimitPrice,0.99);
    assert.equal(state.strategy.maxEntriesPerWindow,2);
+    assert.equal(state.strategy.liveTradingEnabled,false);
+    assert.equal(state.strategy.shadowStopLossesRequired,2);
+    assert.equal(state.strategy.paperTradeWindowsAfterQualification,1);
+    assert.equal(state.strategy.afterPaperTradeMode,'SHADOW');
+    assert.equal(state.executionMode,'SHADOW');
+    assert.equal(state.modeCycle.activeMode,'SHADOW');
+    assert.equal(state.modeCycle.nextWindowMode,'SHADOW');
+    assert.equal(state.shadowAccount.initialCapital,5000);
+    assert.equal(state.shadowAccount.history.length,0);
    assert.match(state.strategy.entryRule,/place no orders in the first 60 seconds/i);
    assert.match(state.strategy.entryRule,/first side whose fresh best ask is in the \$0\.70–\$0\.73 band/i);
     assert.match(state.strategy.exitRule,/full-position market-sell FOK stop/i);

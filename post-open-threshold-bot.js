@@ -10,8 +10,8 @@ const TRIGGER_PRICE = STRATEGY.triggerPrice;
 const TRIGGER_MAX_PRICE = STRATEGY.triggerMaxPrice;
 const STOP_PRICE = STRATEGY.stopLossTrigger;
 const TP_PRICE = STRATEGY.takeProfitLimitPrice;
-const RESET_REQUEST_ID = 'btc5m-postopen-070-stop-flip-reset-20261211-v1';
-const PREVIOUS_STRATEGY_ID = 'invented-btc5m-post-open-dual-trigger-market-v2';
+const RESET_REQUEST_ID = 'btc5m-shadow-two-stop-gate-reset-20261211-v1';
+const PREVIOUS_STRATEGY_ID = 'invented-btc5m-post-open-070-stop-flip-v1';
 const PREVIOUS_PAIRED_STRATEGY_ID = 'invented-btc5m-paired-binary-tp-v1';
 const STARTING_CAPITAL = 5000;
 
@@ -20,6 +20,10 @@ function emptyState(windowStart) {
     windowStart,
     windowEnd: windowStart + STRATEGY.windowMs,
     strategyMode: STRATEGY.id,
+    executionMode: null,
+    stopLossCount: 0,
+    shadowQualificationAt: null,
+    nextWindowMode: 'SHADOW',
     status: 'OBSERVING_FIRST_MINUTE',
     phase: 'INITIAL_OBSERVATION',
     observationEndsAt: windowStart + STRATEGY.observationMs,
@@ -220,13 +224,38 @@ class PostOpenThresholdBot extends IndependentPriceRecoveryBot {
   constructor(options = {}) {
     super(options);
     this.postOpenStrategyId = STRATEGY.id;
+    this.shadowAccount = this.emptyPaperAccount();
+    this.modeCycle = {
+      activeMode: 'SHADOW',
+      currentWindowStart: null,
+      nextTradeWindowStart: null,
+      lastTradeWindowStart: null,
+      lastTradeWindowCompletedAt: null,
+      lastShadowQualifiedWindowStart: null,
+    };
+    this.shadowLastSettlement = 0;
+  }
+
+  emptyPaperAccount() {
+    return { initialCapital: STARTING_CAPITAL, cash: STARTING_CAPITAL,
+      positions: [], history: [], equityCurve: [] };
   }
 
   resetPaperHistory(savedLedger, archiveFile, requestId = RESET_REQUEST_ID) {
     const previous = savedLedger?.accounts?.['5m'];
     this.accounts = {
-      '5m': { initialCapital: STARTING_CAPITAL, cash: STARTING_CAPITAL, positions: [], history: [], equityCurve: [] },
+      '5m': this.emptyPaperAccount(),
     };
+    this.shadowAccount = this.emptyPaperAccount();
+    this.modeCycle = {
+      activeMode: 'SHADOW',
+      currentWindowStart: null,
+      nextTradeWindowStart: null,
+      lastTradeWindowStart: null,
+      lastTradeWindowCompletedAt: null,
+      lastShadowQualifiedWindowStart: null,
+    };
+    this.shadowLastSettlement = 0;
     this.events = [];
     this.windowTrades = {};
     this.pendingEntries.clear();
@@ -240,24 +269,51 @@ class PostOpenThresholdBot extends IndependentPriceRecoveryBot {
       archivedClosed: previous?.history?.length || 0,
       archivedOpen: previous?.positions?.length || 0,
       previousCash: previous?.cash ?? null,
-      reason: 'User requested an archive and fresh $5,000 ledger for the $0.30 stop, one recovery flip, and +$10 whole-window net target strategy.',
+      archivedShadowClosed: savedLedger?.shadowAccount?.history?.length || 0,
+      archivedShadowOpen: savedLedger?.shadowAccount?.positions?.length || 0,
+      reason: 'User requested an archive and fresh $5,000 paper and shadow ledgers for the two-stop shadow gate.',
     };
     this.historyResetRequestId = requestId;
     this.capitalAdjustment = null;
-    this.log(`Archived ${previous?.history?.length || 0} closed trades and ${previous?.positions?.length || 0} open positions; started a fresh $${STARTING_CAPITAL.toFixed(2)} stop-and-recovery paper ledger.`);
+    this.log(`Archived ${previous?.history?.length || 0} closed trades and ${previous?.positions?.length || 0} open positions; reset paper and shadow ledgers to $${STARTING_CAPITAL.toFixed(2)} and started in SHADOW mode.`);
     this.dirty = true;
+  }
+
+  modeForWindow(windowStart) {
+    if (this.modeCycle.currentWindowStart === windowStart) {
+      return this.modeCycle.activeMode || 'SHADOW';
+    }
+
+    let mode = 'SHADOW';
+    if (Number(this.modeCycle.nextTradeWindowStart) === Number(windowStart)) {
+      mode = 'PAPER_TRADING';
+      this.modeCycle.nextTradeWindowStart = null;
+      this.modeCycle.lastTradeWindowStart = windowStart;
+    } else if (this.modeCycle.nextTradeWindowStart != null
+      && Number(this.modeCycle.nextTradeWindowStart) < Number(windowStart)) {
+      // Qualification is for exactly the next window; never carry a missed gate forward.
+      this.modeCycle.nextTradeWindowStart = null;
+    }
+    this.modeCycle.activeMode = mode;
+    this.modeCycle.currentWindowStart = windowStart;
+    this.dirty = true;
+    return mode;
   }
 
   windowState(windowStart) {
     const key = String(windowStart);
     if (!this.windowTrades[key]) this.windowTrades[key] = emptyState(windowStart);
     const state = this.windowTrades[key];
+    if (!state.executionMode) state.executionMode = this.modeForWindow(windowStart);
+    const account = state.executionMode === 'SHADOW'
+      ? this.shadowAccount : this.accounts['5m'];
     const positions = [
-      ...this.accounts['5m'].positions,
-      ...this.accounts['5m'].history,
+      ...account.positions,
+      ...account.history,
     ].filter((position) => Number(position.windowStart) === Number(windowStart)
       && position.strategyId === STRATEGY.id);
-    const openIds = new Set(this.accounts['5m'].positions.map((position) => position.id));
+    const openIds = new Set(account.positions.map((position) => position.id));
+    state.stopLossCount = positions.filter((position) => position.exitReason === 'STOP_LOSS').length;
     const initial = positions.find((position) => position.entryCycle === 'INITIAL');
     const opposite = positions.find((position) => position.entryCycle === 'OPPOSITE');
     if (initial) state.initialPositionId = initial.id;
@@ -289,6 +345,8 @@ class PostOpenThresholdBot extends IndependentPriceRecoveryBot {
       if (state.phase === 'STOPPED_AFTER_FLIP' || state.phase === 'RECOVERY_FLIP_PENDING'
         || state.phase === 'COMPLETE_TP') state.status = state.phase;
     }
+    state.nextWindowMode = this.modeCycle.nextTradeWindowStart === Number(state.windowEnd)
+      ? 'PAPER_TRADING' : 'SHADOW';
     const keys = Object.keys(this.windowTrades).sort((a, b) => Number(a) - Number(b));
     for (const old of keys.slice(0, Math.max(0, keys.length - 40))) delete this.windowTrades[old];
     return state;
@@ -330,13 +388,21 @@ class PostOpenThresholdBot extends IndependentPriceRecoveryBot {
       throw new Error('Wrong ledger for the post-open threshold paper strategy');
     }
     const account = saved.accounts['5m'];
+    const shadowAccount = saved.shadowAccount;
     if (!Number.isFinite(account.cash) || !Array.isArray(account.positions)
       || !Array.isArray(account.history)
       || account.positions.some((position) => position.strategyId !== STRATEGY.id)
-      || account.history.some((position) => position.strategyId !== STRATEGY.id)) {
+      || account.history.some((position) => position.strategyId !== STRATEGY.id)
+      || !shadowAccount || !Number.isFinite(shadowAccount.cash)
+      || !Array.isArray(shadowAccount.positions) || !Array.isArray(shadowAccount.history)
+      || shadowAccount.positions.some((position) => position.strategyId !== STRATEGY.id)
+      || shadowAccount.history.some((position) => position.strategyId !== STRATEGY.id)
+      || !saved.modeCycle || !['SHADOW', 'PAPER_TRADING'].includes(saved.modeCycle.activeMode)) {
       throw new Error('Invalid or mixed post-open threshold ledger');
     }
     this.accounts = saved.accounts;
+    this.shadowAccount = shadowAccount;
+    this.modeCycle = saved.modeCycle;
     this.events = saved.events || [];
     this.windowTrades = saved.windowTrades || {};
     this.ledgerReset = saved.ledgerReset || null;
@@ -350,6 +416,8 @@ class PostOpenThresholdBot extends IndependentPriceRecoveryBot {
     const payload = structuredClone({
       strategyId: STRATEGY.id,
       accounts: this.accounts,
+      shadowAccount: this.shadowAccount,
+      modeCycle: this.modeCycle,
       events: this.events,
       windowTrades: this.windowTrades,
       ledgerReset: this.ledgerReset,
@@ -386,6 +454,53 @@ class PostOpenThresholdBot extends IndependentPriceRecoveryBot {
         this.dirty = true;
       }
     }
+    await this.settleShadow(now);
+  }
+
+  async settleShadow(now) {
+    if (now - this.shadowLastSettlement < 10_000) return;
+    this.shadowLastSettlement = now;
+    for (const position of [...this.shadowAccount.positions]) {
+      if (now < Number(position.windowEnd)) continue;
+      position.status = 'AWAITING_RESOLUTION';
+      position.mark = null;
+      try {
+        const market = await this.data.getMarket(position.marketId);
+        if (String(market.id) !== String(position.marketId)) {
+          throw new Error('Shadow resolution market mismatch');
+        }
+        const winner = this.data.resolvedWinner(market);
+        if (!winner) continue;
+        const payout = winner === position.side ? position.shares : 0;
+        position.closedAt = this.now();
+        position.exitPrice = winner === position.side ? 1 : 0;
+        position.winner = winner;
+        position.payout = payout + (position.proceeds || 0);
+        position.pnl = position.payout - position.cost - (position.entryFees ?? position.fees);
+        position.status = 'RESOLVED';
+        position.settlementPrice = position.exitPrice;
+        position.exitPrice = (position.payout + (position.exitFees || 0))
+          / (position.initialShares || position.shares);
+        position.shares = position.initialShares || position.shares;
+        this.shadowAccount.cash += payout;
+        this.shadowAccount.positions = this.shadowAccount.positions
+          .filter((item) => item.id !== position.id);
+        this.shadowAccount.history.unshift(position);
+        const state = this.windowTrades[String(position.windowStart)];
+        if (state) {
+          state.lastResolvedAt = position.closedAt;
+          if (!this.shadowAccount.positions.some((open) =>
+            Number(open.windowStart) === Number(position.windowStart))) {
+            state.status = 'RESOLVED';
+            state.phase = 'RESOLVED';
+          }
+        }
+        this.dirty = true;
+        this.log(`[SHADOW] 5m ${position.side} resolved ${winner}: ${position.pnl >= 0 ? '+' : ''}$${position.pnl.toFixed(2)}.`);
+      } catch (error) {
+        this.lastError = `Shadow resolution: ${error.message}`;
+      }
+    }
   }
 
   exportPaperHistory({ offset = 0, limit = 500 } = {}) {
@@ -413,11 +528,42 @@ class PostOpenThresholdBot extends IndependentPriceRecoveryBot {
     if (!record || !market || !this.accounts['5m'] || now < Number(market.start)) return;
 
     const state = this.windowState(Number(market.start));
+    if (state.executionMode !== 'SHADOW') {
+      this.considerStrategy(timeframe, now);
+      return;
+    }
+
+    const tradingAccount = this.accounts['5m'];
+    this.accounts['5m'] = this.shadowAccount;
+    try {
+      this.considerStrategy(timeframe, now);
+      this.shadowAccount = this.accounts['5m'];
+    } finally {
+      this.accounts['5m'] = tradingAccount;
+    }
+  }
+
+  considerStrategy(timeframe, now) {
+    if (timeframe !== '5m') return;
+    const record = this.records['5m'];
+    const market = record?.market;
+    if (!record || !market || !this.accounts['5m'] || now < Number(market.start)) return;
+
+    const state = this.windowState(Number(market.start));
 
     if (now >= Number(market.end)) {
       this.cancelEntryAtClose(state, now);
       state.status = 'WINDOW_ENDED';
       state.phase = 'WINDOW_ENDED';
+      if (state.executionMode === 'PAPER_TRADING') {
+        this.modeCycle.activeMode = 'SHADOW';
+        this.modeCycle.lastTradeWindowCompletedAt = now;
+        this.modeCycle.nextTradeWindowStart = null;
+        state.nextWindowMode = 'SHADOW';
+        this.addStateEvent(state, 'PAPER_TRADE_WINDOW_COMPLETE_SHADOW_RESUMED', {
+          at: now, resultIndependent: true,
+        });
+      }
       this.decide(record, state, 'WINDOW_ENDED',
         'The window ended; any open position remains for official resolution.',
         { windowEnd: market.end }, now);
@@ -755,7 +901,8 @@ class PostOpenThresholdBot extends IndependentPriceRecoveryBot {
     order.worstFillPrice = plan.worstVisibleAsk;
     order.priceCap = null;
     this.finishEntryState(record, state, position, order, now);
-    this.log(`${position.side} ${cycle.toLowerCase()} no-cap market FOK filled ${plan.shares} shares at $${plan.entryPrice.toFixed(4)} average; fees $${plan.entryFees.toFixed(4)}.`);
+    const modeTag = state.executionMode === 'SHADOW' ? '[SHADOW] ' : '[PAPER TRADE] ';
+    this.log(`${modeTag}${position.side} ${cycle.toLowerCase()} no-cap market FOK filled ${plan.shares} shares at $${plan.entryPrice.toFixed(4)} average; fees $${plan.entryFees.toFixed(4)}.`);
   }
 
   createPosition(record, market, state, side, cycle, plan, now) {
@@ -969,6 +1116,22 @@ class PostOpenThresholdBot extends IndependentPriceRecoveryBot {
     position.takeProfitOrder.status = 'CANCELLED_STOP_LOSS';
     position.takeProfitOrder.remainingShares = 0;
     this.closePosition(state, position, now, 'STOP_LOSS_FILLED', 'STOP_LOSS', q);
+    state.stopLossCount = Number(state.stopLossCount || 0) + 1;
+    if (state.executionMode === 'SHADOW'
+      && state.stopLossCount >= STRATEGY.shadowStopLossesRequired
+      && state.shadowQualificationAt == null) {
+      state.shadowQualificationAt = now;
+      state.nextWindowMode = 'PAPER_TRADING';
+      this.modeCycle.nextTradeWindowStart = Number(state.windowEnd);
+      this.modeCycle.lastShadowQualifiedWindowStart = Number(state.windowStart);
+      this.addStateEvent(state, 'SHADOW_GATE_QUALIFIED', {
+        stopLossCount: state.stopLossCount,
+        requiredStopLosses: STRATEGY.shadowStopLossesRequired,
+        nextWindowStart: state.windowEnd,
+        at: now,
+      });
+      this.log(`[SHADOW] Two full stop-loss exits in window ${state.windowStart}; next window is PAPER_TRADING.`);
+    }
     if (position.entryCycle === 'INITIAL') {
       state.phase = 'RECOVERY_FLIP_PENDING';
       state.status = state.phase;
@@ -1137,7 +1300,7 @@ class PostOpenThresholdBot extends IndependentPriceRecoveryBot {
 
   addStateEvent(state, type, details) {
     state.events = Array.isArray(state.events) ? state.events : [];
-    state.events.unshift({ type, ...details });
+    state.events.unshift({ type, mode: state.executionMode || null, ...details });
     state.events = state.events.slice(0, 40);
     this.dirty = true;
   }
@@ -1147,6 +1310,16 @@ class PostOpenThresholdBot extends IndependentPriceRecoveryBot {
     const account = this.account('5m', now);
     account.windowSummaries = this.buildWindowSummaries(account);
     account.strategyWindowSummaries = this.buildWindowSummaries(account, STRATEGY.id);
+    const tradingAccount = this.accounts['5m'];
+    let shadowAccount;
+    try {
+      this.accounts['5m'] = this.shadowAccount;
+      shadowAccount = this.account('5m', now);
+      shadowAccount.windowSummaries = this.buildWindowSummaries(shadowAccount);
+      shadowAccount.strategyWindowSummaries = this.buildWindowSummaries(shadowAccount, STRATEGY.id);
+    } finally {
+      this.accounts['5m'] = tradingAccount;
+    }
     const record = this.records['5m'];
     const market = record?.market;
     const state = market ? this.windowState(Number(market.start)) : null;
@@ -1166,8 +1339,14 @@ class PostOpenThresholdBot extends IndependentPriceRecoveryBot {
       title: market.title,
       secondsElapsed: Math.max(0, Math.floor((now - market.start) / 1000)),
       secondsRemaining: Math.max(0, Math.ceil((market.end - now) / 1000)),
+      executionMode: this.modeCycle.activeMode,
       quotes,
       postOpenStrategy: state ? {
+        executionMode: state.executionMode,
+        stopLossCount: state.stopLossCount,
+        shadowStopLossesRequired: STRATEGY.shadowStopLossesRequired,
+        shadowQualificationAt: state.shadowQualificationAt,
+        nextWindowMode: state.nextWindowMode,
         status: state.status,
         phase: state.phase,
         observationEndsAt: state.observationEndsAt,
@@ -1191,14 +1370,24 @@ class PostOpenThresholdBot extends IndependentPriceRecoveryBot {
     const upcomingStart = market
       ? Number(market.start) + STRATEGY.windowMs
       : Math.floor(now / STRATEGY.windowMs) * STRATEGY.windowMs + STRATEGY.windowMs;
+    const upcomingMode = Number(this.modeCycle.nextTradeWindowStart) === Number(upcomingStart)
+      ? 'PAPER_TRADING' : 'SHADOW';
     return {
       now,
       mode: 'PAPER',
+      executionMode: this.modeCycle.activeMode,
+      modeCycle: {
+        ...this.modeCycle,
+        nextWindowMode: upcomingMode,
+        shadowStopLossesRequired: STRATEGY.shadowStopLossesRequired,
+        paperTradeWindowsAfterQualification: STRATEGY.paperTradeWindowsAfterQualification,
+      },
       strategy: STRATEGY,
       status: this.status,
       lastError: this.lastError,
       account,
       accounts: { '5m': account },
+      shadowAccount,
       markets: {
         '5m': {
           timeframe: '5m',
@@ -1216,6 +1405,7 @@ class PostOpenThresholdBot extends IndependentPriceRecoveryBot {
       upcomingWindow: {
         start: upcomingStart,
         end: upcomingStart + STRATEGY.windowMs,
+        executionMode: upcomingMode,
         status: 'NO_PREWINDOW_ENTRY',
         secondsUntilStart: Math.max(0, Math.ceil((upcomingStart - now) / 1000)),
       },
