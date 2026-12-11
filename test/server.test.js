@@ -117,7 +117,7 @@ test('history export requires a bearer token and returns paginated no-cache data
   assert.deepEqual(calls, [{ offset: 100, limit: 10 }]);
 });
 
-test('root and paired routes both serve the current $0.70-$0.73 paper strategy', async t => {
+test('root and paired routes serve the 15-minute candle-value strategy dashboard', async t => {
   const server = startServer({ snapshot: () => ({}) }, 0);
   await new Promise(resolve => server.once('listening', resolve));
   t.after(() => new Promise(resolve => server.close(resolve)));
@@ -127,25 +127,25 @@ test('root and paired routes both serve the current $0.70-$0.73 paper strategy',
   const paired = await (await fetch(`${base}/paired`)).text();
   assert.equal(response.status, 200);
   assert.equal(html, paired);
-  assert.match(html, /BTC 5-minute · Two-Stop Shadow Gate/i);
-  assert.match(html, /Mode gate/i);
-  assert.match(html, /Start in shadow/i);
-  assert.match(html, /two stops in one window/i);
-  assert.match(html, /first 60 seconds/i);
-  assert.match(html, /best ask in \$0\.70–\$0\.73/i);
-  assert.match(html, /market FOK/i);
-  assert.match(html, /no-cap market FOK/i);
-  assert.match(html, /stop at \$0\.30/i);
-  assert.match(html, /one recovery flip/i);
-  assert.doesNotMatch(html, /0\.80|0\.50|no stop loss|rearm/i);
-  assert.match(html, /official market resolution/i);
-  assert.doesNotMatch(html, /wick|strictly below \$0\.50/i);
+  assert.match(html, /BTC 5-minute · 15m Candle Value/i);
+  assert.match(html, /15-minute direction signal/i);
+  assert.match(html, /green allows UP only; red allows DOWN only/i);
+  assert.match(html, /strictly below \$0\.50/i);
+  assert.match(html, /conservative model value is above ask plus taker fee/i);
+  assert.match(html, /Five buys per 5-minute window/i);
+  assert.match(html, /at least 15 seconds/i);
+  assert.match(html, /hold to official resolution/i);
+  assert.match(html, /no intra-window take-profit, stop-loss or recovery/i);
+  assert.match(html, /PAPER ONLY/i);
+  assert.doesNotMatch(html, /Two-Stop Shadow Gate|two stops in one window|recovery flip|0\.70–0\.73/i);
+  assert.match(html, /official resolution/i);
+  assert.doesNotMatch(html, /Wick|SHADOW MODE/i);
   assert.match(html, /color-scheme:\s*dark/i);
   assert.match(html, /viewport/);
   assert.match(html, /paper only/i);
   assert.doesNotMatch(html, /Shadow test|SHADOW ONLY|shadowCutoffComparison|triggerPriceShadow/i);
-  assert.ok(html.indexOf('<h2>Equity curve</h2>') < html.indexOf('<h2>Current window</h2>'));
-  assert.ok(html.indexOf('<h2>Current window</h2>') < html.indexOf('<h2>Open positions</h2>'));
+  assert.ok(html.indexOf('<h2>15-minute direction signal</h2>') < html.indexOf('<h2>Current BTC 5-minute window</h2>'));
+  assert.ok(html.indexOf('<h2>Current BTC 5-minute window</h2>') < html.indexOf('<h2>Paper equity curve</h2>'));
 });
 
 test('unknown dashboard paths still return 404', async t => {

@@ -1,21 +1,17 @@
-# BTC 5-minute two-step price-recovery paper bot
+# BTC 5-minute candle-value paper bot
 
-The production entrypoint is the independent UP/DOWN recovery bot. The service is paper-only and never submits live orders.
+The service runs a paper-only BTC 5-minute strategy. It does not sign or submit live Polymarket orders.
 
-## Active paper strategy
+## Active strategy
 
-- Both UP and DOWN sides monitor Polymarket asks; there is no BTC candle filter. The first qualifying recovery trigger locks the window to that side, and the opposite side cannot enter until the next 5-minute window.
-- Each side's $0.40, $0.30, and $0.20 dip levels arm independently after the ask falls strictly below the level.
-- Each armed dip has a 200-share first trigger at or above $0.50 and a separate 400-share add-on at or above $0.65. If all three dips are armed, the stages can trigger together for 600 first-stage shares and 1,200 add-on shares.
-- The window allows up to six entries totaling 1,800 shares on the locked side. Each order is all-or-none, waits 500 ms for a fresh book, shares visible depth with other simultaneous paper fills, respects the $0.99 ask ceiling, and charges the venue fee schedule.
-- Positions remain open until the official market resolution. The one-side lock, $0.99 ceiling, and paper-only mode are unchanged.
-- The previous paper ledger is archived; the new ledger starts at **$5,000** with empty trade history, no positions, and a persistent reset marker.
+- The most recent fully closed Binance BTCUSDT 15-minute spot candle sets the side for each following five-minute window: green allows UP only; red allows DOWN only. A doji, missing candle, or candle older than 15 minutes blocks entries.
+- The existing Chainlink-aligned, time-aware model estimates the probability of each 5-minute outcome from spot-to-beat distance, time remaining, recent BTC movement, and uncertainty-aware mean reversion. It remains an experimental, uncalibrated estimate.
+- The selected side may be bought when its best ask is strictly below **$0.50**, or when its conservative model probability exceeds the executable ask plus the market taker fee. The two tests are alternatives; the $0.50 trigger does not depend on model readiness.
+- Each entry is an all-or-none paper taker sweep of **100 shares** using fresh visible asks and the market fee schedule. The bot allows at most **five successful buys per five-minute window**, with at least **15 seconds** between successful buys. Available cash and visible depth can prevent an entry.
+- There is no take-profit, stop-loss, flip, or recovery entry. Open shares remain until official market resolution and settle at $1 or $0 per share.
+- The previous paper ledger is archived. The active ledger is reset to **$5,000**, with no positions or trade history, and a persistent reset marker prevents subsequent restarts from resetting it again.
 
-## Prospective 3:30 shadow comparison
-
-At startup, a persistent marker schedules a paper-only comparison from the next complete five-minute window. The active bot continues to take the same entries. The shadow includes recorded fills opened before 210 seconds, excludes later fills, and compares realized net P&L after recorded fees. It submits no orders and does not change the account's cash, positions, or active strategy. Historical fill/open timestamps are used as the cutoff proxy; exact pre-fill trigger times are not retained.
-
-This is an experimental heuristic, not a forecast or evidence of profitability. Paper fills cannot reproduce queue position or market impact.
+The dashboard shows the current 15-minute candle, selected direction, model values and entry checks, five-minute window buy count, paper positions, outcomes, and equity curve. It labels the model as experimental; the strategy is not evidence of profitability.
 
 ## Run
 

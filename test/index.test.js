@@ -23,16 +23,55 @@ function makeStubBot() {
   };
 }
 
-test('paper startup banner describes the two-stop shadow gate and paper-only trade window', () => {
+test('paper startup banner describes the 15-minute candle value strategy', () => {
   const source = fs.readFileSync(require.resolve('../index'), 'utf8');
-  assert.match(source, /every BTC 5-minute window starts in SHADOW/i);
-  assert.match(source, /without trading-ledger orders/i);
-  assert.match(source, /Two fully filled simulated \$0\.30 stop exits in the same shadow window/i);
-  assert.match(source, /exactly the next window for PAPER_TRADING/i);
-  assert.match(source, /After the paper-trading window closes, return to SHADOW regardless of result/i);
-  assert.match(source, /archive and reset the paper ledger to \$5,000/i);
+  assert.match(source, /each closed Binance BTC 15-minute candle selects UP \(green\) or DOWN \(red\)/i);
+  assert.match(source, /maximum five buys per window/i);
+  assert.match(source, /at least 15 seconds apart/i);
+  assert.match(source, /Positions hold to official resolution/i);
+  assert.match(source, /paper ledger is reset to \$5,000 and the previous ledger is archived/i);
   assert.match(source, /No live orders are submitted/i);
   assert.doesNotMatch(source, /price-recovery ladder/i);
+});
+
+test('15-minute strategy archives the old ledger, resets to $5,000 once, then restores', async () => {
+  const Bot = require('../fifteen-minute-value-bot');
+  let archived = null;
+  let saved = null;
+  const store = {
+    async archive(ledger) {
+      archived = structuredClone(ledger);
+      return '/data/paper-ledger.archive-before-15m.json';
+    },
+    async save(ledger) { saved = structuredClone(ledger); },
+  };
+  const oldLedger = {
+    strategyId: 'invented-btc5m-shadow-two-stop-gate-v1',
+    accounts: { '5m': {
+      initialCapital: 5000, cash: 4200, positions: [{ id: 'old-open' }],
+      history: [{ id: 'old-1' }, { id: 'old-2' }], equityCurve: [{ at: 1, equity: 4200 }],
+    } },
+  };
+  const bot = new Bot({ now: () => 1_800_000_000_000, marketData: {} });
+  bot.ledgerStore = store;
+  assert.equal(await restoreOrResetLedger(bot, oldLedger, Bot.STRATEGY.id), 'reset');
+  assert.equal(archived.accounts['5m'].history.length, 2);
+  assert.equal(saved.accounts['5m'].initialCapital, 5000);
+  assert.equal(saved.accounts['5m'].cash, 5000);
+  assert.deepEqual(saved.accounts['5m'].positions, []);
+  assert.deepEqual(saved.accounts['5m'].history, []);
+  assert.deepEqual(saved.accounts['5m'].equityCurve, []);
+  assert.equal(saved.ledgerReset.archivedClosed, 2);
+  assert.equal(saved.ledgerReset.archivedOpen, 1);
+  assert.equal(saved.ledgerReset.archiveFile, 'paper-ledger.archive-before-15m.json');
+  assert.equal(saved.historyResetRequestId, Bot.RESET_REQUEST_ID);
+
+  const restarted = new Bot({ now: () => 1_800_000_000_001, marketData: {} });
+  restarted.ledgerStore = store;
+  assert.equal(await restoreOrResetLedger(restarted, saved, Bot.STRATEGY.id), 'restored');
+  assert.equal(archived.accounts['5m'].history.length, 2, 'restart does not archive a second time');
+  assert.equal(restarted.accounts['5m'].history.length, 0);
+  assert.equal(restarted.accounts['5m'].cash, 5000);
 });
 
 test('startup restores history only for the current strategy id', async () => {

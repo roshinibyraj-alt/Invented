@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
 
-const html = fs.readFileSync(require.resolve('../public/paired-dashboard.html'), 'utf8');
+const html = fs.readFileSync(require.resolve('../public/fifteen-minute-value-dashboard.html'), 'utf8');
 const script = html.match(/<script>([\s\S]*?)<\/script>/)?.[1];
 assert.ok(script, 'dashboard script should exist');
 
@@ -60,8 +60,7 @@ test('equity chart skips null samples and computes drawdown from real values', a
   assert.equal(elements.get('curveSamples').textContent, '3 points');
   assert.match(elements.get('maxDrawdown').textContent, /^\$100\.00/);
   assert.equal(elements.get('currentDrawdown').textContent, '$100.00');
-  assert.match(elements.get('curveFoot').textContent, /Skipped 1 samples with missing equity/);
-  assert.match(elements.get('curveFoot').textContent, /never plotted as \$0/);
+  assert.equal(elements.get('equityLow').textContent.startsWith('$'), true);
 });
 
 test('equity chart clears stale paths when there are no valid samples', async () => {
@@ -85,18 +84,11 @@ test('equity chart clears stale paths when there are no valid samples', async ()
   assert.equal(elements.get('maxDrawdown').textContent, '—');
 });
 
-test('dashboard clearly shows the shadow gate and next paper-trading window', async () => {
+test('dashboard clearly shows candle direction, model status and per-window buy count', async () => {
   const elements = await renderDashboard({
     now: 4_000,
     mode: 'PAPER',
-    executionMode: 'SHADOW',
     status: 'RUNNING',
-    modeCycle: {
-      activeMode: 'SHADOW',
-      nextWindowMode: 'PAPER_TRADING',
-      shadowStopLossesRequired: 2,
-    },
-    shadowAccount: { totalClosed: 2, positions: [] },
     account: {
       equity: 5_000,
       cash: 5_000,
@@ -105,26 +97,32 @@ test('dashboard clearly shows the shadow gate and next paper-trading window', as
       history: [],
       equityCurve: [],
     },
+    events: [],
+    candleFeed: { status: 'CONNECTED', historyStatus: 'READY' },
+    directionSignal: {
+      status: 'GREEN_15M_CANDLE', side: 'UP', color: 'GREEN',
+      reason: 'Latest closed candle is green.',
+      candle: { open: 100, close: 101, end: 3_000 },
+    },
     currentWindow: {
       title: 'BTC 5m test',
-      secondsElapsed: 120,
       secondsRemaining: 180,
-      quotes: {},
-      postOpenStrategy: {
-        status: 'POSITION_OPEN',
-        phase: 'POSITION_OPEN',
-        executionMode: 'SHADOW',
-        stopLossCount: 2,
-        shadowStopLossesRequired: 2,
-        observationEndsAt: 0,
-        events: [],
+      entryCount: 2,
+      maxEntries: 5,
+      nextEntryAt: 5_000,
+      quotes: {
+        UP: { bestAsk: 0.48, bestBid: 0.47 },
+        DOWN: { bestAsk: 0.53, bestBid: 0.52 },
       },
+      model: { status: 'WAITING', reason: 'Reference not ready.' },
+      edges: {},
+      decision: { action: 'WAIT', reason: 'Waiting for another selected-side entry.' },
     },
   });
-  assert.equal(elements.get('mode').textContent, 'PAPER');
-  assert.equal(elements.get('cycleMode').textContent, 'SHADOW');
-  assert.equal(elements.get('cycleCurrent').textContent, 'SHADOW');
-  assert.equal(elements.get('cycleStops').textContent, '2 / 2');
-  assert.equal(elements.get('cycleNext').textContent, 'PAPER TRADING');
-  assert.match(elements.get('cycleNotice').textContent, /next window will run the existing strategy in PAPER mode/i);
+  assert.equal(elements.get('mode').textContent, 'PAPER ONLY');
+  assert.equal(elements.get('allowedSide').textContent, 'UP');
+  assert.equal(elements.get('candleColor').textContent, 'GREEN');
+  assert.equal(elements.get('buyCount').textContent, '2 / 5');
+  assert.equal(elements.get('upAsk').textContent, '$0.48');
+  assert.match(elements.get('windowNotice').textContent, /another selected-side entry/i);
 });

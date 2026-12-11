@@ -6,6 +6,7 @@ const BOX_STRATEGY_ID = 'invented-btc5m-rotating-boxes-v12';
 const WickReclaimBot = require('./wick-reclaim-bot');
 const IndependentPriceRecoveryBot = require('./independent-price-recovery-bot');
 const PostOpenThresholdBot = require('./post-open-threshold-bot');
+const FifteenMinuteValueBot = require('./fifteen-minute-value-bot');
 const WICK_STRATEGY_ID = WickReclaimBot.STRATEGY.id;
 const WICK_HISTORY_RESET_REQUEST_ID = WickReclaimBot.RESET_REQUEST_ID;
 const PRICE_RECOVERY_STRATEGY_ID = PostOpenThresholdBot.STRATEGY.id;
@@ -13,6 +14,24 @@ const PRICE_RECOVERY_RESET_REQUEST_ID = PostOpenThresholdBot.RESET_REQUEST_ID;
 const PREVIOUS_PRICE_RECOVERY_STRATEGY_ID = PostOpenThresholdBot.PREVIOUS_STRATEGY_ID;
 async function restoreOrResetLedger(bot, savedLedger, strategyId) {
   const savedStrategyId = savedLedger?.snapshot?.strategy?.id || savedLedger?.strategyId;
+  if (strategyId === FifteenMinuteValueBot.STRATEGY.id) {
+    if (savedLedger && savedStrategyId === strategyId
+      && savedLedger.historyResetRequestId === FifteenMinuteValueBot.RESET_REQUEST_ID) {
+      bot.restoreLedger(savedLedger);
+      await bot.flushLedger();
+      return 'restored';
+    }
+    let archive = null;
+    if (savedLedger) {
+      if (!bot.ledgerStore?.archive) {
+        throw new Error('Cannot replace this strategy without archiving the previous paper ledger.');
+      }
+      archive = await bot.ledgerStore.archive(savedLedger);
+    }
+    bot.resetPaperHistory(savedLedger, archive, FifteenMinuteValueBot.RESET_REQUEST_ID);
+    await bot.flushLedger();
+    return savedLedger ? 'reset' : 'fresh';
+  }
   if (strategyId === PRICE_RECOVERY_STRATEGY_ID) {
     if (savedLedger && savedStrategyId === strategyId
       && savedLedger.historyResetRequestId === PRICE_RECOVERY_RESET_REQUEST_ID) {
@@ -208,7 +227,7 @@ async function main() {
     return;
   }
 
-  const Bot = PostOpenThresholdBot;
+  const Bot = FifteenMinuteValueBot;
   const startServer = require('./server');
   const fs = require('node:fs');
   const path = require('node:path');
@@ -218,18 +237,21 @@ async function main() {
   if (ledgerPath && !fs.existsSync(path.dirname(ledgerStore.filePath))) {
     throw new Error(`Paper-history storage is not mounted at ${path.dirname(ledgerStore.filePath)}.`);
   }
-  if (ledgerStore) {
-    const shadowHistoryFile = path.join(path.dirname(ledgerStore.filePath), 'trigger-price-shadow.json');
-    const hadShadowHistory = fs.existsSync(shadowHistoryFile);
-    fs.rmSync(shadowHistoryFile, { force: true });
-    if (hadShadowHistory) {
-      console.log('Removed the separate trigger-price shadow history; active paper ledger preserved.');
-    } else {
-      console.log('No separate trigger-price shadow history file exists; active paper ledger preserved.');
-    }
-  }
   const bot = new Bot({ ledgerStore });
   const savedLedger = ledgerStore?.load() || PaperLedgerStore.decodeBootstrap(process.env.PAPER_LEDGER_BOOTSTRAP);
+  const savedStrategyId = savedLedger?.snapshot?.strategy?.id || savedLedger?.strategyId;
+  if (ledgerPath && savedStrategyId !== Bot.STRATEGY.id) {
+    const legacyShadowFile = path.join(path.dirname(ledgerStore.filePath), 'trigger-price-shadow.json');
+    if (fs.existsSync(legacyShadowFile)) {
+      let archivePath = `${legacyShadowFile}.archive-before-15m-${Date.now()}`;
+      let suffix = 1;
+      while (fs.existsSync(archivePath)) {
+        archivePath = `${legacyShadowFile}.archive-before-15m-${Date.now()}-${suffix++}`;
+      }
+      fs.renameSync(legacyShadowFile, archivePath);
+      console.log('Archived the inactive legacy shadow history before resetting the paper strategy.');
+    }
+  }
   await restoreOrResetLedger(bot, savedLedger, Bot.STRATEGY.id);
   if (typeof bot.ensureStartingCapital === 'function') {
     bot.ensureStartingCapital(Bot.STARTING_CAPITAL);
@@ -238,7 +260,7 @@ async function main() {
   bot.start();
   const server = startServer(bot, process.env.PORT || 3000);
 
-  console.log('MODE: PAPER ONLY -- archive and reset the paper ledger to $5,000, then preserve the new reset marker. Every BTC 5-minute window starts in SHADOW: simulate the existing strategy against live books without trading-ledger orders. Two fully filled simulated $0.30 stop exits in the same shadow window qualify exactly the next window for PAPER_TRADING. That one window uses the existing 60-second observation, $0.70-$0.73 first-side trigger, 200-share no-cap market FOK, full-position $0.30 stop, at most one dynamically sized opposite recovery flip, and synthetic $1/share TP. After the paper-trading window closes, return to SHADOW regardless of result; no live orders are submitted.');
+  console.log('MODE: PAPER ONLY -- each closed Binance BTC 15-minute candle selects UP (green) or DOWN (red) for the following 5-minute windows. Buy that side in 100-share entries when its ask is below $0.50 or conservative time-value probability exceeds ask plus taker fee; maximum five buys per window, at least 15 seconds apart. Positions hold to official resolution. The paper ledger is reset to $5,000 and the previous ledger is archived; no live orders are submitted.');
 
   let stopping = false;
   const shutdown = async () => {
@@ -267,4 +289,5 @@ if (require.main === module) {
 module.exports = {
   restoreOrResetLedger, HISTORY_RESET_REQUEST_ID, BOX_HISTORY_RESET_REQUEST_ID,
   WICK_HISTORY_RESET_REQUEST_ID, PRICE_RECOVERY_RESET_REQUEST_ID,
+  FIFTEEN_MINUTE_VALUE_RESET_REQUEST_ID: FifteenMinuteValueBot.RESET_REQUEST_ID,
 };
