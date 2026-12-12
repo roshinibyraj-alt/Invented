@@ -7,16 +7,17 @@ const {
   ENTRY_CUTOFF_MS,
   SIGNAL_PRICE,
   TARGET_SHARES,
-  STOP_BID,
   PREVIOUS_STRATEGY_ID,
   PREVIOUS_RESET_REQUEST_ID,
+  PREVIOUS_STOP_STRATEGY_ID,
+  PREVIOUS_STOP_RESET_REQUEST_ID,
   LEGACY_RUNGS,
   STRATEGY,
   selectPreWindowSide,
 } = require('./btc-prewindow-ladder-strategy');
 
 const STARTING_CAPITAL = 5000;
-const RESET_REQUEST_ID = 'btc5m-prestart-single-buy-sl15-20261213-v5';
+const RESET_REQUEST_ID = 'btc5m-prestart-single-no-stop-20261213-v6';
 const SIDES = ['UP', 'DOWN'];
 const ACTIVE_ORDER_STATUSES = new Set(['RESTING', 'PARTIAL']);
 const PRICE_EPSILON = 1e-8;
@@ -788,7 +789,6 @@ class BtcPrewindowLadderBot extends CalibratedBot {
       cost,
       fees,
       placedAt: now,
-      stopLossBid: STOP_BID,
     };
     if (shares > 1e-8) {
       account.cash -= cost + fees;
@@ -819,15 +819,11 @@ class BtcPrewindowLadderBot extends CalibratedBot {
         sales: [],
         fills,
         openedAt: now,
-        stopLossBid: STOP_BID,
-        stopTriggeredAt: null,
-        lastStopBookAt: null,
-        stopDepth: {},
         mark: null,
         status: 'OPEN',
       };
       account.positions.unshift(position);
-      this.log(`${signal.side} pre-open taker entry: ${shares.toFixed(2)} / ${TARGET_SHARES} shares at $${averagePrice.toFixed(4)} average; $${fees.toFixed(4)} fees; stop bid $${STOP_BID.toFixed(2)}.`);
+      this.log(`${signal.side} pre-open taker entry: ${shares.toFixed(2)} / ${TARGET_SHARES} shares at $${averagePrice.toFixed(4)} average; $${fees.toFixed(4)} fees; holding to resolution.`);
     } else {
       this.log(`${signal.side} pre-open entry skipped: no visible ask liquidity.`);
     }
@@ -867,94 +863,22 @@ class BtcPrewindowLadderBot extends CalibratedBot {
       this.dirty = true;
     }
 
-    this.manageStopLosses(market, now);
     const position = this.accounts['5m'].positions
       .find(item => Number(item.windowStart) === Number(market.start)
         && item.strategyId === STRATEGY.id);
     const side = schedule.incomingSignal?.side || schedule.entry?.side || null;
-    const action = position ? position.stopTriggeredAt ? 'STOP_EXIT_PENDING' : 'HOLD'
+    const action = position ? 'HOLD'
       : schedule.entryStatus === 'FILLED' || schedule.entryStatus === 'PARTIAL' ? 'POSITION_OPEN'
         : 'WAIT';
     const reason = position
-      ? position.stopTriggeredAt
-        ? `Stop triggered at $${STOP_BID.toFixed(2)} best bid; selling against visible bids.`
-        : `Holding ${position.shares.toFixed(2)} ${position.side} shares; stop at $${STOP_BID.toFixed(2)} best bid.`
+      ? `Holding ${position.shares.toFixed(2)} ${position.side} shares to market resolution; no stop-loss is active.`
       : schedule.entryReason || schedule.entryStatus.replaceAll('_', ' ').toLowerCase();
     this.decide(record, action, reason, {
       side,
       signalSource: schedule.incomingSignal?.source || null,
       entryStatus: schedule.entryStatus,
       entry: schedule.entry,
-      stopLossBid: STOP_BID,
     });
-  }
-
-  manageStopLosses(market, now) {
-    const account = this.accounts['5m'];
-    for (const position of [...account.positions]) {
-      if (position.strategyId !== STRATEGY.id
-        || Number(position.windowStart) !== Number(market.start)
-        || Number(position.shares) <= 1e-8) continue;
-      const quote = this.records['5m'].quotes[position.side];
-      if (!this.fresh(quote, market, position.side, now, 5000)) continue;
-      if (!position.stopTriggeredAt) {
-        if (quote.bestBid == null || Number(quote.bestBid) > STOP_BID) continue;
-        position.stopTriggeredAt = now;
-        position.status = 'STOP_TRIGGERED';
-        this.log(`${position.side} stop triggered: best bid $${Number(quote.bestBid).toFixed(2)} reached $${STOP_BID.toFixed(2)} or lower.`);
-        this.dirty = true;
-      }
-      if (Number(quote.exchangeAt) <= Number(position.lastStopBookAt || 0)) continue;
-
-      position.stopDepth ||= {};
-      const fills = [];
-      for (const level of quote.bids || []) {
-        const price = Number(level.price);
-        const size = Number(level.size);
-        if (!(price > 0 && price < 1 && size > 0)) continue;
-        const key = String(price);
-        const depth = position.stopDepth[key] || { seen: 0, available: 0 };
-        depth.available = Math.min(size, depth.available + Math.max(0, size - depth.seen));
-        depth.seen = size;
-        position.stopDepth[key] = depth;
-        const shares = Math.min(Number(position.shares), depth.available);
-        if (!(shares > 1e-8)) continue;
-        const fee = Number((shares * unitFee(price, position.feeRate, position.feeExponent)).toFixed(5));
-        const proceeds = shares * price - fee;
-        position.shares -= shares;
-        depth.available -= shares;
-        position.exitFees = Number(position.exitFees || 0) + fee;
-        position.fees = Number(position.fees || 0) + fee;
-        position.proceeds = Number(position.proceeds || 0) + proceeds;
-        account.cash += proceeds;
-        fills.push({ price, shares, fee, proceeds, at: now });
-      }
-      for (const [price, depth] of Object.entries(position.stopDepth)) {
-        if (!(quote.bids || []).some(level => String(level.price) === price)) {
-          depth.seen = 0;
-          depth.available = 0;
-        }
-      }
-      position.sales ||= [];
-      position.sales.push(...fills);
-      position.lastStopBookAt = Number(quote.exchangeAt);
-      position.mark = this.mark(position, quote, now);
-      if (fills.length) this.dirty = true;
-      if (position.shares <= 1e-8) {
-        position.shares = 0;
-        position.closedAt = now;
-        position.payout = Number(position.proceeds || 0);
-        position.pnl = position.payout - Number(position.cost) - Number(position.entryFees || 0);
-        position.exitPrice = (position.proceeds + position.exitFees) / Number(position.initialShares || 1);
-        position.status = 'STOPPED';
-        position.shares = Number(position.initialShares || 0);
-        position.mark = null;
-        account.positions = account.positions.filter(item => item.id !== position.id);
-        account.history.unshift(position);
-        this.log(`${position.side} stop sale completed: ${position.initialShares} shares, net P&L ${position.pnl >= 0 ? '+' : ''}$${position.pnl.toFixed(2)}.`);
-        this.dirty = true;
-      }
-    }
   }
 
   expireOrders(now) {
@@ -1028,7 +952,7 @@ class BtcPrewindowLadderBot extends CalibratedBot {
     const ids = new Set();
     for (const position of [...account.positions, ...account.history]) {
       if (!position || ids.has(position.id)
-        || ![STRATEGY.id, PREVIOUS_STRATEGY_ID].includes(position.strategyId)
+        || ![STRATEGY.id, PREVIOUS_STOP_STRATEGY_ID, PREVIOUS_STRATEGY_ID].includes(position.strategyId)
         || !SIDES.includes(position.side)
         || !Number.isFinite(Number(position.cost))
         || !Number.isFinite(Number(position.shares))
@@ -1066,7 +990,7 @@ class BtcPrewindowLadderBot extends CalibratedBot {
       const legacyOrder = order.strategyId === PREVIOUS_STRATEGY_ID
         && LEGACY_RUNGS.some(rung => rung.id === order.rungId)
         && order.execution === 'POST_ONLY_MAKER';
-      const singleEntry = order.strategyId === STRATEGY.id
+      const singleEntry = [STRATEGY.id, PREVIOUS_STOP_STRATEGY_ID].includes(order.strategyId)
         && order.rungId === 'single-entry'
         && order.execution === 'TAKER_SWEEP';
       if ((!legacyOrder && !singleEntry)
@@ -1144,7 +1068,65 @@ class BtcPrewindowLadderBot extends CalibratedBot {
       preservedClosedTrades: account.history.length,
     };
     this.dirty = true;
-    this.log(`Strategy changed to the single-entry stop model; preserved ${account.positions.length} open and ${account.history.length} resolved records, cancelled ${cancelledOrders} resting ladder orders.`);
+    this.log(`Strategy changed to the single-entry model; preserved ${account.positions.length} open and ${account.history.length} resolved records, cancelled ${cancelledOrders} resting ladder orders.`);
+  }
+
+  migrateStopLossRemovalLedger(saved) {
+    const ledger = saved?.snapshot || saved;
+    const account = ledger?.accounts?.['5m'];
+    if (ledger?.strategyId !== PREVIOUS_STOP_STRATEGY_ID
+      || ledger?.historyResetRequestId !== PREVIOUS_STOP_RESET_REQUEST_ID
+      || Number(account?.initialCapital) !== STARTING_CAPITAL
+      || !Number.isFinite(Number(account?.cash))
+      || !Array.isArray(account?.positions)
+      || !Array.isArray(account?.history)
+      || !Array.isArray(account?.equityCurve)) {
+      throw new Error('Cannot safely migrate the single-entry paper ledger.');
+    }
+    this.accounts = ledger.accounts;
+    this.events = Array.isArray(ledger.events) ? ledger.events : [];
+    this.orders = Array.isArray(ledger.orders) ? ledger.orders : [];
+    this.windowSchedules = ledger.windowSchedules && typeof ledger.windowSchedules === 'object'
+      ? ledger.windowSchedules : {};
+    this.windowSignals = ledger.windowSignals && typeof ledger.windowSignals === 'object'
+      ? ledger.windowSignals : {};
+    this.previousPreWindowSide = ['UP', 'DOWN'].includes(ledger.previousPreWindowSide)
+      ? ledger.previousPreWindowSide : null;
+    this.orderSequence = Number(ledger.orderSequence) || 0;
+    this.tradeSequence = Number(ledger.tradeSequence) || 0;
+    this.seenTradeIds = new Set(Array.isArray(ledger.seenTradeIds) ? ledger.seenTradeIds : []);
+    this.lastTradePrices = ledger.lastTradePrices || { UP: null, DOWN: null };
+    this.ledgerReset = ledger.ledgerReset || null;
+    this.historyResetRequestId = RESET_REQUEST_ID;
+
+    let preservedOpenPositions = 0;
+    for (const position of account.positions) {
+      if (position.strategyId !== PREVIOUS_STOP_STRATEGY_ID) continue;
+      position.strategyId = STRATEGY.id;
+      delete position.stopLossBid;
+      delete position.stopTriggeredAt;
+      delete position.lastStopBookAt;
+      delete position.stopDepth;
+      if (position.status === 'STOP_TRIGGERED') {
+        position.status = Number(position.windowEnd) <= this.now()
+          ? 'AWAITING_RESOLUTION'
+          : 'OPEN';
+      }
+      preservedOpenPositions += 1;
+    }
+    for (const schedule of Object.values(this.windowSchedules)) {
+      if (schedule.entry) delete schedule.entry.stopLossBid;
+    }
+    this.strategyMigration = {
+      fromStrategyId: PREVIOUS_STOP_STRATEGY_ID,
+      toStrategyId: STRATEGY.id,
+      at: this.now(),
+      preservedOpenPositions,
+      preservedClosedTrades: account.history.length,
+      reason: 'Removed the stop-loss rule; open positions now settle at market resolution.',
+    };
+    this.dirty = true;
+    this.log(`Removed the stop-loss rule; preserved ${preservedOpenPositions} open positions and ${account.history.length} resolved records.`);
   }
 
   async flushLedger() {
@@ -1242,7 +1224,6 @@ class BtcPrewindowLadderBot extends CalibratedBot {
       entryStatus: schedule?.entryStatus || 'WAITING_FOR_MARKET',
       entry: schedule?.entry || null,
       entryReason: schedule?.entryReason || null,
-      stopLossBid: STOP_BID,
       orders: this.orders.filter(order => Number(order.windowStart) === Number(market?.start)),
       quotes: quoteSnapshot,
       lastCompletedPreWindow: completedPreWindow,
@@ -1326,11 +1307,12 @@ BtcPrewindowLadderBot.STARTING_CAPITAL = STARTING_CAPITAL;
 BtcPrewindowLadderBot.RESET_REQUEST_ID = RESET_REQUEST_ID;
 BtcPrewindowLadderBot.PREVIOUS_STRATEGY_ID = PREVIOUS_STRATEGY_ID;
 BtcPrewindowLadderBot.PREVIOUS_RESET_REQUEST_ID = PREVIOUS_RESET_REQUEST_ID;
+BtcPrewindowLadderBot.PREVIOUS_STOP_STRATEGY_ID = PREVIOUS_STOP_STRATEGY_ID;
+BtcPrewindowLadderBot.PREVIOUS_STOP_RESET_REQUEST_ID = PREVIOUS_STOP_RESET_REQUEST_ID;
 BtcPrewindowLadderBot.WINDOW_MS = WINDOW_MS;
 BtcPrewindowLadderBot.PREWINDOW_MS = PREWINDOW_MS;
 BtcPrewindowLadderBot.ENTRY_CUTOFF_MS = ENTRY_CUTOFF_MS;
 BtcPrewindowLadderBot.TARGET_SHARES = TARGET_SHARES;
-BtcPrewindowLadderBot.STOP_BID = STOP_BID;
 BtcPrewindowLadderBot.activeOrder = activeOrder;
 
 module.exports = BtcPrewindowLadderBot;

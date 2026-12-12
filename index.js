@@ -22,6 +22,12 @@ async function restoreOrResetLedger(bot, savedLedger, strategyId) {
       await bot.flushLedger();
       return 'restored';
     }
+    if (savedLedger && savedStrategyId === BtcPrewindowLadderBot.PREVIOUS_STOP_STRATEGY_ID
+      && savedLedger.historyResetRequestId === BtcPrewindowLadderBot.PREVIOUS_STOP_RESET_REQUEST_ID) {
+      bot.migrateStopLossRemovalLedger(savedLedger);
+      await bot.flushLedger();
+      return 'migrated';
+    }
     if (savedLedger && savedStrategyId === BtcPrewindowLadderBot.PREVIOUS_STRATEGY_ID
       && savedLedger.historyResetRequestId === BtcPrewindowLadderBot.PREVIOUS_RESET_REQUEST_ID) {
       bot.migratePreviousStrategyLedger(savedLedger);
@@ -272,7 +278,7 @@ async function main() {
   bot.start();
   const server = startServer(bot, process.env.PORT || 3000);
 
-  console.log('MODE: PAPER ONLY -- subscribe to the upcoming BTC 5-minute market during the preceding 5-minute window and display live best bid/ask quotes and last trades. Freeze the signal from that target market’s last trades when one second remains before it opens: a trade above $0.55 selects the side that crossed last; if neither crosses, select the opposite of the previous valid signal. In that final second, sweep visible asks for up to 300 shares and apply the market’s variable taker fees. If the executable best bid reaches $0.15 or lower, sell against visible bids with taker fees; settle any unsold remainder at official resolution. The previous paper ledger is preserved and active old ladder orders are cancelled. No live orders are submitted.');
+  console.log('MODE: PAPER ONLY -- subscribe to the upcoming BTC 5-minute market during the preceding 5-minute window and display live best bid/ask quotes and last trades. Freeze the signal from that target market’s last trades when one second remains before it opens: a trade above $0.55 selects the side that crossed last; if neither crosses, select the opposite of the previous valid signal. In that final second, sweep visible asks for up to 300 shares and apply the market’s variable taker fees. Hold filled shares to official market resolution; no stop-loss, take-profit, or signal-based sale is used. No live orders are submitted.');
 
   let stopping = false;
   const shutdown = async () => {

@@ -52,7 +52,8 @@ test('real process archives old history, resets once, and restores the new ledge
     assert.equal(state.strategy.id, Bot.STRATEGY.id);
     assert.equal(state.strategy.signalTimeframe, 'Target market’s final 10 seconds, frozen when its final second begins');
     assert.equal(state.strategy.targetShares, 300);
-    assert.equal(state.strategy.stopLossBid, 0.15);
+    assert.equal(state.strategy.stopLossBid, undefined);
+    assert.match(state.strategy.exits, /No stop-loss, take-profit/i);
     assert.equal(state.strategy.liveTradingEnabled, false);
     assert.match(state.strategy.signalRule, /upcoming market’s own UP and DOWN last trades/i);
     assert.match(state.strategy.entryRule, /final second before the target market opens/i);

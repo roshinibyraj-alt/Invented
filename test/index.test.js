@@ -23,16 +23,16 @@ function makeStubBot() {
   };
 }
 
-test('paper startup banner describes the pre-open single entry and stop', () => {
+test('paper startup banner describes the pre-open entry held to resolution', () => {
   const source = fs.readFileSync(require.resolve('../index'), 'utf8');
   assert.match(source, /upcoming BTC 5-minute market during the preceding 5-minute window/i);
   assert.match(source, /display live best bid\/ask quotes and last trades/i);
   assert.match(source, /Freeze the signal .* when one second remains before it opens/i);
   assert.match(source, /sweep visible asks for up to 300 shares/i);
-  assert.match(source, /best bid reaches \$0\.15 or lower/i);
+  assert.match(source, /no stop-loss, take-profit, or signal-based sale is used/i);
   assert.match(source, /variable taker fees/i);
-  assert.match(source, /previous paper ledger is preserved and active old ladder orders are cancelled/i);
   assert.match(source, /No live orders are submitted/i);
+  assert.doesNotMatch(source, /best bid reaches \$0\.15 or lower/i);
   assert.doesNotMatch(source, /selects that side for the next window/i);
 });
 

@@ -9,10 +9,10 @@ The service runs a paper-only BTC 5-minute strategy. It does not sign or submit 
 - A trade strictly above **$0.55** selects that side for the **same target market**. If both sides cross during the interval, the side whose qualifying trade occurred last is selected.
 - If neither side crosses, the signal reverses the previous valid pre-start signal. If the feed did not cover the signal interval, the bot skips that market and retains the previous valid signal. Before a first valid signal exists, it waits.
 - In the final second before the target market opens, the bot sweeps visible asks on the selected side for **up to 300 shares**. It records actual visible-depth fills and applies the market’s variable taker fees.
-- If the executable best bid reaches **$0.15 or lower**, the bot sells against visible bids with taker fees. It retries unsold shares on later fresh books; any remainder settles at official resolution.
+- Filled shares remain open until official market resolution. The strategy does not use a stop-loss, take-profit, or signal-based sale.
 - The strategy remains paper-only. On this strategy change, the active $5,000 ledger, resolved history, and filled positions are preserved; unfilled maker-ladder remainders are cancelled.
 
-The mobile-first dashboard shows current-market UP/DOWN last trades and quotes, the upcoming market’s live lead-in prices, signal and entry state, single-entry fills and fees, stop-sale status, paper positions, history, and an equity chart.
+The mobile-first dashboard shows current-market UP/DOWN last trades and quotes, the upcoming market’s live lead-in prices, signal and entry state, single-entry fills and fees, paper positions, history, and an equity chart.
 
 ### Paper-fill limitation
 

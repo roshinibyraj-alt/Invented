@@ -2,7 +2,7 @@
   "name": "invented-btc5m-preopen-single-entry-paper-bot",
   "version": "7.0.0",
   "private": true,
-  "description": "Paper-only BTC 5m bot using pre-open Polymarket signals, one taker entry, and a realistic stop.",
+  "description": "Paper-only BTC 5m bot using pre-open Polymarket signals and one taker entry held to resolution.",
   "main": "index.js",
   "scripts": {
     "start": "node index.js",

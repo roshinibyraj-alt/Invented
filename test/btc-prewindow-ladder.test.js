@@ -308,12 +308,12 @@ test('single entry sweeps visible asks for 300 shares and charges variable taker
   assert.equal(order.fees, 3.749);
   assert.equal(position.cost, 152);
   assert.equal(position.entryFees, 3.749);
-  assert.equal(position.stopLossBid, 0.15);
+  assert.equal(position.stopLossBid, undefined);
   assert.equal(f.bot.accounts['5m'].cash, 5000 - 152 - 3.749);
   assert.equal(f.bot.reservedCash(), 0);
 });
 
-test('0.15 best-bid stop sells through visible depth, charges fees, and retries unsold shares', () => {
+test('single-entry positions stay open through price drops and settle at resolution', () => {
   const f = fixture();
   const schedule = f.bot.scheduleFor(f.market);
   f.bot.executeTakerEntry(f.market, schedule, { side: 'UP', source: 'THRESHOLD_CROSS' }, {
@@ -322,35 +322,25 @@ test('0.15 best-bid stop sells through visible depth, charges fees, and retries 
     bids: [],
   }, f.now);
   const position = f.bot.accounts['5m'].positions[0];
-  const makeQuote = (at, shares) => ({
+  const cashAfterEntry = f.bot.accounts['5m'].cash;
+  f.record.quotes.UP = {
     tokenId: f.market.tokens.UP,
-    updatedAt: at,
-    exchangeAt: at,
-    bestBid: 0.15,
-    bestAsk: 0.16,
-    bids: [{ price: 0.15, size: shares }],
-    asks: [{ price: 0.16, size: 100 }],
-  });
-
-  f.record.quotes.UP = makeQuote(f.now + 100, 100);
-  f.bot.manageStopLosses(f.market, f.now + 100);
-  assert.equal(position.stopTriggeredAt, f.now + 100);
-  assert.equal(position.shares, 200);
-  const afterFirstSale = position.proceeds;
-  f.bot.manageStopLosses(f.market, f.now + 100);
-  assert.equal(position.proceeds, afterFirstSale, 'the same book cannot be sold twice');
-
-  f.record.quotes.UP = makeQuote(f.now + 200, 200);
-  f.bot.manageStopLosses(f.market, f.now + 200);
-  assert.equal(position.shares, 100);
-
-  f.record.quotes.UP = makeQuote(f.now + 300, 300);
-  f.bot.manageStopLosses(f.market, f.now + 300);
-  assert.equal(f.bot.accounts['5m'].positions.length, 0);
-  assert.equal(f.bot.accounts['5m'].history[0].status, 'STOPPED');
-  assert.ok(Math.abs(f.bot.accounts['5m'].history[0].exitPrice - 0.15) < 1e-9);
-  assert.equal(f.bot.accounts['5m'].history[0].fees, 3.749 + Number((300 * 0.006375).toFixed(5)));
-  assert.ok(f.bot.accounts['5m'].history[0].pnl < 0);
+    updatedAt: f.now + 100,
+    exchangeAt: f.now + 100,
+    bestBid: 0.01,
+    bestAsk: 0.02,
+    bids: [{ price: 0.01, size: 1000 }],
+    asks: [{ price: 0.02, size: 1000 }],
+  };
+  f.setTime(f.now + 100);
+  f.bot.consider('5m', f.now + 100);
+  assert.equal(f.bot.accounts['5m'].positions.length, 1);
+  assert.equal(position.shares, 300);
+  assert.equal(position.proceeds, 0);
+  assert.deepEqual(position.sales, []);
+  assert.equal(f.bot.accounts['5m'].cash, cashAfterEntry);
+  assert.equal(f.bot.accounts['5m'].history.length, 0);
+  assert.match(f.record.decision.reason, /no stop-loss is active/i);
 });
 
 test('previous strategy migration preserves records and cancels unfilled ladder orders', async () => {
@@ -425,6 +415,86 @@ test('previous strategy migration preserves records and cancels unfilled ladder 
   assert.equal(restarted.accounts['5m'].history.length, 1);
 });
 
+test('stop-loss removal migrates the current ledger and preserves open positions and history', async () => {
+  let saved = null;
+  const ledgerStore = { async save(ledger) { saved = ledger; } };
+  const openPosition = {
+    id: 'stop-version-open',
+    strategyId: Bot.PREVIOUS_STOP_STRATEGY_ID,
+    side: 'DOWN',
+    windowStart: START,
+    windowEnd: START + WINDOW_MS,
+    shares: 80,
+    initialShares: 100,
+    cost: 40,
+    entryFees: 2,
+    fees: 3,
+    exitFees: 1,
+    proceeds: 12,
+    status: 'STOP_TRIGGERED',
+    stopLossBid: 0.15,
+    stopTriggeredAt: START + 500,
+    lastStopBookAt: START + 500,
+    stopDepth: { '0.15': { seen: 100, available: 0 } },
+  };
+  const closedTrade = {
+    id: 'stop-version-closed',
+    strategyId: Bot.PREVIOUS_STOP_STRATEGY_ID,
+    side: 'UP',
+    shares: 100,
+    cost: 20,
+    entryFees: 1,
+    fees: 1,
+    payout: 30,
+    pnl: 9,
+  };
+  const oldLedger = {
+    strategyId: Bot.PREVIOUS_STOP_STRATEGY_ID,
+    historyResetRequestId: Bot.PREVIOUS_STOP_RESET_REQUEST_ID,
+    accounts: {
+      '5m': {
+        initialCapital: 5000,
+        cash: 4979,
+        positions: [openPosition],
+        history: [closedTrade],
+        equityCurve: [],
+      },
+    },
+    orders: [{
+      id: 'stop-version-entry',
+      strategyId: Bot.PREVIOUS_STOP_STRATEGY_ID,
+      execution: 'TAKER_SWEEP',
+      rungId: 'single-entry',
+      side: 'DOWN',
+      windowStart: START,
+      windowEnd: START + WINDOW_MS,
+      requestedShares: 300,
+      filledShares: 300,
+      remainingShares: 0,
+      limitPrice: 0.65,
+      reservedCash: 0,
+      fees: 3.4125,
+      status: 'FILLED',
+    }],
+  };
+  const bot = new Bot({ now: () => START + 1000, ledgerStore });
+  assert.equal(await restoreOrResetLedger(bot, oldLedger, Bot.STRATEGY.id), 'migrated');
+  assert.equal(bot.accounts['5m'].cash, 4979);
+  assert.equal(bot.accounts['5m'].history.length, 1);
+  assert.equal(bot.accounts['5m'].positions.length, 1);
+  assert.equal(openPosition.strategyId, Bot.STRATEGY.id);
+  assert.equal(openPosition.status, 'OPEN');
+  assert.equal(openPosition.stopLossBid, undefined);
+  assert.equal(openPosition.stopTriggeredAt, undefined);
+  assert.equal(openPosition.stopDepth, undefined);
+  assert.equal(bot.orders[0].strategyId, Bot.PREVIOUS_STOP_STRATEGY_ID);
+
+  const restarted = new Bot({ now: () => START + 2000, ledgerStore });
+  assert.equal(await restoreOrResetLedger(restarted, saved, Bot.STRATEGY.id), 'restored');
+  assert.equal(restarted.accounts['5m'].positions[0].shares, 80);
+  assert.equal(restarted.accounts['5m'].history.length, 1);
+});
+
 test('requested reset archives the prior ledger and starts once with $5,000', async () => {
   let saved = null;
   let archived = null;
@@ -462,7 +532,7 @@ test('a reset marker change archives the current ledger and clears it only once'
   };
   const old = {
     strategyId: Bot.STRATEGY.id,
-    historyResetRequestId: 'btc5m-prestart-single-buy-sl15-20261213-v4',
+    historyResetRequestId: Bot.PREVIOUS_STOP_RESET_REQUEST_ID,
     accounts: {
       '5m': {
         initialCapital: 5000,

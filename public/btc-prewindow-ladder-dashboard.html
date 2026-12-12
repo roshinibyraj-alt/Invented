@@ -63,7 +63,7 @@
   <header>
     <div>
       <h1>BTC 5-minute pre-window bot</h1>
-      <p class="sub">PAPER ONLY · 300-share pre-open taker entry · 15¢ stop</p>
+      <p class="sub">PAPER ONLY · 300-share pre-open taker entry · held to resolution</p>
     </div>
     <div id="mode" class="pill"><span class="dot"></span><span id="modeText">CONNECTING</span></div>
   </header>
@@ -110,7 +110,7 @@
       <div><div class="label">Upcoming market · live lead-in prices</div><h2 id="upcomingTitle" style="margin:4px 0 0">Loading next market…</h2></div>
       <div id="upcomingStatus" class="tag">Waiting</div>
     </div>
-    <div class="notice">UP and DOWN show live best bid/ask quotes plus last trades from the upcoming market throughout the preceding 5-minute window. At the final second before this market opens, the bot freezes the signal from that market’s final 10 seconds: a last trade strictly above <b>$0.55</b> selects the side that crossed last; otherwise it reverses the previous valid signal. It sweeps asks for up to <b>300 shares</b>. The bot exits if the executable best bid reaches <b>$0.15</b> or lower, selling against visible bids with taker fees.</div>
+    <div class="notice">UP and DOWN show live best bid/ask quotes plus last trades from the upcoming market throughout the preceding 5-minute window. At the final second before this market opens, the bot freezes the signal from that market’s final 10 seconds: a last trade strictly above <b>$0.55</b> selects the side that crossed last; otherwise it reverses the previous valid signal. It sweeps asks for up to <b>300 shares</b>, applies taker fees, and holds filled shares through market resolution. No stop-loss or take-profit is used.</div>
     <div id="upcomingRange" class="fineprint" style="margin-top:10px">Waiting for the upcoming market and its lead-in price stream.</div>
     <div class="pricegrid">
       <article class="pricecard">
@@ -135,7 +135,7 @@
 
   <section class="card">
     <div class="sectionhead"><div><div class="label">Orders in this window</div><h2 style="margin:4px 0 0">Single entry and exits</h2></div><div id="orderCount" class="tag">0 active</div></div>
-    <div class="notice">Legacy ladder orders are cancelled; completed fills remain in history. New entries are one taker sweep of up to 300 shares in the final second before the upcoming market opens. A $0.15 best-bid stop sells against visible bids; any unsold remainder settles at resolution.</div>
+    <div class="notice">Legacy ladder orders are cancelled; completed fills remain in history. New entries are one taker sweep of up to 300 shares in the final second before the upcoming market opens. Filled shares are held to resolution; no stop-loss or take-profit is active.</div>
     <div id="orders" class="rows"><div class="empty">No entry order yet.</div></div>
   </section>
 
@@ -237,7 +237,7 @@
     setText('positionCount',`${(account.positions||[]).length} open`);
     renderChart(account.equityCurve||[]);
     $('positions').innerHTML=(account.positions||[]).length?account.positions.map(p=>
-      `<div class="row"><div class="rowmain"><b class="${sideClass(p.side)}">${esc(p.side)} · ${esc(p.rungId||'single entry')} · ${Number(p.shares||0).toFixed(2)} shares</b><small>Entry ${price(p.entryPrice)} · cost ${money(p.cost)} · ${esc(p.status||'OPEN')} · ${p.stopLossBid!=null?`stop bid ${price(p.stopLossBid)} or resolution`:'held to resolution'}</small></div><div class="right">${money(p.unrealizedPnl)}<small>floating P&amp;L</small></div></div>`
+      `<div class="row"><div class="rowmain"><b class="${sideClass(p.side)}">${esc(p.side)} · ${esc(p.rungId||'single entry')} · ${Number(p.shares||0).toFixed(2)} shares</b><small>Entry ${price(p.entryPrice)} · cost ${money(p.cost)} · ${esc(p.status||'OPEN')} · held to resolution</small></div><div class="right">${money(p.unrealizedPnl)}<small>floating P&amp;L</small></div></div>`
     ).join(''):'<div class="empty">No open positions.</div>';
     $('history').innerHTML=(account.history||[]).length?account.history.slice(0,12).map(p=>{
       const pnl=Number(p.pnl||0);

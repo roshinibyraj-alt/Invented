@@ -117,7 +117,7 @@ test('history export requires a bearer token and returns paginated no-cache data
   assert.deepEqual(calls, [{ offset: 100, limit: 10 }]);
 });
 
-test('root and paired routes serve the pre-window maker-ladder dashboard', async t => {
+test('root and paired routes serve the pre-open single-entry dashboard', async t => {
   const server = startServer({ snapshot: () => ({}) }, 0);
   await new Promise(resolve => server.once('listening', resolve));
   t.after(() => new Promise(resolve => server.close(resolve)));
@@ -130,14 +130,12 @@ test('root and paired routes serve the pre-window maker-ladder dashboard', async
   assert.match(html, /BTC 5-minute pre-window bot/i);
   assert.match(html, /upcoming market · live lead-in prices/i);
   assert.match(html, /\$0\.55/);
-  assert.match(html, /\$0\.15/);
   assert.match(html, /sweeps asks for up to <b>300 shares<\/b>/i);
   assert.match(html, /live best bid \/ ask/i);
   assert.match(html, /live best bid\/ask quotes plus last trades from the upcoming market throughout the preceding 5-minute window/i);
-  assert.match(html, /unsold remainder settles at resolution/i);
+  assert.match(html, /Filled shares are held to resolution/i);
   assert.match(html, /PAPER ONLY/i);
   assert.doesNotMatch(html, /Two-Stop Shadow Gate|recovery flip|0\.70–0\.73|1m Pattern/i);
-  assert.match(html, /remainder settles at resolution/i);
   assert.match(html, /color-scheme:\s*dark/i);
   assert.match(html, /viewport/);
   assert.match(html, /paper only/i);

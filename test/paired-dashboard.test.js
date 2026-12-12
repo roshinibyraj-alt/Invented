@@ -126,13 +126,15 @@ test('dashboard distinguishes current prices and shows upcoming single-entry sta
   assert.equal(elements.get('modeText').textContent, 'PAPER · RUNNING');
 });
 
-test('dashboard is mobile-first and documents the taker entry and stop policy', () => {
+test('dashboard is mobile-first and documents taker entry held to resolution', () => {
   assert.match(html, /name="viewport"/);
   assert.match(html, /<meta name="theme-color"/);
   assert.match(html, /live best bid\/ask quotes plus last trades from the upcoming market throughout the preceding 5-minute window/i);
   assert.match(html, /final second before this market opens/i);
   assert.match(html, /sweeps asks for up to <b>300 shares<\/b>/i);
-  assert.match(html, /best bid reaches <b>\$0\.15<\/b> or lower/i);
+  assert.match(html, /holds filled shares through market resolution/i);
+  assert.match(html, /No stop-loss or take-profit is used/i);
+  assert.doesNotMatch(html, /best bid reaches <b>\$0\.15<\/b> or lower/i);
   assert.match(html, /taker fees/i);
   assert.match(html, /Single entry and exits/i);
   assert.match(html, /last-trade price/i);

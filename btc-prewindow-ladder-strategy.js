@@ -5,9 +5,10 @@ const PREWINDOW_MS = 10 * 1000;
 const ENTRY_CUTOFF_MS = 1 * 1000;
 const SIGNAL_PRICE = 0.55;
 const TARGET_SHARES = 300;
-const STOP_BID = 0.15;
 const PREVIOUS_STRATEGY_ID = 'invented-btc5m-prestart-055-maker-ladder-v3';
 const PREVIOUS_RESET_REQUEST_ID = 'btc5m-prestart-maker-ladder-reset-20261213-v3';
+const PREVIOUS_STOP_STRATEGY_ID = 'invented-btc5m-prestart-single-300-sl15-v4';
+const PREVIOUS_STOP_RESET_REQUEST_ID = 'btc5m-prestart-single-buy-sl15-20261213-v5';
 const LEGACY_RUNGS = Object.freeze([
   Object.freeze({ id: 'rung-049', price: 0.49, shares: 300 }),
   Object.freeze({ id: 'rung-040', price: 0.40, shares: 100 }),
@@ -16,9 +17,9 @@ const LEGACY_RUNGS = Object.freeze([
 ]);
 
 const STRATEGY = Object.freeze({
-  id: 'invented-btc5m-prestart-single-300-sl15-v4',
-  name: 'BTC 5m · Pre-open single entry / 15¢ stop',
-  version: 4,
+  id: 'invented-btc5m-prestart-single-300-no-stop-v5',
+  name: 'BTC 5m · Pre-open single entry',
+  version: 5,
   mode: 'PAPER',
   liveTradingEnabled: false,
   timeframes: ['5m'],
@@ -31,8 +32,7 @@ const STRATEGY = Object.freeze({
   entryLeadMs: ENTRY_CUTOFF_MS,
   buyExecution: 'Paper taker sweep against fresh visible CLOB asks, with variable taker fees. Record actual depth-based fills; no fill is assumed when the ask book is unavailable.',
   fees: 'Variable taker fees use the market’s Polymarket fee rate and exponent; skip entry if the fee schedule is unavailable.',
-  stopLossBid: STOP_BID,
-  exits: 'When the executable best bid reaches $0.15 or lower, sell against visible bids with taker fees. Partial sale proceeds are recorded; retry remaining shares on later fresh books, then settle any remainder at official resolution.',
+  exits: 'Hold filled shares through the 5-minute market and settle at official resolution. No stop-loss, take-profit, or signal-based sale is used.',
   warning: 'Paper-only simulation. Public book depth does not guarantee real execution or include queue/latency effects.',
 });
 
@@ -100,9 +100,10 @@ module.exports = {
   ENTRY_CUTOFF_MS,
   SIGNAL_PRICE,
   TARGET_SHARES,
-  STOP_BID,
   PREVIOUS_STRATEGY_ID,
   PREVIOUS_RESET_REQUEST_ID,
+  PREVIOUS_STOP_STRATEGY_ID,
+  PREVIOUS_STOP_RESET_REQUEST_ID,
   LEGACY_RUNGS,
   STRATEGY,
   oppositeSide,
