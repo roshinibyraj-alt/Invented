@@ -22,6 +22,16 @@ async function restoreOrResetLedger(bot, savedLedger, strategyId) {
       await bot.flushLedger();
       return 'restored';
     }
+    if (savedLedger && savedStrategyId === strategyId
+      && savedLedger.historyResetRequestId === BtcPrewindowLadderBot.PREVIOUS_ACTIVE_RESET_REQUEST_ID) {
+      if (!bot.ledgerStore?.archive) {
+        throw new Error('Cannot reset the current BTC paper ledger without archiving it first.');
+      }
+      const archive = await bot.ledgerStore.archive(savedLedger);
+      bot.resetPaperHistory(savedLedger, archive, BtcPrewindowLadderBot.RESET_REQUEST_ID);
+      await bot.flushLedger();
+      return 'reset';
+    }
     if (savedLedger && savedStrategyId === BtcPrewindowLadderBot.PREVIOUS_SINGLE_ENTRY_STRATEGY_ID
       && savedLedger.historyResetRequestId === BtcPrewindowLadderBot.PREVIOUS_SINGLE_ENTRY_RESET_REQUEST_ID) {
       bot.migratePreviousSingleEntryLedger(savedLedger);

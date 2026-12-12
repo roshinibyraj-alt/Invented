@@ -590,3 +590,50 @@ test('an unexpected reset marker leaves the current BTC ledger untouched', async
   assert.equal(bot.accounts['5m'].cash, 5000);
   assert.equal(bot.orders.length, 0);
 });
+
+test('an explicit buzzer reset archives the current ledger and starts fresh once', async () => {
+  let archived = null;
+  let saved = null;
+  const ledgerStore = {
+    async archive(ledger) {
+      archived = structuredClone(ledger);
+      return '/data/paper-ledger.archive-before-buzzer-reset.json';
+    },
+    async save(ledger) { saved = structuredClone(ledger); },
+  };
+  const oldLedger = {
+    strategyId: Bot.STRATEGY.id,
+    historyResetRequestId: Bot.PREVIOUS_ACTIVE_RESET_REQUEST_ID,
+    accounts: {
+      '5m': {
+        initialCapital: 5000,
+        cash: 4203.09,
+        positions: [],
+        history: Array.from({ length: 102 }, (_, index) => ({ id: `closed-${index + 1}` })),
+        equityCurve: [{ at: START, equity: 4203.09 }],
+      },
+    },
+    orders: [{ id: 'old-order' }],
+  };
+
+  const bot = new Bot({ now: () => START + 1000, ledgerStore });
+  assert.equal(await restoreOrResetLedger(bot, oldLedger, Bot.STRATEGY.id), 'reset');
+  assert.equal(archived.accounts['5m'].history.length, 102);
+  assert.equal(saved.accounts['5m'].initialCapital, 5000);
+  assert.equal(saved.accounts['5m'].cash, 5000);
+  assert.deepEqual(saved.accounts['5m'].positions, []);
+  assert.deepEqual(saved.accounts['5m'].history, []);
+  assert.deepEqual(saved.accounts['5m'].equityCurve, []);
+  assert.deepEqual(saved.orders, []);
+  assert.equal(saved.ledgerReset.archivedClosed, 102);
+  assert.equal(saved.ledgerReset.archivedOpen, 0);
+  assert.equal(saved.ledgerReset.archivedOrders, 1);
+  assert.equal(saved.ledgerReset.archiveFile, 'paper-ledger.archive-before-buzzer-reset.json');
+  assert.equal(saved.historyResetRequestId, Bot.RESET_REQUEST_ID);
+
+  const restarted = new Bot({ now: () => START + 2000, ledgerStore });
+  assert.equal(await restoreOrResetLedger(restarted, saved, Bot.STRATEGY.id), 'restored');
+  assert.equal(archived.accounts['5m'].history.length, 102, 'restart does not reset or archive twice');
+  assert.equal(restarted.accounts['5m'].history.length, 0);
+  assert.equal(restarted.accounts['5m'].cash, 5000);
+});

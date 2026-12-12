@@ -30,7 +30,8 @@ const {
 } = require('./btc-prewindow-ladder-strategy');
 
 const STARTING_CAPITAL = 5000;
-const RESET_REQUEST_ID = 'btc5m-buzzer-underdog-ladder-20261213-v7';
+const RESET_REQUEST_ID = 'btc5m-buzzer-underdog-ladder-20261213-v8';
+const PREVIOUS_ACTIVE_RESET_REQUEST_ID = 'btc5m-buzzer-underdog-ladder-20261213-v7';
 const SIDES = ['UP', 'DOWN'];
 const ACTIVE_ORDER_STATUSES = new Set(['RESTING', 'PARTIAL']);
 const PRICE_EPSILON = 1e-8;
@@ -1306,12 +1307,16 @@ class BtcPrewindowLadderBot extends CalibratedBot {
       archivedOpen: previous?.positions?.length || 0,
       archivedOrders: savedLedger?.orders?.length || savedLedger?.snapshot?.orders?.length || 0,
       previousCash: previous?.cash ?? null,
-      reason: 'Initialized the buzzer ladder paper account because no saved BTC ledger was available.',
+      reason: savedLedger
+        ? 'User requested a fresh paper balance and history; the previous ledger was archived.'
+        : 'Initialized the buzzer ladder paper account because no saved BTC ledger was available.',
     };
     this.historyResetRequestId = requestId;
     this.strategyMigration = null;
     this.dirty = true;
-    this.log(`Initialized a fresh buzzer paper ledger at $${STARTING_CAPITAL.toFixed(2)}; no previous saved ledger was available.`);
+    this.log(savedLedger
+      ? `Archived the previous buzzer paper ledger and reset to $${STARTING_CAPITAL.toFixed(2)}.`
+      : `Initialized a fresh buzzer paper ledger at $${STARTING_CAPITAL.toFixed(2)}; no previous saved ledger was available.`);
   }
 
   restoreLedger(saved) {
@@ -1773,6 +1778,7 @@ class BtcPrewindowLadderBot extends CalibratedBot {
 BtcPrewindowLadderBot.STRATEGY = STRATEGY;
 BtcPrewindowLadderBot.STARTING_CAPITAL = STARTING_CAPITAL;
 BtcPrewindowLadderBot.RESET_REQUEST_ID = RESET_REQUEST_ID;
+BtcPrewindowLadderBot.PREVIOUS_ACTIVE_RESET_REQUEST_ID = PREVIOUS_ACTIVE_RESET_REQUEST_ID;
 BtcPrewindowLadderBot.PREVIOUS_STRATEGY_ID = PREVIOUS_STRATEGY_ID;
 BtcPrewindowLadderBot.PREVIOUS_RESET_REQUEST_ID = PREVIOUS_RESET_REQUEST_ID;
 BtcPrewindowLadderBot.PREVIOUS_SINGLE_ENTRY_STRATEGY_ID = PREVIOUS_SINGLE_ENTRY_STRATEGY_ID;
