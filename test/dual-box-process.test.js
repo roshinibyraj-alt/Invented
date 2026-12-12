@@ -6,8 +6,6 @@ test('real process archives old history, resets once, and restores the new ledge
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'prewindow-ladder-start-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const file = path.join(dir, 'ledger.json');
-  const legacyShadowFile = path.join(dir, 'trigger-price-shadow.json');
-  fs.writeFileSync(legacyShadowFile, JSON.stringify({ mode: 'SHADOW_ONLY', history: [{ id: 'old-shadow' }] }));
   const now = Date.now(), start = Math.floor(now / 300000) * 300000 - 300000;
   const oldTrade = {
     id: 'legacy-trade-preserved', strategyId: 'invented-btc5m-wick-reclaim-opposite-v2',
@@ -25,7 +23,6 @@ test('real process archives old history, resets once, and restores the new ledge
   }));
 
   let resetAt = null;
-  let shadowArchive = null;
   for (let run = 0; run < 2; run += 1) {
     const portServer = net.createServer();
     await new Promise(resolve => portServer.listen(0, '127.0.0.1', resolve));
@@ -53,14 +50,14 @@ test('real process archives old history, resets once, and restores the new ledge
     assert.ok(state, `HTTP startup timed out: ${output}`);
     const Bot = require('../btc-prewindow-ladder-bot');
     assert.equal(state.strategy.id, Bot.STRATEGY.id);
-    assert.equal(state.strategy.signalTimeframe, 'Final 10 seconds before the target 5-minute market starts');
-    assert.deepEqual(state.strategy.orderPrices, [0.49, 0.40, 0.30, 0.25]);
-    assert.deepEqual(state.strategy.orderShares, [300, 100, 100, 100]);
+    assert.equal(state.strategy.signalTimeframe, 'Target market’s final 10 seconds, frozen when its final second begins');
+    assert.equal(state.strategy.targetShares, 300);
+    assert.equal(state.strategy.stopLossBid, 0.15);
     assert.equal(state.strategy.liveTradingEnabled, false);
-    assert.match(state.strategy.signalRule, /upcoming market’s own UP and DOWN last-trade prices/i);
-    assert.match(state.strategy.entryRule, /that same 5-minute market/i);
-    assert.match(state.strategy.buyExecution, /seller-initiated CLOB trade volume/i);
-    assert.match(state.strategy.fees, /Zero maker fees/i);
+    assert.match(state.strategy.signalRule, /upcoming market’s own UP and DOWN last trades/i);
+    assert.match(state.strategy.entryRule, /final second before the target market opens/i);
+    assert.match(state.strategy.buyExecution, /taker sweep/i);
+    assert.match(state.strategy.fees, /variable taker fees/i);
     assert.equal(state.accounts['5m'].cash, 5000);
     assert.equal(state.accounts['5m'].initialCapital, 5000);
     assert.equal(state.accounts['5m'].totalClosed, 0);
@@ -72,13 +69,10 @@ test('real process archives old history, resets once, and restores the new ledge
     if (run === 0) resetAt = state.ledgerReset.at;
     assert.equal(state.ledgerReset.at, resetAt);
     if (run === 0) {
-      shadowArchive = fs.readdirSync(dir).find(name => name.startsWith('trigger-price-shadow.json.archive-before-prewindow-ladder-'));
-      assert.ok(shadowArchive);
-      assert.equal(fs.existsSync(legacyShadowFile), false);
+      assert.equal(fs.readdirSync(dir).filter(name => name.includes('.archive-')).length, 1);
     } else {
-      assert.equal(fs.existsSync(path.join(dir, shadowArchive)), true);
+      assert.equal(fs.readdirSync(dir).filter(name => name.includes('.archive-')).length, 1);
     }
-    assert.equal(fs.readdirSync(dir).filter(name => name.includes('.archive-')).length, run === 0 ? 2 : 2);
     assert.equal(JSON.parse(fs.readFileSync(file)).strategyId, state.strategy.id);
     child.kill('SIGTERM');
     await new Promise(resolve => child.once('exit', resolve));

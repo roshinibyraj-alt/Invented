@@ -23,16 +23,15 @@ function makeStubBot() {
   };
 }
 
-test('paper startup banner describes full-window lead-in prices and the same-market signal', () => {
+test('paper startup banner describes the pre-open single entry and stop', () => {
   const source = fs.readFileSync(require.resolve('../index'), 'utf8');
   assert.match(source, /upcoming BTC 5-minute market during the preceding 5-minute window/i);
-  assert.match(source, /preceding 5-minute window and display its UP and DOWN last-trade prices throughout that lead-in/i);
-  assert.match(source, /signal selection still uses only the target market’s final 10 seconds/i);
-  assert.match(source, /A trade above \$0\.55 selects the side that crossed last/i);
-  assert.match(source, /At the market start/i);
-  assert.match(source, /300 shares at \$0\.49 and 100 shares each at \$0\.40, \$0\.30, and \$0\.25/i);
-  assert.match(source, /fees are zero/i);
-  assert.match(source, /old paper ledger is archived and the new \$5,000 ledger starts empty/i);
+  assert.match(source, /display live best bid\/ask quotes and last trades/i);
+  assert.match(source, /Freeze the signal .* when one second remains before it opens/i);
+  assert.match(source, /sweep visible asks for up to 300 shares/i);
+  assert.match(source, /best bid reaches \$0\.15 or lower/i);
+  assert.match(source, /variable taker fees/i);
+  assert.match(source, /previous paper ledger is preserved and active old ladder orders are cancelled/i);
   assert.match(source, /No live orders are submitted/i);
   assert.doesNotMatch(source, /selects that side for the next window/i);
 });

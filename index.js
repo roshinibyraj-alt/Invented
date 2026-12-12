@@ -22,6 +22,12 @@ async function restoreOrResetLedger(bot, savedLedger, strategyId) {
       await bot.flushLedger();
       return 'restored';
     }
+    if (savedLedger && savedStrategyId === BtcPrewindowLadderBot.PREVIOUS_STRATEGY_ID
+      && savedLedger.historyResetRequestId === BtcPrewindowLadderBot.PREVIOUS_RESET_REQUEST_ID) {
+      bot.migratePreviousStrategyLedger(savedLedger);
+      await bot.flushLedger();
+      return 'migrated';
+    }
     let archive = null;
     if (savedLedger) {
       if (!bot.ledgerStore?.archive) {
@@ -258,19 +264,6 @@ async function main() {
   }
   const bot = new Bot({ ledgerStore });
   const savedLedger = ledgerStore?.load() || PaperLedgerStore.decodeBootstrap(process.env.PAPER_LEDGER_BOOTSTRAP);
-  const savedStrategyId = savedLedger?.snapshot?.strategy?.id || savedLedger?.strategyId;
-  if (ledgerPath && savedStrategyId !== Bot.STRATEGY.id) {
-    const legacyShadowFile = path.join(path.dirname(ledgerStore.filePath), 'trigger-price-shadow.json');
-    if (fs.existsSync(legacyShadowFile)) {
-      let archivePath = `${legacyShadowFile}.archive-before-prewindow-ladder-${Date.now()}`;
-      let suffix = 1;
-      while (fs.existsSync(archivePath)) {
-        archivePath = `${legacyShadowFile}.archive-before-one-minute-pattern-${Date.now()}-${suffix++}`;
-      }
-      fs.renameSync(legacyShadowFile, archivePath);
-      console.log('Archived the inactive legacy shadow history before resetting the pre-window paper strategy.');
-    }
-  }
   await restoreOrResetLedger(bot, savedLedger, Bot.STRATEGY.id);
   if (typeof bot.ensureStartingCapital === 'function') {
     bot.ensureStartingCapital(Bot.STARTING_CAPITAL);
@@ -279,7 +272,7 @@ async function main() {
   bot.start();
   const server = startServer(bot, process.env.PORT || 3000);
 
-  console.log('MODE: PAPER ONLY -- subscribe to the upcoming BTC 5-minute market during the preceding 5-minute window and display its UP and DOWN last-trade prices throughout that lead-in. Signal selection still uses only the target market’s final 10 seconds before its start. A trade above $0.55 selects the side that crossed last; if neither crosses, select the opposite of the previous valid pre-window signal. At the market start, submit post-only maker limits on the selected side: 300 shares at $0.49 and 100 shares each at $0.40, $0.30, and $0.25. Seller-initiated trades and estimated visible queue determine partial fills at the exact rung price; fees are zero and no rebate is assumed. Unfilled orders expire at their window end; filled shares hold to official resolution. The old paper ledger is archived and the new $5,000 ledger starts empty. No live orders are submitted.');
+  console.log('MODE: PAPER ONLY -- subscribe to the upcoming BTC 5-minute market during the preceding 5-minute window and display live best bid/ask quotes and last trades. Freeze the signal from that target market’s last trades when one second remains before it opens: a trade above $0.55 selects the side that crossed last; if neither crosses, select the opposite of the previous valid signal. In that final second, sweep visible asks for up to 300 shares and apply the market’s variable taker fees. If the executable best bid reaches $0.15 or lower, sell against visible bids with taker fees; settle any unsold remainder at official resolution. The previous paper ledger is preserved and active old ladder orders are cancelled. No live orders are submitted.');
 
   let stopping = false;
   const shutdown = async () => {

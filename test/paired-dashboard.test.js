@@ -43,7 +43,7 @@ function renderDashboard(state) {
   return new Promise(resolve => setImmediate(() => resolve(elements)));
 }
 
-test('dashboard distinguishes current quotes from the upcoming market pre-start capture', async () => {
+test('dashboard distinguishes current prices and shows upcoming single-entry state', async () => {
   const elements = await renderDashboard({
     now: 4000,
     mode: 'PAPER',
@@ -62,7 +62,7 @@ test('dashboard distinguishes current quotes from the upcoming market pre-start 
       title: 'BTC Up or Down',
       secondsRemaining: 120,
       incomingSignal: { side: 'UP', source: 'THRESHOLD_CROSS' },
-      decision: { reason: 'UP selected; three maker limits resting.' },
+      decision: { reason: 'UP selected; waiting for the final-second entry.' },
       quotes: {
         UP: { bestBid: 0.54, bestAsk: 0.56, lastTrade: { price: 0.55, at: 3500 } },
         DOWN: { bestBid: 0.43, bestAsk: 0.45, lastTrade: { price: 0.44, at: 3600 } },
@@ -74,6 +74,7 @@ test('dashboard distinguishes current quotes from the upcoming market pre-start 
         start: 5000,
         end: 305000,
         secondsUntilStart: 1,
+        entryStatus: 'WAITING_FOR_CUTOFF',
         leadIn: {
           startAt: -295000,
           endAt: 5000,
@@ -125,17 +126,14 @@ test('dashboard distinguishes current quotes from the upcoming market pre-start 
   assert.equal(elements.get('modeText').textContent, 'PAPER · RUNNING');
 });
 
-test('dashboard is mobile-first and documents maker-only, no-fee fill policy', () => {
+test('dashboard is mobile-first and documents the taker entry and stop policy', () => {
   assert.match(html, /name="viewport"/);
   assert.match(html, /<meta name="theme-color"/);
-  assert.match(html, /live best bid\/ask quotes plus last trades from the upcoming market throughout the whole preceding 5-minute window/i);
-  assert.match(html, /same market once it goes live/i);
-  assert.match(html, /signal selection uses last trades from only this market’s final 10 seconds/i);
-  assert.match(html, /\$0\.49/);
-  assert.match(html, /\$0\.40/);
-  assert.match(html, /\$0\.30/);
-  assert.match(html, /\$0\.25/);
-  assert.match(html, /seller-initiated CLOB trade volume/);
-  assert.match(html, /no fees/i);
+  assert.match(html, /live best bid\/ask quotes plus last trades from the upcoming market throughout the preceding 5-minute window/i);
+  assert.match(html, /final second before this market opens/i);
+  assert.match(html, /sweeps asks for up to <b>300 shares<\/b>/i);
+  assert.match(html, /best bid reaches <b>\$0\.15<\/b> or lower/i);
+  assert.match(html, /taker fees/i);
+  assert.match(html, /Single entry and exits/i);
   assert.match(html, /last-trade price/i);
 });

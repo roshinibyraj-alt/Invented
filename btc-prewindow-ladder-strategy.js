@@ -2,8 +2,13 @@
 
 const WINDOW_MS = 5 * 60 * 1000;
 const PREWINDOW_MS = 10 * 1000;
+const ENTRY_CUTOFF_MS = 1 * 1000;
 const SIGNAL_PRICE = 0.55;
-const RUNGS = Object.freeze([
+const TARGET_SHARES = 300;
+const STOP_BID = 0.15;
+const PREVIOUS_STRATEGY_ID = 'invented-btc5m-prestart-055-maker-ladder-v3';
+const PREVIOUS_RESET_REQUEST_ID = 'btc5m-prestart-maker-ladder-reset-20261213-v3';
+const LEGACY_RUNGS = Object.freeze([
   Object.freeze({ id: 'rung-049', price: 0.49, shares: 300 }),
   Object.freeze({ id: 'rung-040', price: 0.40, shares: 100 }),
   Object.freeze({ id: 'rung-030', price: 0.30, shares: 100 }),
@@ -11,24 +16,24 @@ const RUNGS = Object.freeze([
 ]);
 
 const STRATEGY = Object.freeze({
-  id: 'invented-btc5m-prestart-055-maker-ladder-v3',
-  name: 'BTC 5m · Same-market pre-start signal / maker ladder',
-  version: 3,
+  id: 'invented-btc5m-prestart-single-300-sl15-v4',
+  name: 'BTC 5m · Pre-open single entry / 15¢ stop',
+  version: 4,
   mode: 'PAPER',
   liveTradingEnabled: false,
   timeframes: ['5m'],
-  signalTimeframe: 'Final 10 seconds before the target 5-minute market starts',
+  signalTimeframe: 'Target market’s final 10 seconds, frozen when its final second begins',
   priceDisplayRule: 'Track and display the target market’s live UP/DOWN best bid/ask quotes and last trades throughout the preceding 5-minute window. Only last trades in the final 10 seconds can select a signal.',
   signalSource: 'Polymarket CLOB last-trade prints on UP and DOWN tokens',
-  signalRule: 'Monitor the upcoming market’s own UP and DOWN last-trade prices during the 10 seconds before that market starts. If either side trades above $0.55, select the side that crossed last. If neither crosses, select the opposite of the previous valid pre-window signal. An incomplete feed interval produces no signal.',
-  entryRule: 'At the start of that same 5-minute market, place post-only buys on the selected side: 300 shares at $0.49 and 100 shares each at $0.40, $0.30, and $0.25.',
-  orderPrices: [0.49, 0.40, 0.30, 0.25],
-  orderShares: [300, 100, 100, 100],
-  buyExecution: 'Paper maker simulation: a rung fills only from subsequent seller-initiated CLOB trade volume after estimated visible queue ahead is cleared. Partial fills are allowed and recorded at the exact limit price. A limit that would cross the current ask is rejected as post-only.',
-  fees: 'Zero maker fees; no maker rebate is assumed.',
-  orderExpiry: 'Unfilled order remainder expires at the end of its own 5-minute window.',
-  exits: 'Filled shares are held through official Polymarket market resolution. No take-profit, stop-loss, or signal-based sale.',
-  warning: 'Paper-only simulation. Public market data cannot reveal exact queue position or guarantee that a real order would fill.',
+  signalRule: 'Observe the upcoming market’s own UP and DOWN last trades during its final 10 seconds. Freeze the latest valid signal when one second remains: a trade above $0.55 selects the side that crossed last; if neither crossed, select the opposite of the previous valid signal. The CLOB feed must have covered the signal interval.',
+  entryRule: 'During the final second before the target market opens, sweep visible asks on the signalled side for up to 300 shares.',
+  targetShares: TARGET_SHARES,
+  entryLeadMs: ENTRY_CUTOFF_MS,
+  buyExecution: 'Paper taker sweep against fresh visible CLOB asks, with variable taker fees. Record actual depth-based fills; no fill is assumed when the ask book is unavailable.',
+  fees: 'Variable taker fees use the market’s Polymarket fee rate and exponent; skip entry if the fee schedule is unavailable.',
+  stopLossBid: STOP_BID,
+  exits: 'When the executable best bid reaches $0.15 or lower, sell against visible bids with taker fees. Partial sale proceeds are recorded; retry remaining shares on later fresh books, then settle any remainder at official resolution.',
+  warning: 'Paper-only simulation. Public book depth does not guarantee real execution or include queue/latency effects.',
 });
 
 function oppositeSide(side) {
@@ -92,8 +97,13 @@ function selectPreWindowSide(trades, previousSide, latestCross = null) {
 module.exports = {
   WINDOW_MS,
   PREWINDOW_MS,
+  ENTRY_CUTOFF_MS,
   SIGNAL_PRICE,
-  RUNGS,
+  TARGET_SHARES,
+  STOP_BID,
+  PREVIOUS_STRATEGY_ID,
+  PREVIOUS_RESET_REQUEST_ID,
+  LEGACY_RUNGS,
   STRATEGY,
   oppositeSide,
   selectPreWindowSide,

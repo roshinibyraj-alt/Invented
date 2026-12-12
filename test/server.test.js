@@ -130,25 +130,21 @@ test('root and paired routes serve the pre-window maker-ladder dashboard', async
   assert.match(html, /BTC 5-minute pre-window bot/i);
   assert.match(html, /upcoming market · live lead-in prices/i);
   assert.match(html, /\$0\.55/);
-  assert.match(html, /\$0\.49/);
-  assert.match(html, /\$0\.40/);
-  assert.match(html, /\$0\.30/);
-  assert.match(html, /\$0\.25/);
-  assert.match(html, /seller-initiated CLOB trade volume/i);
+  assert.match(html, /\$0\.15/);
+  assert.match(html, /sweeps asks for up to <b>300 shares<\/b>/i);
   assert.match(html, /live best bid \/ ask/i);
-  assert.match(html, /signal selection uses last trades from only this market’s final 10 seconds/i);
-  assert.match(html, /live best bid\/ask quotes plus last trades from the upcoming market throughout the whole preceding 5-minute window/i);
-  assert.match(html, /held to official market resolution/i);
+  assert.match(html, /live best bid\/ask quotes plus last trades from the upcoming market throughout the preceding 5-minute window/i);
+  assert.match(html, /unsold remainder settles at resolution/i);
   assert.match(html, /PAPER ONLY/i);
   assert.doesNotMatch(html, /Two-Stop Shadow Gate|recovery flip|0\.70–0\.73|1m Pattern/i);
-  assert.match(html, /official market resolution/i);
+  assert.match(html, /remainder settles at resolution/i);
   assert.match(html, /color-scheme:\s*dark/i);
   assert.match(html, /viewport/);
   assert.match(html, /paper only/i);
   assert.doesNotMatch(html, /Shadow test|SHADOW ONLY|shadowCutoffComparison|triggerPriceShadow/i);
   assert.match(html, /upcomingUpLast/);
   assert.match(html, /upcomingDownLast/);
-  assert.ok(html.indexOf('Upcoming market · live lead-in prices') < html.indexOf('Selected-side ladder'));
+  assert.ok(html.indexOf('Upcoming market · live lead-in prices') < html.indexOf('Single entry and exits'));
 });
 
 test('unknown dashboard paths still return 404', async t => {

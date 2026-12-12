@@ -16,6 +16,8 @@ function marketAt(start = START) {
     start,
     end: start + WINDOW_MS,
     tokens: { UP: `up-${start}`, DOWN: `down-${start}` },
+    feesEnabled: true,
+    feeSchedule: { rate: 0.05, exponent: 1 },
     raw: { acceptingOrders: true },
   };
 }
@@ -139,14 +141,14 @@ test('pre-window latest price is selected by exchange timestamp, not late messag
   assert.equal(schedule.preWindow.latestTradePrice.UP.at, preStart + 7000);
 });
 
-test('future market prices are captured before start and place its own ladder at start', async () => {
+test('future signal is frozen one second before open and sweeps the same market', async () => {
   const f = fixture();
   const upcoming = marketAt(f.market.start + WINDOW_MS);
   await f.bot.refresh('5m', f.now);
   assert.ok(f.subscribedTokens.includes(upcoming.tokens.UP));
   assert.ok(f.subscribedTokens.includes(upcoming.tokens.DOWN));
 
-  const signalAt = upcoming.start - 2500;
+  const signalAt = upcoming.start - 3000;
   f.setTime(signalAt);
   f.bot.handleMarketMessage({
     event_type: 'last_trade_price',
@@ -160,15 +162,26 @@ test('future market prices are captured before start and place its own ladder at
   const upcomingSchedule = f.bot.windowSchedules[String(upcoming.start)];
   assert.equal(upcomingSchedule.preWindow.latestTradePrice.UP.price, 0.58);
   assert.equal(f.bot.lastTradePrices.UP, null, 'pre-start future trades do not overwrite current-market prices');
-  assert.equal(f.bot.orders.length, 0, 'the ladder waits until the target window starts');
+  assert.equal(f.bot.orders.length, 0, 'the entry waits for the final second before target start');
 
-  f.setTime(upcoming.start);
-  await f.bot.refresh('5m', upcoming.start);
+  const entryAt = upcoming.start - 1000;
+  f.setTime(entryAt);
+  f.bot.handleMarketMessage({
+    event_type: 'book',
+    asset_id: upcoming.tokens.UP,
+    bids: [{ price: '0.48', size: '100' }],
+    asks: [{ price: '0.50', size: '100' }, { price: '0.51', size: '200' }],
+    timestamp: entryAt,
+  });
   const orders = f.bot.orders.filter(order => order.windowStart === upcoming.start);
   assert.equal(upcomingSchedule.incomingSignal.side, 'UP');
   assert.equal(upcomingSchedule.incomingSignal.targetMarketStart, upcoming.start);
-  assert.equal(orders.length, 4);
-  assert.ok(orders.every(order => order.marketId === upcoming.id && order.side === 'UP'));
+  assert.equal(orders.length, 1);
+  assert.equal(orders[0].execution, 'TAKER_SWEEP');
+  assert.equal(orders[0].side, 'UP');
+  assert.equal(orders[0].filledShares, 300);
+  assert.equal(orders[0].placedAt, entryAt);
+  assert.equal(f.bot.accounts['5m'].positions[0].marketId, upcoming.id);
 });
 
 test('upcoming-market prices display throughout the preceding window, before signal capture starts', async () => {
@@ -234,7 +247,7 @@ test('persisted lead-in schedules are upgraded before live quote updates', () =>
   assert.deepEqual(schedule.priceLeadIn.latestQuote, { UP: null, DOWN: null });
 });
 
-test('current market closing trades cannot become the upcoming market signal', async () => {
+test('current market closing trades cannot select the next market signal', async () => {
   const f = fixture();
   const upcoming = marketAt(f.market.start + WINDOW_MS);
   await f.bot.refresh('5m', f.now);
@@ -258,8 +271,8 @@ test('current market closing trades cannot become the upcoming market signal', a
   await f.bot.refresh('5m', upcoming.start);
   assert.equal(targetSchedule.incomingSignal.side, 'DOWN');
   assert.equal(targetSchedule.incomingSignal.source, 'OPPOSITE_PREVIOUS');
-  const orders = f.bot.orders.filter(order => order.windowStart === upcoming.start);
-  assert.ok(orders.every(order => order.side === 'DOWN'));
+  assert.equal(targetSchedule.entryStatus, 'MISSED_ENTRY_CUTOFF');
+  assert.equal(f.bot.orders.some(order => order.windowStart === upcoming.start), false);
 });
 
 test('an interrupted pre-start interval skips orders and preserves the prior valid signal', () => {
@@ -275,84 +288,141 @@ test('an interrupted pre-start interval skips orders and preserves the prior val
   assert.equal(f.bot.previousPreWindowSide, 'UP');
 });
 
-test('a selected side gets four fixed maker orders with zero fees', () => {
+test('single entry sweeps visible asks for 300 shares and charges variable taker fees', () => {
   const f = fixture();
-  f.bot.windowSignals[String(f.market.start)] = {
-    side: 'UP', source: 'THRESHOLD_CROSS', previousSide: null, crossingPrice: 0.57,
-  };
-  f.bot.consider('5m', f.now);
-  const orders = f.bot.orders.filter(order => order.windowStart === f.market.start);
-  assert.equal(orders.length, 4);
-  assert.deepEqual(orders.map(order => [order.limitPrice, order.requestedShares]), [
-    [0.25, 100], [0.30, 100], [0.40, 100], [0.49, 300],
-  ]);
-  assert.ok(orders.every(order => order.side === 'UP' && order.status === 'RESTING'));
-  assert.equal(f.bot.reservedCash(), 242);
-  assert.equal(f.bot.availableCash(), 4758);
-  assert.equal(f.bot.accounts['5m'].cash, 5000);
-});
-
-test('seller trades fill the highest eligible rung first and preserve each fixed price', () => {
-  const f = fixture();
-  f.bot.windowSignals[String(f.market.start)] = { side: 'UP', source: 'THRESHOLD_CROSS' };
-  f.bot.consider('5m', f.now);
-  const topOrder = f.bot.orders.find(item => item.rungId === 'rung-049');
-  const order = f.bot.orders.find(item => item.rungId === 'rung-040');
-
-  f.emit('UP', 0.40, 4, 'SELL', f.now + 100, 'queue-only');
-  assert.equal(topOrder.filledShares, 4);
-  assert.equal(order.filledShares, 0);
-  assert.equal(order.queueAheadRemaining, 4);
-
-  f.emit('UP', 0.40, 296, 'SELL', f.now + 200, 'finish-top-rung');
-  assert.equal(topOrder.status, 'FILLED');
-  assert.equal(topOrder.filledShares, 300);
-  assert.equal(order.filledShares, 0);
-
-  f.emit('UP', 0.40, 30, 'SELL', f.now + 300, 'partial-fill');
-  assert.equal(order.status, 'PARTIAL');
-  assert.equal(order.filledShares, 26);
-  const topPosition = f.bot.accounts['5m'].positions.find(position => position.rungId === 'rung-049');
-  const position = f.bot.accounts['5m'].positions.find(item => item.rungId === 'rung-040');
-  assert.equal(topPosition.fills[0].price, 0.49);
-  assert.equal(topPosition.fees, 0);
-  assert.equal(topPosition.cost, 147);
-  assert.equal(position.fills[0].price, 0.40);
-  assert.equal(position.fees, 0);
-  assert.equal(position.cost, 10.4);
-
-  f.emit('UP', 0.39, 74, 'SELL', f.now + 400, 'finish-fill');
+  const schedule = f.bot.scheduleFor(f.market);
+  f.bot.executeTakerEntry(f.market, schedule, {
+    side: 'UP', source: 'THRESHOLD_CROSS', crossingPrice: 0.58,
+  }, {
+    at: f.now,
+    asks: [{ price: 0.50, size: 100 }, { price: 0.51, size: 200 }],
+    bids: [],
+  }, f.now);
+  const order = f.bot.orders[0];
+  const position = f.bot.accounts['5m'].positions[0];
+  assert.equal(order.execution, 'TAKER_SWEEP');
+  assert.equal(order.requestedShares, 300);
+  assert.equal(order.filledShares, 300);
   assert.equal(order.status, 'FILLED');
-  assert.equal(order.filledShares, 100);
-  assert.equal(position.cost, 40);
-  assert.equal(f.bot.accounts['5m'].cash, 4813);
-  assert.equal(position.fees, 0);
-  assert.equal(position.fills.reduce((sum, fill) => sum + fill.shares, 0), 100);
+  assert.equal(order.limitPrice, 152 / 300);
+  assert.equal(order.fees, 3.749);
+  assert.equal(position.cost, 152);
+  assert.equal(position.entryFees, 3.749);
+  assert.equal(position.stopLossBid, 0.15);
+  assert.equal(f.bot.accounts['5m'].cash, 5000 - 152 - 3.749);
+  assert.equal(f.bot.reservedCash(), 0);
 });
 
-test('maker buy ignores buyer-initiated prints and orders expire at their own window end', () => {
+test('0.15 best-bid stop sells through visible depth, charges fees, and retries unsold shares', () => {
   const f = fixture();
-  f.bot.windowSignals[String(f.market.start)] = { side: 'UP', source: 'THRESHOLD_CROSS' };
-  f.bot.consider('5m', f.now);
-  const order = f.bot.orders.find(item => item.rungId === 'rung-040');
-  f.emit('UP', 0.39, 100, 'BUY', f.now + 100, 'taker-buy-does-not-fill-bid');
-  assert.equal(order.filledShares, 0);
-  f.bot.expireOrders(f.market.end);
-  assert.equal(order.status, 'EXPIRED');
-  assert.equal(order.reservedCash, 0);
+  const schedule = f.bot.scheduleFor(f.market);
+  f.bot.executeTakerEntry(f.market, schedule, { side: 'UP', source: 'THRESHOLD_CROSS' }, {
+    at: f.now,
+    asks: [{ price: 0.50, size: 100 }, { price: 0.51, size: 200 }],
+    bids: [],
+  }, f.now);
+  const position = f.bot.accounts['5m'].positions[0];
+  const makeQuote = (at, shares) => ({
+    tokenId: f.market.tokens.UP,
+    updatedAt: at,
+    exchangeAt: at,
+    bestBid: 0.15,
+    bestAsk: 0.16,
+    bids: [{ price: 0.15, size: shares }],
+    asks: [{ price: 0.16, size: 100 }],
+  });
+
+  f.record.quotes.UP = makeQuote(f.now + 100, 100);
+  f.bot.manageStopLosses(f.market, f.now + 100);
+  assert.equal(position.stopTriggeredAt, f.now + 100);
+  assert.equal(position.shares, 200);
+  const afterFirstSale = position.proceeds;
+  f.bot.manageStopLosses(f.market, f.now + 100);
+  assert.equal(position.proceeds, afterFirstSale, 'the same book cannot be sold twice');
+
+  f.record.quotes.UP = makeQuote(f.now + 200, 200);
+  f.bot.manageStopLosses(f.market, f.now + 200);
+  assert.equal(position.shares, 100);
+
+  f.record.quotes.UP = makeQuote(f.now + 300, 300);
+  f.bot.manageStopLosses(f.market, f.now + 300);
+  assert.equal(f.bot.accounts['5m'].positions.length, 0);
+  assert.equal(f.bot.accounts['5m'].history[0].status, 'STOPPED');
+  assert.ok(Math.abs(f.bot.accounts['5m'].history[0].exitPrice - 0.15) < 1e-9);
+  assert.equal(f.bot.accounts['5m'].history[0].fees, 3.749 + Number((300 * 0.006375).toFixed(5)));
+  assert.ok(f.bot.accounts['5m'].history[0].pnl < 0);
 });
 
-test('post-only rung is rejected if it would cross the ask; other fixed rungs remain', () => {
-  const f = fixture();
-  f.record.quotes.UP = f.quoteFor('UP', { bestAsk: 0.39 });
-  f.bot.windowSignals[String(f.market.start)] = { side: 'UP', source: 'THRESHOLD_CROSS' };
-  f.bot.consider('5m', f.now);
-  const orderByRung = Object.fromEntries(f.bot.orders.map(order => [order.rungId, order]));
-  assert.equal(orderByRung['rung-049'].status, 'POST_ONLY_REJECTED');
-  assert.equal(orderByRung['rung-040'].status, 'POST_ONLY_REJECTED');
-  assert.equal(orderByRung['rung-030'].status, 'RESTING');
-  assert.equal(orderByRung['rung-025'].status, 'RESTING');
-  assert.equal(f.bot.reservedCash(), 55);
+test('previous strategy migration preserves records and cancels unfilled ladder orders', async () => {
+  let saved = null;
+  const ledgerStore = { async save(ledger) { saved = ledger; } };
+  const oldPosition = {
+    id: 'legacy-open',
+    strategyId: Bot.PREVIOUS_STRATEGY_ID,
+    side: 'DOWN',
+    windowStart: START - WINDOW_MS,
+    windowEnd: START,
+    shares: 50,
+    cost: 20,
+    fees: 0,
+    entryFees: 0,
+  };
+  const oldTrade = {
+    id: 'legacy-closed',
+    strategyId: Bot.PREVIOUS_STRATEGY_ID,
+    side: 'UP',
+    shares: 100,
+    cost: 10,
+    payout: 20,
+    pnl: 10,
+    fees: 0,
+    entryFees: 0,
+  };
+  const oldOrder = {
+    id: 'legacy-resting',
+    strategyId: Bot.PREVIOUS_STRATEGY_ID,
+    execution: 'POST_ONLY_MAKER',
+    rungId: 'rung-049',
+    side: 'DOWN',
+    windowStart: START,
+    windowEnd: START + WINDOW_MS,
+    requestedShares: 300,
+    filledShares: 0,
+    remainingShares: 300,
+    limitPrice: 0.49,
+    reservedCash: 147,
+    fees: 0,
+    status: 'RESTING',
+  };
+  const oldLedger = {
+    strategyId: Bot.PREVIOUS_STRATEGY_ID,
+    historyResetRequestId: Bot.PREVIOUS_RESET_REQUEST_ID,
+    accounts: {
+      '5m': {
+        initialCapital: 5000,
+        cash: 4990,
+        positions: [oldPosition],
+        history: [oldTrade],
+        equityCurve: [],
+      },
+    },
+    orders: [oldOrder],
+    windowSchedules: {},
+    windowSignals: {},
+  };
+  const bot = new Bot({ now: () => START + 1000, ledgerStore });
+  assert.equal(await restoreOrResetLedger(bot, oldLedger, Bot.STRATEGY.id), 'migrated');
+  assert.equal(bot.accounts['5m'].cash, 4990);
+  assert.equal(bot.accounts['5m'].positions.length, 1);
+  assert.equal(bot.accounts['5m'].history.length, 1);
+  assert.equal(bot.orders[0].status, 'CANCELLED_BY_STRATEGY_CHANGE');
+  assert.equal(bot.orders[0].reservedCash, 0);
+  assert.equal(bot.reservedCash(), 0);
+  assert.equal(bot.strategyMigration.cancelledRestingOrders, 1);
+  const restarted = new Bot({ now: () => START + 2000, ledgerStore });
+  assert.equal(await restoreOrResetLedger(restarted, saved, Bot.STRATEGY.id), 'restored');
+  assert.equal(restarted.accounts['5m'].positions.length, 1);
+  assert.equal(restarted.accounts['5m'].history.length, 1);
 });
 
 test('requested reset archives the prior ledger and starts once with $5,000', async () => {
