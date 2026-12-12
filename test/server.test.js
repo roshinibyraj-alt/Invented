@@ -33,6 +33,7 @@ test('compact dashboard state keeps chart extrema and avoids returning the full 
   }));
   equityCurve[321].equity = 4400;
   equityCurve[977].equity = 5600;
+  for (let index = 700; index <= 730; index += 1) equityCurve[index].equity = null;
   const snapshot = {
     now: 2000,
     mode: 'PAPER',
@@ -77,6 +78,8 @@ test('compact dashboard state keeps chart extrema and avoids returning the full 
   assert.equal(account.equityCurve.at(-1).at, equityCurve.at(-1).at);
   assert.ok(account.equityCurve.some(point => point.equity === 4400));
   assert.ok(account.equityCurve.some(point => point.equity === 5600));
+  assert.ok(account.equityCurve.some(point => point.equity === null));
+  assert.ok(!account.equityCurve.some(point => point.equity === 0));
   assert.ok(account.equityCurve.length <= 400);
   assert.equal(account.history.length, 12);
   assert.equal(account.totalClosed, 80);

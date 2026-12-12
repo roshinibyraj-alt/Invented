@@ -63,6 +63,8 @@ test('dashboard shows current BTC gates, market prices, and rung execution detai
       equityCurve: [
         { at: 1000, equity: 4900 },
         { at: 2000, equity: 4960 },
+        { at: 2500, equity: null },
+        { at: 2750, equity: 4990 },
         { at: 3000, equity: 5000 },
       ],
     },
@@ -114,9 +116,8 @@ test('dashboard shows current BTC gates, market prices, and rung execution detai
   const chart = elements.get('equityChart');
   assert.equal(chart.tagName, 'svg');
   assert.equal(chart.attributes.viewBox, '0 0 800 220');
-  assert.ok(chart.children.some(child => child.tagName === 'polyline'
-    && child.attributes.points.split(' ').length === 3));
-  assert.match(chart.attributes['aria-label'], /3 samples/);
+  assert.equal(chart.children.filter(child => child.tagName === 'polyline').length, 2);
+  assert.match(chart.attributes['aria-label'], /4 valid samples and 1 unmarked gaps/);
 });
 
 test('dashboard is mobile-first and documents the quiet-market ladder and paper-fill assumptions', () => {

@@ -121,7 +121,8 @@
   <section class="card">
     <div class="sectionhead"><div><div class="label">Paper performance</div><h2 style="margin:4px 0 0">Equity history</h2></div><div id="closedCount" class="tag">0 settled</div></div>
     <div class="chartwrap"><svg id="equityChart" class="chart" viewBox="0 0 800 220" role="img" aria-label="Paper equity chart"></svg></div>
-    <div class="fineprint">The paper ledger starts at $5,000. Marketable-at-activation fills use variable taker fees; resting fills have no taker fee. Rebates are not assumed. The price-touch simulation does not validate book depth or queue position.</div>
+    <div class="fineprint">The paper ledger starts at $5,000. Marketable-at-activation fills use variable taker fees; resting fills have no taker fee. Rebates are not assumed. The chart preserves gaps when positions lack valid marks; it does not count unknown values as zero.</div>
+    <div class="fineprint">The price-touch simulation does not validate book depth or queue position.</div>
   </section>
 
   <section class="card">
@@ -164,9 +165,15 @@
       const y=top+plotHeight*i/3;
       add('line',{x1:left,y1:y,x2:width-right,y2:y,stroke:'#26364a','stroke-width':1});
     }
-    const values=(Array.isArray(points)?points:[])
-      .map(point=>({equity:Number(point?.equity),at:Number(point?.at)}))
-      .filter(point=>Number.isFinite(point.equity));
+    const samples=(Array.isArray(points)?points:[])
+      .map(point=>{
+        const at=point?.at==null?NaN:Number(point.at);
+        if(!Number.isFinite(at))return null;
+        const equity=point.equity==null?null:Number(point.equity);
+        return {at,equity:Number.isFinite(equity)?equity:null};
+      })
+      .filter(Boolean);
+    const values=samples.filter(point=>point.equity!==null);
     if(!values.length){
       add('text',{x:width/2,y:height/2,'text-anchor':'middle',fill:'#93a4b9','font-size':13},
         'Waiting for valid equity samples.');
@@ -175,32 +182,41 @@
     }
     let min=Math.min(...values.map(point=>point.equity)),max=Math.max(...values.map(point=>point.equity));
     if(max-min<.01){const padding=Math.max(.5,Math.abs(max)*.0001);max+=padding;min-=padding}
-    const sampled=values.length>400
-      ?Array.from({length:400},(_,index)=>values[Math.round(index*(values.length-1)/399)])
-      :values;
-    const coordinates=sampled.map((point,index)=>{
-      const x=left+plotWidth*(sampled.length===1?.5:index/(sampled.length-1));
+    const startAt=samples[0].at,endAt=samples.at(-1).at;
+    const timeSpan=endAt-startAt;
+    const segments=[];
+    let segment=[];
+    samples.forEach(point=>{
+      if(point.equity===null){if(segment.length)segments.push(segment);segment=[];return}
+      const x=left+plotWidth*(timeSpan>0?(point.at-startAt)/timeSpan:.5);
       const y=top+plotHeight-(point.equity-min)/(max-min)*plotHeight;
-      return {x,y,point};
+      segment.push({x,y,point});
     });
+    if(segment.length)segments.push(segment);
     for(let i=0;i<4;i++){
       const y=top+plotHeight*i/3,value=max-(max-min)*i/3;
       add('text',{x:left-9,y:y+4,'text-anchor':'end',fill:'#93a4b9','font-size':11},money(value));
     }
-    add('polyline',{
-      points:coordinates.map(({x,y})=>`${x.toFixed(2)},${y.toFixed(2)}`).join(' '),
-      fill:'none',stroke:'#52d3e8','stroke-width':3,'stroke-linecap':'round','stroke-linejoin':'round',
-      'vector-effect':'non-scaling-stroke',
-    });
-    const latest=coordinates.at(-1);
+    for(const pointsInSegment of segments){
+      if(pointsInSegment.length===1){
+        const only=pointsInSegment[0];
+        add('circle',{cx:only.x,cy:only.y,r:2,fill:'#52d3e8'});
+      }else{
+        add('polyline',{
+          points:pointsInSegment.map(({x,y})=>`${x.toFixed(2)},${y.toFixed(2)}`).join(' '),
+          fill:'none',stroke:'#52d3e8','stroke-width':3,'stroke-linecap':'round','stroke-linejoin':'round',
+          'vector-effect':'non-scaling-stroke',
+        });
+      }
+    }
+    const latest=segments.at(-1).at(-1);
     add('circle',{cx:latest.x,cy:latest.y,r:4,fill:'#52d3e8'});
-    if(Number.isFinite(values[0].at)){
-      add('text',{x:left,y:height-5,fill:'#93a4b9','font-size':10},clock(values[0].at));
+    add('text',{x:left,y:height-5,fill:'#93a4b9','font-size':10},clock(samples[0].at));
+    add('text',{x:width-right,y:height-5,'text-anchor':'end',fill:'#93a4b9','font-size':10},clock(samples.at(-1).at));
+    if(samples.some(point=>point.equity===null)){
+      add('text',{x:width-right,y:top+10,'text-anchor':'end',fill:'#ffc766','font-size':10},'unmarked gaps retained');
     }
-    if(Number.isFinite(latest.point.at)){
-      add('text',{x:width-right,y:height-5,'text-anchor':'end',fill:'#93a4b9','font-size':10},clock(latest.point.at));
-    }
-    svg.setAttribute('aria-label',`Paper equity chart with ${values.length} samples, from ${money(values[0].equity)} to ${money(latest.point.equity)}`);
+    svg.setAttribute('aria-label',`Paper equity chart with ${values.length} valid samples and ${samples.filter(point=>point.equity===null).length} unmarked gaps`);
   }
   function render(state){
     const account=state.accounts?.['5m']||state.account||{},win=state.currentWindow||{};

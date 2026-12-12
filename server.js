@@ -17,31 +17,51 @@ function hasValidBearerToken(req, expectedToken) {
 
 function compactEquityCurve(points, maxPoints = 400) {
   const valid = (Array.isArray(points) ? points : [])
-    .filter(point => point && Number.isFinite(Number(point.at)) && Number.isFinite(Number(point.equity)))
-    .map(point => ({ at: Number(point.at), equity: Number(point.equity) }));
+    .filter(point => point && Number.isFinite(Number(point.at))
+      && (point.equity == null || Number.isFinite(Number(point.equity))))
+    .map(point => ({ at: Number(point.at), equity: point.equity == null ? null : Number(point.equity) }))
+    .filter((point, index, normalized) => point.equity !== null
+      || index === 0 || normalized[index - 1].equity !== null);
   if (valid.length <= maxPoints) return valid;
 
-  const bucketCount = Math.floor((maxPoints - 2) / 2);
-  const bucketSize = (valid.length - 2) / bucketCount;
-  const result = [valid[0]];
-  for (let bucket = 0; bucket < bucketCount; bucket += 1) {
-    const start = 1 + Math.floor(bucket * bucketSize);
-    const end = Math.min(valid.length - 1, 1 + Math.floor((bucket + 1) * bucketSize));
-    let minimumIndex = start;
-    let maximumIndex = start;
-    for (let index = start + 1; index < end; index += 1) {
-      if (valid[index].equity < valid[minimumIndex].equity) minimumIndex = index;
-      if (valid[index].equity > valid[maximumIndex].equity) maximumIndex = index;
-    }
-    const extrema = minimumIndex === maximumIndex
-      ? [minimumIndex]
-      : [minimumIndex, maximumIndex].sort((left, right) => left - right);
-    for (const index of extrema) {
-      if (result[result.length - 1] !== valid[index]) result.push(valid[index]);
+  const gapIndices = valid.map((point, index) => point.equity === null ? index : -1).filter(index => index >= 0);
+  const gapBudget = Math.min(gapIndices.length, Math.floor(maxPoints / 2));
+  const selected = new Set();
+  if (gapBudget === gapIndices.length) {
+    gapIndices.forEach(index => selected.add(index));
+  } else if (gapBudget > 0) {
+    for (let index = 0; index < gapBudget; index += 1) {
+      selected.add(gapIndices[Math.round(index * (gapIndices.length - 1) / (gapBudget - 1))]);
     }
   }
-  result.push(valid[valid.length - 1]);
-  return result;
+
+  const numericIndices = valid.map((point, index) => point.equity === null ? -1 : index)
+    .filter(index => index >= 0);
+  const numericBudget = Math.max(2, maxPoints - selected.size);
+  if (numericIndices.length <= numericBudget) {
+    numericIndices.forEach(index => selected.add(index));
+  } else {
+    selected.add(numericIndices[0]);
+    selected.add(numericIndices[numericIndices.length - 1]);
+    const bucketCount = Math.max(1, Math.floor((numericBudget - 2) / 2));
+    const bucketSize = numericIndices.length / bucketCount;
+    for (let bucket = 0; bucket < bucketCount; bucket += 1) {
+      const start = Math.floor(bucket * bucketSize);
+      const end = Math.max(start + 1, Math.min(numericIndices.length, Math.floor((bucket + 1) * bucketSize)));
+      let minimumIndex = numericIndices[start];
+      let maximumIndex = minimumIndex;
+      for (let offset = start + 1; offset < end; offset += 1) {
+        const index = numericIndices[offset];
+        if (valid[index].equity < valid[minimumIndex].equity) minimumIndex = index;
+        if (valid[index].equity > valid[maximumIndex].equity) maximumIndex = index;
+      }
+      selected.add(minimumIndex);
+      selected.add(maximumIndex);
+    }
+  }
+  selected.add(0);
+  selected.add(valid.length - 1);
+  return [...selected].sort((left, right) => left - right).slice(0, maxPoints).map(index => valid[index]);
 }
 
 function pick(source, fields) {
