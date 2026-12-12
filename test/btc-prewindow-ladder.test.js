@@ -179,6 +179,20 @@ test('upcoming-market prices display throughout the preceding window, before sig
   const leadInAt = upcoming.start - 120_000;
   f.setTime(leadInAt);
   f.bot.handleMarketMessage({
+    event_type: 'book',
+    asset_id: upcoming.tokens.UP,
+    bids: [{ price: '0.61', size: '25' }],
+    asks: [{ price: '0.63', size: '30' }],
+    timestamp: leadInAt,
+  });
+  f.bot.handleMarketMessage({
+    event_type: 'best_bid_ask',
+    asset_id: upcoming.tokens.DOWN,
+    best_bid: '0.37',
+    best_ask: '0.39',
+    timestamp: leadInAt,
+  });
+  f.bot.handleMarketMessage({
     event_type: 'last_trade_price',
     asset_id: upcoming.tokens.UP,
     price: '0.63',
@@ -188,12 +202,16 @@ test('upcoming-market prices display throughout the preceding window, before sig
     transaction_hash: 'lead-in-up-price',
   });
   const upcomingSchedule = f.bot.windowSchedules[String(upcoming.start)];
+  assert.equal(upcomingSchedule.priceLeadIn.latestQuote.UP.bestBid, 0.61);
+  assert.equal(upcomingSchedule.priceLeadIn.latestQuote.UP.bestAsk, 0.63);
+  assert.equal(upcomingSchedule.priceLeadIn.latestQuote.DOWN.midpoint, 0.38);
   assert.equal(upcomingSchedule.priceLeadIn.latestTradePrice.UP.price, 0.63);
   assert.equal(upcomingSchedule.priceLeadIn.tradeCount, 1);
   assert.equal(upcomingSchedule.preWindow.tradeCount, 0, 'lead-in prices do not enter final-10-second signal logic');
 
   const state = f.bot.snapshot();
   assert.equal(state.currentWindow.upcomingMarket.leadIn.latestTradePrice.UP.price, 0.63);
+  assert.equal(state.currentWindow.upcomingMarket.leadIn.latestQuote.UP.midpoint, 0.62);
   assert.equal(state.currentWindow.upcomingMarket.leadIn.startAt, f.market.start);
   assert.equal(state.currentWindow.upcomingMarket.preWindow.latestTradePrice.UP, null);
 });

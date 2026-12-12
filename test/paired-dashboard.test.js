@@ -87,6 +87,10 @@ test('dashboard distinguishes current quotes from the upcoming market pre-start 
             UP: { price: 0.66, at: 3100 },
             DOWN: { price: 0.45, at: 3200 },
           },
+          latestQuote: {
+            UP: { bestBid: 0.63, bestAsk: 0.65, midpoint: 0.64, at: 3500 },
+            DOWN: { bestBid: 0.33, bestAsk: 0.35, midpoint: 0.34, at: 3600 },
+          },
         },
         preWindow: {
           startAt: -5000,
@@ -108,9 +112,10 @@ test('dashboard distinguishes current quotes from the upcoming market pre-start 
   });
   assert.equal(elements.get('upLast').textContent, '$0.55');
   assert.equal(elements.get('downLast').textContent, '$0.44');
-  assert.equal(elements.get('upcomingUpLast').textContent, '$0.64');
+  assert.equal(elements.get('upcomingUpLast').textContent, '$0.63 / $0.65');
   assert.equal(elements.get('upcomingUpHigh').textContent, '$0.66');
-  assert.equal(elements.get('upcomingDownLast').textContent, '$0.34');
+  assert.match(elements.get('upcomingUpLastAt').textContent, /^\$0\.64 · /);
+  assert.equal(elements.get('upcomingDownLast').textContent, '$0.33 / $0.35');
   assert.equal(elements.get('upcomingDownHigh').textContent, '$0.45');
   assert.match(elements.get('upcomingTitle').textContent, /upcoming/i);
   assert.match(elements.get('upcomingStatus').textContent, /TRACKING UPCOMING PRICES/);
@@ -123,9 +128,9 @@ test('dashboard distinguishes current quotes from the upcoming market pre-start 
 test('dashboard is mobile-first and documents maker-only, no-fee fill policy', () => {
   assert.match(html, /name="viewport"/);
   assert.match(html, /<meta name="theme-color"/);
-  assert.match(html, /throughout the whole preceding 5-minute window/i);
+  assert.match(html, /live best bid\/ask quotes plus last trades from the upcoming market throughout the whole preceding 5-minute window/i);
   assert.match(html, /same market once it goes live/i);
-  assert.match(html, /final 10 seconds before it starts/i);
+  assert.match(html, /signal selection uses last trades from only this market’s final 10 seconds/i);
   assert.match(html, /\$0\.49/);
   assert.match(html, /\$0\.40/);
   assert.match(html, /\$0\.30/);

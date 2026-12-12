@@ -18,7 +18,7 @@ const STRATEGY = Object.freeze({
   liveTradingEnabled: false,
   timeframes: ['5m'],
   signalTimeframe: 'Final 10 seconds before the target 5-minute market starts',
-  priceDisplayRule: 'Track and display the target market’s UP/DOWN last trades throughout the preceding 5-minute window. Only trades in the final 10 seconds can select a signal.',
+  priceDisplayRule: 'Track and display the target market’s live UP/DOWN best bid/ask quotes and last trades throughout the preceding 5-minute window. Only last trades in the final 10 seconds can select a signal.',
   signalSource: 'Polymarket CLOB last-trade prints on UP and DOWN tokens',
   signalRule: 'Monitor the upcoming market’s own UP and DOWN last-trade prices during the 10 seconds before that market starts. If either side trades above $0.55, select the side that crossed last. If neither crosses, select the opposite of the previous valid pre-window signal. An incomplete feed interval produces no signal.',
   entryRule: 'At the start of that same 5-minute market, place post-only buys on the selected side: 300 shares at $0.49 and 100 shares each at $0.40, $0.30, and $0.25.',

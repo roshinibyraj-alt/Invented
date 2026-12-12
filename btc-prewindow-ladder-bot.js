@@ -95,6 +95,7 @@ class BtcPrewindowLadderBot extends CalibratedBot {
           tradeCount: 0,
           latestTradePrice: { UP: null, DOWN: null },
           maximumTradePrice: { UP: null, DOWN: null },
+          latestQuote: { UP: null, DOWN: null },
         },
         preWindow: {
           startAt: Number(market.start) - PREWINDOW_MS,
@@ -301,23 +302,48 @@ class BtcPrewindowLadderBot extends CalibratedBot {
       return;
     }
     if (!message || typeof message !== 'object') return;
-    const type = String(message.event_type || message.eventType || '').toLowerCase();
+    const type = String(message.event_type || message.eventType || message.type || '').toLowerCase();
+    const payload = message.payload || message;
+    if (type === 'book') {
+      this.recordLeadInBook(payload);
+      return;
+    }
+    if (type === 'best_bid_ask') {
+      const bid = payload.best_bid ?? payload.bestBid;
+      const ask = payload.best_ask ?? payload.bestAsk;
+      this.recordLeadInQuote(payload, bid, ask);
+      return;
+    }
+    if (type === 'price_change' || type === 'price_changes') {
+      const changes = payload.price_changes || payload.priceChanges || [payload];
+      for (const change of changes) {
+        if (change.best_bid != null || change.bestBid != null
+          || change.best_ask != null || change.bestAsk != null) {
+          this.recordLeadInQuote(
+            { ...payload, ...change },
+            change.best_bid ?? change.bestBid,
+            change.best_ask ?? change.bestAsk,
+          );
+        }
+      }
+      return;
+    }
     if (type !== 'last_trade_price') return;
-    const token = String(message.asset_id || message.assetId || '');
+    const token = String(payload.asset_id || payload.assetId || '');
     const market = this.marketByToken.get(token);
     if (!market) return;
     const side = SIDES.find(item => String(market.tokens[item]) === token);
-    const price = Number(message.price);
-    const shares = Number(message.size);
-    const action = String(message.side || '').toUpperCase();
-    const at = normalizeTimestamp(message.timestamp, this.now());
+    const price = Number(payload.price);
+    const shares = Number(payload.size);
+    const action = String(payload.side || '').toUpperCase();
+    const at = normalizeTimestamp(payload.timestamp, this.now());
     if (!side || !(price > 0 && price < 1) || !(shares > 0)
       || !['BUY', 'SELL'].includes(action)
       || at < Number(market.start) - WINDOW_MS || at >= Number(market.end)
       || at > this.now() + 1000) return;
 
     const key = [
-      message.transaction_hash || message.transactionHash || '',
+      payload.transaction_hash || payload.transactionHash || '',
       token,
       at,
       price,
@@ -343,6 +369,51 @@ class BtcPrewindowLadderBot extends CalibratedBot {
     }
     this.recordTradeForPreWindow(market, trade);
     if (at >= Number(market.start) && action === 'SELL') this.processMakerTrade(market, trade);
+    this.dirty = true;
+  }
+
+  recordLeadInBook(payload) {
+    const token = String(payload?.asset_id || payload?.assetId || '');
+    const market = this.marketByToken.get(token);
+    if (!market) return;
+    const side = SIDES.find(item => String(market.tokens[item]) === token);
+    if (!side) return;
+    const at = normalizeTimestamp(payload.timestamp, this.now());
+    const bidLevels = Array.isArray(payload.bids) ? payload.bids : [];
+    const askLevels = Array.isArray(payload.asks) ? payload.asks : [];
+    const bestBid = bidLevels.map(level => Number(level.price))
+      .filter(price => Number.isFinite(price) && price > 0 && price < 1)
+      .reduce((best, price) => best == null || price > best ? price : best, null);
+    const bestAsk = askLevels.map(level => Number(level.price))
+      .filter(price => Number.isFinite(price) && price > 0 && price < 1)
+      .reduce((best, price) => best == null || price < best ? price : best, null);
+    this.recordLeadInQuote(payload, bestBid, bestAsk, at, market, side);
+  }
+
+  recordLeadInQuote(payload, rawBid, rawAsk, timestamp = null, knownMarket = null, knownSide = null) {
+    const token = String(payload?.asset_id || payload?.assetId || '');
+    const market = knownMarket || this.marketByToken.get(token);
+    if (!market) return;
+    const side = knownSide || SIDES.find(item => String(market.tokens[item]) === token);
+    if (!side) return;
+    const at = timestamp ?? normalizeTimestamp(payload.timestamp, this.now());
+    if (at < Number(market.start) - WINDOW_MS || at >= Number(market.start)
+      || at > this.now() + 1000) return;
+    const bidValue = Number(rawBid);
+    const askValue = Number(rawAsk);
+    const bestBid = Number.isFinite(bidValue) && bidValue > 0 && bidValue < 1 ? bidValue : null;
+    const bestAsk = Number.isFinite(askValue) && askValue > 0 && askValue < 1 ? askValue : null;
+    if (bestBid == null && bestAsk == null) return;
+
+    const priceLeadIn = this.scheduleFor(market).priceLeadIn;
+    const previous = priceLeadIn.latestQuote[side];
+    if (previous && Number(previous.at) > at) return;
+    priceLeadIn.latestQuote[side] = {
+      bestBid,
+      bestAsk,
+      midpoint: bestBid != null && bestAsk != null ? (bestBid + bestAsk) / 2 : null,
+      at,
+    };
     this.dirty = true;
   }
 
@@ -954,6 +1025,7 @@ class BtcPrewindowLadderBot extends CalibratedBot {
           tradeCount: upcomingLeadIn?.tradeCount || 0,
           latestTradePrice: upcomingLeadIn?.latestTradePrice || { UP: null, DOWN: null },
           maximumTradePrice: upcomingLeadIn?.maximumTradePrice || { UP: null, DOWN: null },
+          latestQuote: upcomingLeadIn?.latestQuote || { UP: null, DOWN: null },
         },
         preWindow: {
           startAt: Number(upcomingMarket.start) - PREWINDOW_MS,

@@ -135,9 +135,9 @@ test('root and paired routes serve the pre-window maker-ladder dashboard', async
   assert.match(html, /\$0\.30/);
   assert.match(html, /\$0\.25/);
   assert.match(html, /seller-initiated CLOB trade volume/i);
-  assert.match(html, /latest trade this window/i);
-  assert.match(html, /signal selection uses only this market’s final 10 seconds/i);
-  assert.match(html, /live last trades from the upcoming market throughout the whole preceding 5-minute window/i);
+  assert.match(html, /live best bid \/ ask/i);
+  assert.match(html, /signal selection uses last trades from only this market’s final 10 seconds/i);
+  assert.match(html, /live best bid\/ask quotes plus last trades from the upcoming market throughout the whole preceding 5-minute window/i);
   assert.match(html, /held to official market resolution/i);
   assert.match(html, /PAPER ONLY/i);
   assert.doesNotMatch(html, /Two-Stop Shadow Gate|recovery flip|0\.70–0\.73|1m Pattern/i);

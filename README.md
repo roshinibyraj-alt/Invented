@@ -4,7 +4,7 @@ The service runs a paper-only BTC 5-minute strategy. It does not sign or submit 
 
 ## Active strategy
 
-- The bot subscribes to the **upcoming BTC 5-minute market itself** during the preceding five-minute window and displays its live UP/DOWN last-trade prices throughout that lead-in.
+- The bot subscribes to the **upcoming BTC 5-minute market itself** during the preceding five-minute window and displays its live UP/DOWN best bid/ask quotes and last trades throughout that lead-in.
 - Signal selection still uses only trades from the **final 10 seconds** before the target market starts; prices shown earlier are for visibility, not an early signal.
 - A trade strictly above **$0.55** selects that side for the **same target market**. If both sides cross during the interval, the side whose qualifying trade occurred last is selected.
 - If neither side crosses, the signal reverses the previous valid pre-start signal. If the feed did not cover the full 10 seconds, the bot skips that market and retains the previous valid signal. Before a first valid signal exists, it waits.
