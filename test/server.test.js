@@ -128,14 +128,14 @@ test('root and paired routes serve the pre-window maker-ladder dashboard', async
   assert.equal(response.status, 200);
   assert.equal(html, paired);
   assert.match(html, /BTC 5-minute pre-window bot/i);
-  assert.match(html, /Final 10 seconds/i);
+  assert.match(html, /upcoming market · pre-window/i);
   assert.match(html, /\$0\.55/);
   assert.match(html, /\$0\.40/);
   assert.match(html, /\$0\.30/);
   assert.match(html, /\$0\.25/);
   assert.match(html, /seller-initiated CLOB trade volume/i);
-  assert.match(html, /latest trade inside final 10s/i);
-  assert.match(html, /not the current UP\/DOWN prices shown above/i);
+  assert.match(html, /latest trade in 10s before start/i);
+  assert.match(html, /upcoming market itself before it starts/i);
   assert.match(html, /held to official market resolution/i);
   assert.match(html, /PAPER ONLY/i);
   assert.doesNotMatch(html, /Two-Stop Shadow Gate|recovery flip|0\.70–0\.73|1m Pattern/i);
@@ -144,9 +144,9 @@ test('root and paired routes serve the pre-window maker-ladder dashboard', async
   assert.match(html, /viewport/);
   assert.match(html, /paper only/i);
   assert.doesNotMatch(html, /Shadow test|SHADOW ONLY|shadowCutoffComparison|triggerPriceShadow/i);
-  assert.match(html, /upPreLast/);
-  assert.match(html, /downPreLast/);
-  assert.ok(html.indexOf('Signal window for the next market') < html.indexOf('Selected-side ladder'));
+  assert.match(html, /upcomingUpLast/);
+  assert.match(html, /upcomingDownLast/);
+  assert.ok(html.indexOf('Upcoming market · pre-window') < html.indexOf('Selected-side ladder'));
 });
 
 test('unknown dashboard paths still return 404', async t => {

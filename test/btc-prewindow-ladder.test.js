@@ -40,6 +40,7 @@ function fixture(options = {}) {
     ...overrides,
   });
   const stream = { close() {} };
+  let subscribedTokens = [];
   const marketData = {
     getBtcMarket: async start => marketAt(start),
     getBook: async tokenId => {
@@ -51,7 +52,8 @@ function fixture(options = {}) {
         asks: [{ price: '0.50', size: '100' }],
       };
     },
-    connectMarketStream: (_tokens, callbacks) => {
+    connectMarketStream: (tokens, callbacks) => {
+      subscribedTokens = tokens.map(String);
       callbacks.onStatus({ status: 'CONNECTED', reconnectCount: 0 });
       return stream;
     },
@@ -61,6 +63,10 @@ function fixture(options = {}) {
   record.targetStart = Number(market.start);
   record.market = market;
   record.quotes = { UP: quoteFor('UP'), DOWN: quoteFor('DOWN') };
+  bot.marketByToken = new Map([
+    [String(market.tokens.UP), market],
+    [String(market.tokens.DOWN), market],
+  ]);
   bot.marketStreamStatus = { status: 'CONNECTED', reconnectCount: 0 };
   bot.marketStreamConnectedAt = Number(market.start) - 20_000;
   const setTime = value => { now = value; };
@@ -78,6 +84,7 @@ function fixture(options = {}) {
   }
   return {
     bot, record, market, quoteFor, setTime, emit,
+    get subscribedTokens() { return subscribedTokens; },
     get now() { return now; },
   };
 }
@@ -102,10 +109,10 @@ test('quiet pre-window reverses the previous valid side, but never invents a fir
   assert.equal(selectPreWindowSide([], null).side, null);
 });
 
-test('pre-window monitor stores both token prices and sends the last crossing to next window', () => {
+test('pre-window monitor stores the target market prices and sends its signal to that market', () => {
   const f = fixture();
-  const preStart = f.market.end - PREWINDOW_MS;
-  f.setTime(f.market.end + 500);
+  const preStart = f.market.start - PREWINDOW_MS;
+  f.setTime(f.market.start + 500);
   f.emit('UP', 0.57, 12, 'BUY', preStart + 1000, 'up-cross');
   f.emit('DOWN', 0.61, 20, 'SELL', preStart + 4000, 'down-cross');
   f.bot.marketStreamConnectedAt = preStart - 1000;
@@ -117,13 +124,14 @@ test('pre-window monitor stores both token prices and sends the last crossing to
   assert.equal(signal.crossingCount, 2);
   assert.equal(schedule.preWindow.latestTradePrice.UP.price, 0.57);
   assert.equal(schedule.preWindow.maximumTradePrice.DOWN.price, 0.61);
-  assert.equal(f.bot.windowSignals[String(f.market.end)].side, 'DOWN');
+  assert.equal(schedule.incomingSignal.side, 'DOWN');
+  assert.equal(f.bot.windowSignals[String(f.market.start)].side, 'DOWN');
 });
 
 test('pre-window latest price is selected by exchange timestamp, not late message arrival', () => {
   const f = fixture();
-  const preStart = f.market.end - PREWINDOW_MS;
-  f.setTime(f.market.end + 500);
+  const preStart = f.market.start - PREWINDOW_MS;
+  f.setTime(f.market.start + 500);
   f.emit('UP', 0.62, 10, 'BUY', preStart + 7000, 'up-late');
   f.emit('UP', 0.58, 10, 'SELL', preStart + 3000, 'up-delayed');
   const schedule = f.bot.windowSchedules[String(f.market.start)];
@@ -131,7 +139,67 @@ test('pre-window latest price is selected by exchange timestamp, not late messag
   assert.equal(schedule.preWindow.latestTradePrice.UP.at, preStart + 7000);
 });
 
-test('an interrupted CLOB interval produces no fallback signal', () => {
+test('future market prices are captured before start and place its own ladder at start', async () => {
+  const f = fixture();
+  const upcoming = marketAt(f.market.start + WINDOW_MS);
+  await f.bot.refresh('5m', f.now);
+  assert.ok(f.subscribedTokens.includes(upcoming.tokens.UP));
+  assert.ok(f.subscribedTokens.includes(upcoming.tokens.DOWN));
+
+  const signalAt = upcoming.start - 2500;
+  f.setTime(signalAt);
+  f.bot.handleMarketMessage({
+    event_type: 'last_trade_price',
+    asset_id: upcoming.tokens.UP,
+    price: '0.58',
+    size: '12',
+    side: 'BUY',
+    timestamp: signalAt,
+    transaction_hash: 'upcoming-market-signal',
+  });
+  const upcomingSchedule = f.bot.windowSchedules[String(upcoming.start)];
+  assert.equal(upcomingSchedule.preWindow.latestTradePrice.UP.price, 0.58);
+  assert.equal(f.bot.lastTradePrices.UP, null, 'pre-start future trades do not overwrite current-market prices');
+  assert.equal(f.bot.orders.length, 0, 'the ladder waits until the target window starts');
+
+  f.setTime(upcoming.start);
+  await f.bot.refresh('5m', upcoming.start);
+  const orders = f.bot.orders.filter(order => order.windowStart === upcoming.start);
+  assert.equal(upcomingSchedule.incomingSignal.side, 'UP');
+  assert.equal(upcomingSchedule.incomingSignal.targetMarketStart, upcoming.start);
+  assert.equal(orders.length, 3);
+  assert.ok(orders.every(order => order.marketId === upcoming.id && order.side === 'UP'));
+});
+
+test('current market closing trades cannot become the upcoming market signal', async () => {
+  const f = fixture();
+  const upcoming = marketAt(f.market.start + WINDOW_MS);
+  await f.bot.refresh('5m', f.now);
+  f.bot.previousPreWindowSide = 'UP';
+
+  const closeAt = upcoming.start - 2000;
+  f.setTime(closeAt);
+  f.bot.handleMarketMessage({
+    event_type: 'last_trade_price',
+    asset_id: f.market.tokens.UP,
+    price: '0.99',
+    size: '10',
+    side: 'BUY',
+    timestamp: closeAt,
+    transaction_hash: 'current-market-closing-print',
+  });
+  const targetSchedule = f.bot.windowSchedules[String(upcoming.start)];
+  assert.equal(targetSchedule.preWindow.tradeCount, 0);
+
+  f.setTime(upcoming.start);
+  await f.bot.refresh('5m', upcoming.start);
+  assert.equal(targetSchedule.incomingSignal.side, 'DOWN');
+  assert.equal(targetSchedule.incomingSignal.source, 'OPPOSITE_PREVIOUS');
+  const orders = f.bot.orders.filter(order => order.windowStart === upcoming.start);
+  assert.ok(orders.every(order => order.side === 'DOWN'));
+});
+
+test('an interrupted pre-start interval skips orders and preserves the prior valid signal', () => {
   const f = fixture();
   f.bot.previousPreWindowSide = 'UP';
   const schedule = f.bot.scheduleFor(f.market);
@@ -141,7 +209,7 @@ test('an interrupted CLOB interval produces no fallback signal', () => {
   const signal = f.bot.finalizePreWindow(f.market);
   assert.equal(signal.side, null);
   assert.equal(signal.source, 'INCOMPLETE_PREWINDOW_DATA');
-  assert.equal(f.bot.previousPreWindowSide, null);
+  assert.equal(f.bot.previousPreWindowSide, 'UP');
 });
 
 test('a selected side gets exactly three fixed 100-share maker orders with zero fees', () => {

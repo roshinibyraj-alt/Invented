@@ -4,15 +4,15 @@ The service runs a paper-only BTC 5-minute strategy. It does not sign or submit 
 
 ## Active strategy
 
-- The bot watches the **last 10 seconds** of each BTC 5-minute market and records the UP/DOWN CLOB last-trade prices.
-- A trade strictly above **$0.55** selects that side for the *next* window. If both sides cross during the interval, the side whose qualifying trade occurred last is selected.
-- If neither side crosses, the next signal is the opposite of the previous valid pre-window signal. If the trade stream did not cover the full 10 seconds, the bot skips the next signal rather than infer one from incomplete data. Before a first valid signal exists, it also waits.
-- At the beginning of the selected window, the bot places one paper post-only maker order on that side at each fixed rung: **100 shares at $0.40, 100 at $0.30, and 100 at $0.25**. Rungs are independent.
+- The bot subscribes to the **upcoming BTC 5-minute market itself** before its start and records that market’s UP/DOWN CLOB last-trade prices during the 10 seconds immediately before it starts.
+- A trade strictly above **$0.55** selects that side for the **same target market**. If both sides cross during the interval, the side whose qualifying trade occurred last is selected.
+- If neither side crosses, the signal reverses the previous valid pre-start signal. If the feed did not cover the full 10 seconds, the bot skips that market and retains the previous valid signal. Before a first valid signal exists, it waits.
+- At the beginning of that same market, the bot places one paper post-only maker order on the selected side at each fixed rung: **100 shares at $0.40, 100 at $0.30, and 100 at $0.25**. Rungs are independent.
 - A rung fills only from later seller-initiated CLOB trade volume, after estimated displayed queue at that exact price is consumed. Partial fills are supported and recorded at the exact limit price. Simple price touches do not fill an order. If a rung would cross the current ask, the post-only order is rejected instead of treated as a maker fill.
 - Maker fees are **$0** and no rebate income is assumed. Unfilled order remainder expires at that market's end. Filled shares stay open until official market resolution; there is no TP, SL, signal sale, or live order submission.
 - The old paper ledger is archived. The active ledger is reset to **$5,000**, with no positions or trade history. A persistent reset marker prevents later restarts from resetting it again.
 
-The mobile-first dashboard shows current UP/DOWN last trades, current bids and asks, each side's last and highest pre-window trade price, the signal for the next market, rung order/fill states, paper positions, history, and an equity chart.
+The mobile-first dashboard shows current-market UP/DOWN last trades, current bids and asks, and a separate upcoming-market card with that market’s own pre-start last/high prices and selected signal. It also shows rung order/fill states, paper positions, history, and an equity chart.
 
 ### Paper-fill limitation
 

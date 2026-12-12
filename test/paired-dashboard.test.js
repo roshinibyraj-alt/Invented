@@ -43,7 +43,7 @@ function renderDashboard(state) {
   return new Promise(resolve => setImmediate(() => resolve(elements)));
 }
 
-test('dashboard shows current and pre-window last-trade prices and highs for both sides', async () => {
+test('dashboard distinguishes current quotes from the upcoming market pre-start capture', async () => {
   const elements = await renderDashboard({
     now: 4000,
     mode: 'PAPER',
@@ -68,57 +68,50 @@ test('dashboard shows current and pre-window last-trade prices and highs for bot
         DOWN: { bestBid: 0.43, bestAsk: 0.45, lastTrade: { price: 0.44, at: 3600 } },
       },
       orders: [],
-      preWindow: {
-        status: 'MONITORING_LAST_10_SECONDS',
-        signalForNextWindow: { side: 'DOWN', source: 'THRESHOLD_CROSS', coverage: 'COMPLETE' },
-        latestTradePrice: {
-          UP: { price: 0.57, at: 3000 },
-          DOWN: { price: 0.44, at: 3200 },
+      upcomingMarket: {
+        title: 'BTC Up or Down · upcoming',
+        slug: 'btc-updown-5m-20000',
+        start: 5000,
+        end: 305000,
+        secondsUntilStart: 1,
+        preWindow: {
+          startAt: -5000,
+          endAt: 5000,
+          status: 'MONITORING_PRESTART_10_SECONDS',
+          tradeCount: 5,
+          signalForThisWindow: { side: 'DOWN', source: 'THRESHOLD_CROSS', coverage: 'COMPLETE' },
+          latestTradePrice: {
+            UP: { price: 0.57, at: 3000 },
+            DOWN: { price: 0.44, at: 3200 },
+          },
+          maximumTradePrice: {
+            UP: { price: 0.61, at: 3100 },
+            DOWN: { price: 0.48, at: 3150 },
+          },
         },
-        maximumTradePrice: {
-          UP: { price: 0.61, at: 3100 },
-          DOWN: { price: 0.48, at: 3150 },
-        },
-      },
-      lastCompletedPreWindow: {
-        coverage: 'COMPLETE',
-        tradeCount: 5,
-        latestTradePrice: {
-          UP: { price: 0.52, at: 1200 },
-          DOWN: { price: 0.59, at: 1300 },
-        },
-        maximumTradePrice: {
-          UP: { price: 0.53, at: 1250 },
-          DOWN: { price: 0.62, at: 1300 },
-        },
-        signalForNextWindow: { side: 'DOWN', source: 'THRESHOLD_CROSS' },
       },
     },
   });
   assert.equal(elements.get('upLast').textContent, '$0.55');
   assert.equal(elements.get('downLast').textContent, '$0.44');
-  assert.equal(elements.get('upPreLast').textContent, '$0.57');
-  assert.equal(elements.get('upPreHigh').textContent, '$0.61');
-  assert.equal(elements.get('downPreLast').textContent, '$0.44');
-  assert.equal(elements.get('downPreHigh').textContent, '$0.48');
-  assert.equal(elements.get('completedDownLast').textContent, '$0.59');
-  assert.equal(elements.get('completedDownHigh').textContent, '$0.62');
-  assert.match(elements.get('completedRange').textContent, /Captured from/);
-  assert.match(elements.get('completedSummary').textContent, /Signal generated from this capture: DOWN/);
-  assert.match(elements.get('nextSignal').textContent, /DOWN/);
+  assert.equal(elements.get('upcomingUpLast').textContent, '$0.57');
+  assert.equal(elements.get('upcomingUpHigh').textContent, '$0.61');
+  assert.equal(elements.get('upcomingDownLast').textContent, '$0.44');
+  assert.equal(elements.get('upcomingDownHigh').textContent, '$0.48');
+  assert.match(elements.get('upcomingTitle').textContent, /upcoming/i);
+  assert.match(elements.get('upcomingSignal').textContent, /same market: DOWN/);
   assert.equal(elements.get('modeText').textContent, 'PAPER · RUNNING');
 });
 
 test('dashboard is mobile-first and documents maker-only, no-fee fill policy', () => {
   assert.match(html, /name="viewport"/);
   assert.match(html, /<meta name="theme-color"/);
-  assert.match(html, /final 10 seconds/i);
-  assert.match(html, /not the current UP\/DOWN prices shown above/i);
-  assert.match(html, /previous window’s final 10 seconds/i);
+  assert.match(html, /upcoming market itself before it starts/i);
+  assert.match(html, /same market once it goes live/i);
   assert.match(html, /\$0\.40/);
   assert.match(html, /\$0\.30/);
   assert.match(html, /\$0\.25/);
   assert.match(html, /seller-initiated CLOB trade volume/);
   assert.match(html, /no fees/i);
-  assert.match(html, /last-trade prints/i);
+  assert.match(html, /last-trade prices/i);
 });

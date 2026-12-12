@@ -23,15 +23,17 @@ function makeStubBot() {
   };
 }
 
-test('paper startup banner describes the pre-window maker ladder', () => {
+test('paper startup banner describes the same-market pre-start maker ladder', () => {
   const source = fs.readFileSync(require.resolve('../index'), 'utf8');
-  assert.match(source, /last-trade prices during the final 10 seconds/i);
-  assert.match(source, /trading above \$0\.55 selects that side/i);
+  assert.match(source, /upcoming BTC 5-minute market before it starts/i);
+  assert.match(source, /final 10 seconds before its start/i);
+  assert.match(source, /selects that side for this same market/i);
+  assert.match(source, /At the market start/i);
   assert.match(source, /100-share post-only maker limits at \$0\.40, \$0\.30, and \$0\.25/i);
   assert.match(source, /fees are zero/i);
   assert.match(source, /old paper ledger is archived and the new \$5,000 ledger starts empty/i);
   assert.match(source, /No live orders are submitted/i);
-  assert.doesNotMatch(source, /previous closed Binance BTC 5-minute candle selects/i);
+  assert.doesNotMatch(source, /selects that side for the next window/i);
 });
 
 test('one-minute pattern archives the old ledger, resets to $5,000 once, then restores', async () => {

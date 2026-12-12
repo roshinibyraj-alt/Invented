@@ -53,11 +53,12 @@ test('real process archives old history, resets once, and restores the new ledge
     assert.ok(state, `HTTP startup timed out: ${output}`);
     const Bot = require('../btc-prewindow-ladder-bot');
     assert.equal(state.strategy.id, Bot.STRATEGY.id);
-    assert.equal(state.strategy.signalTimeframe, 'Final 10 seconds before each 5-minute window ends');
+    assert.equal(state.strategy.signalTimeframe, 'Final 10 seconds before the target 5-minute market starts');
     assert.deepEqual(state.strategy.orderPrices, [0.40, 0.30, 0.25]);
     assert.deepEqual(state.strategy.orderShares, [100, 100, 100]);
     assert.equal(state.strategy.liveTradingEnabled, false);
-    assert.match(state.strategy.signalRule, /above \$0\.55/i);
+    assert.match(state.strategy.signalRule, /upcoming market’s own UP and DOWN last-trade prices/i);
+    assert.match(state.strategy.entryRule, /that same 5-minute market/i);
     assert.match(state.strategy.buyExecution, /seller-initiated CLOB trade volume/i);
     assert.match(state.strategy.fees, /Zero maker fees/i);
     assert.equal(state.accounts['5m'].cash, 5000);

@@ -4,7 +4,7 @@ const { CalibratedBot } = require('./calibrated-bot');
 const { WINDOW_MS, PREWINDOW_MS, RUNGS, STRATEGY, selectPreWindowSide } = require('./btc-prewindow-ladder-strategy');
 
 const STARTING_CAPITAL = 5000;
-const RESET_REQUEST_ID = 'btc5m-prewindow-maker-ladder-reset-20261212-v1';
+const RESET_REQUEST_ID = 'btc5m-prestart-maker-ladder-reset-20261212-v2';
 const SIDES = ['UP', 'DOWN'];
 const ACTIVE_ORDER_STATUSES = new Set(['RESTING', 'PARTIAL']);
 const PRICE_EPSILON = 1e-8;
@@ -59,6 +59,9 @@ class BtcPrewindowLadderBot extends CalibratedBot {
     this.marketStream = null;
     this.marketStreamMarketId = null;
     this.marketStreamGeneration = 0;
+    this.marketByToken = new Map();
+    this.upcomingMarket = null;
+    this.upcomingLookupAt = 0;
     this.marketStreamStatus = { status: 'WAITING', reconnectCount: 0 };
     this.marketStreamConnectedAt = null;
     this.lastTradePrices = { UP: null, DOWN: null };
@@ -81,12 +84,14 @@ class BtcPrewindowLadderBot extends CalibratedBot {
       this.windowSchedules[key] = {
         windowStart: Number(market.start),
         windowEnd: Number(market.end),
+        marketSlug: market.slug || null,
+        marketTitle: market.title || null,
         incomingSignal: this.windowSignals[key] || null,
         ordersPlaced: false,
         ordersStatus: 'WAITING_FOR_WINDOW',
         preWindow: {
-          startAt: Number(market.end) - PREWINDOW_MS,
-          endAt: Number(market.end),
+          startAt: Number(market.start) - PREWINDOW_MS,
+          endAt: Number(market.start),
           trades: [],
           tradeCount: 0,
           crossingCount: 0,
@@ -95,8 +100,8 @@ class BtcPrewindowLadderBot extends CalibratedBot {
           maximumTradePrice: { UP: null, DOWN: null },
           interrupted: false,
           finalized: false,
-          status: 'WAITING_FOR_FINAL_10_SECONDS',
-          signalForNextWindow: null,
+          status: 'WAITING_FOR_PRESTART_10_SECONDS',
+          signalForThisWindow: null,
         },
       };
     }
@@ -140,39 +145,77 @@ class BtcPrewindowLadderBot extends CalibratedBot {
     const targetStart = Math.floor(Number(now) / WINDOW_MS) * WINDOW_MS;
     if (record.targetStart !== targetStart) {
       const previousMarket = record.market;
-      if (previousMarket) {
-        this.expireOrders(now);
-        if (Number(previousMarket.end) === targetStart) {
-          this.finalizePreWindow(previousMarket);
-        } else if (Number(previousMarket.end) < targetStart) {
-          this.previousPreWindowSide = null;
-          this.windowSignals[String(targetStart)] = {
-            side: null,
-            source: 'MISSED_PREWINDOW',
-            threshold: 0.55,
-            crossingCount: 0,
-            previousSide: null,
-            reason: 'A window transition was missed; the bot will not infer a signal from stale data.',
-          };
-        }
+      if (previousMarket) this.expireOrders(now);
+      if (this.upcomingMarket && Number(this.upcomingMarket.start) === targetStart) {
+        this.finalizePreWindow(this.upcomingMarket);
+      } else if (!this.windowSignals[String(targetStart)]) {
+        this.windowSignals[String(targetStart)] = {
+          side: null,
+          source: 'MISSED_PREWINDOW',
+          threshold: 0.55,
+          crossingCount: 0,
+          previousSide: this.previousPreWindowSide,
+          reason: 'The target market’s own pre-start interval was not fully observed.',
+          coverage: 'INCOMPLETE',
+        };
       }
       this.closeMarketStream();
       this.marketStreamConnectedAt = null;
       this.lastTradePrices = { UP: null, DOWN: null };
+      this.upcomingMarket = null;
+      this.upcomingLookupAt = 0;
     }
 
     await super.refresh(timeframe, now);
     const market = record.market;
     if (market) {
-      this.scheduleFor(market);
-      this.ensureMarketStream(market);
+      const schedule = this.scheduleFor(market);
+      if (Number(now) >= Number(market.start) && !schedule.preWindow.finalized) {
+        this.finalizePreWindow(market);
+      }
+      await this.updateUpcomingMarket(market, now);
+      this.ensureMarketStream([market, this.upcomingMarket].filter(Boolean));
     }
     this.pruneState();
   }
 
-  ensureMarketStream(market) {
-    const marketId = String(market.id || market.slug);
-    if (this.marketStream && this.marketStreamMarketId === marketId) return;
+  async updateUpcomingMarket(currentMarket, now) {
+    const targetStart = Number(currentMarket.start) + WINDOW_MS;
+    if (this.upcomingMarket && Number(this.upcomingMarket.start) !== targetStart) {
+      this.upcomingMarket = null;
+      this.upcomingLookupAt = 0;
+    }
+    if (!this.upcomingMarket && Number(now) >= this.upcomingLookupAt) {
+      this.upcomingLookupAt = Number(now) + 15000;
+      try {
+        const market = await this.data.getBtcMarket(targetStart, WINDOW_MS);
+        if (market && Number(market.start) === targetStart
+          && Number(market.end) === targetStart + WINDOW_MS
+          && market.tokens?.UP && market.tokens?.DOWN) {
+          this.upcomingMarket = market;
+          this.scheduleFor(market);
+          this.dirty = true;
+        }
+      } catch (error) {
+        this.records['5m'].upcomingMarketError = String(error?.message || error).slice(0, 180);
+      }
+    }
+    return this.upcomingMarket;
+  }
+
+  ensureMarketStream(markets) {
+    const uniqueMarkets = [...new Map((markets || [])
+      .filter(market => market?.tokens?.UP && market?.tokens?.DOWN)
+      .map(market => [String(market.start), market])).values()];
+    const marketByToken = new Map();
+    for (const market of uniqueMarkets) {
+      for (const side of SIDES) marketByToken.set(String(market.tokens[side]), market);
+    }
+    const marketId = [...marketByToken.keys()].sort().join('|');
+    if (this.marketStream && this.marketStreamMarketId === marketId) {
+      this.marketByToken = marketByToken;
+      return;
+    }
     this.closeMarketStream();
     if (typeof this.data.connectMarketStream !== 'function') {
       this.marketStreamStatus = {
@@ -183,11 +226,12 @@ class BtcPrewindowLadderBot extends CalibratedBot {
       return;
     }
     this.marketStreamMarketId = marketId;
+    this.marketByToken = marketByToken;
     const generation = ++this.marketStreamGeneration;
     this.marketStreamStatus = { status: 'CONNECTING', reconnectCount: 0 };
     try {
       this.marketStream = this.data.connectMarketStream(
-        [market.tokens.UP, market.tokens.DOWN],
+        [...marketByToken.keys()],
         {
           onMessage: message => {
             if (generation === this.marketStreamGeneration) this.handleMarketMessage(message);
@@ -213,6 +257,7 @@ class BtcPrewindowLadderBot extends CalibratedBot {
     this.marketStreamMarketId = null;
     this.marketStreamGeneration += 1;
     this.marketStreamConnectedAt = null;
+    this.marketByToken = new Map();
     if (stream) {
       try { stream.close(); } catch {}
     }
@@ -222,9 +267,7 @@ class BtcPrewindowLadderBot extends CalibratedBot {
     const now = this.now();
     const nextStatus = String(status.status || 'UNKNOWN').toUpperCase();
     const previousStatus = this.marketStreamStatus.status;
-    const market = this.records['5m']?.market;
-    if (market) {
-      const schedule = this.scheduleFor(market);
+    for (const schedule of Object.values(this.windowSchedules)) {
       const monitor = schedule.preWindow;
       const inMonitor = now >= monitor.startAt && now < monitor.endAt;
       if (inMonitor && nextStatus !== 'CONNECTED') monitor.interrupted = true;
@@ -253,9 +296,9 @@ class BtcPrewindowLadderBot extends CalibratedBot {
     if (!message || typeof message !== 'object') return;
     const type = String(message.event_type || message.eventType || '').toLowerCase();
     if (type !== 'last_trade_price') return;
-    const market = this.records['5m']?.market;
-    if (!market) return;
     const token = String(message.asset_id || message.assetId || '');
+    const market = this.marketByToken.get(token);
+    if (!market) return;
     const side = SIDES.find(item => String(market.tokens[item]) === token);
     const price = Number(message.price);
     const shares = Number(message.size);
@@ -263,7 +306,7 @@ class BtcPrewindowLadderBot extends CalibratedBot {
     const at = normalizeTimestamp(message.timestamp, this.now());
     if (!side || !(price > 0 && price < 1) || !(shares > 0)
       || !['BUY', 'SELL'].includes(action)
-      || at < Number(market.start) || at >= Number(market.end)
+      || at < Number(market.start) - PREWINDOW_MS || at >= Number(market.end)
       || at > this.now() + 1000) return;
 
     const key = [
@@ -286,9 +329,13 @@ class BtcPrewindowLadderBot extends CalibratedBot {
       at,
       sequence: ++this.tradeSequence,
     };
-    this.lastTradePrices[side] = { price, at, action };
+    const currentMarket = this.records['5m']?.market;
+    if (currentMarket && Number(currentMarket.start) === Number(market.start)
+      && at >= Number(market.start)) {
+      this.lastTradePrices[side] = { price, at, action };
+    }
     this.recordTradeForPreWindow(market, trade);
-    if (action === 'SELL') this.processMakerTrade(market, trade);
+    if (at >= Number(market.start) && action === 'SELL') this.processMakerTrade(market, trade);
     this.dirty = true;
   }
 
@@ -336,14 +383,16 @@ class BtcPrewindowLadderBot extends CalibratedBot {
       }
     }
     if (preWindow.trades.length > 500) preWindow.trades.shift();
-    preWindow.status = 'MONITORING_LAST_10_SECONDS';
+    preWindow.status = 'MONITORING_PRESTART_10_SECONDS';
   }
 
   finalizePreWindow(market) {
     const schedule = this.scheduleFor(market);
     const preWindow = schedule.preWindow;
-    if (preWindow.finalized) return preWindow.signalForNextWindow;
-    const fullyCovered = this.marketStreamConnectedAt != null
+    if (preWindow.finalized) return preWindow.signalForThisWindow;
+    const intervalEnded = this.now() >= Number(preWindow.endAt);
+    const fullyCovered = intervalEnded
+      && this.marketStreamConnectedAt != null
       && Number(this.marketStreamConnectedAt) <= Number(preWindow.startAt)
       && this.marketStreamStatus.status === 'CONNECTED'
       && !preWindow.interrupted;
@@ -357,26 +406,24 @@ class BtcPrewindowLadderBot extends CalibratedBot {
         crossingPrice: null,
         crossingCount: 0,
         previousSide: this.previousPreWindowSide,
-        reason: 'The CLOB trade stream did not cover the full 10-second signal interval.',
+        reason: 'The target market’s CLOB trade stream did not cover its full 10-second pre-start interval.',
       };
     signal.threshold = 0.55;
     signal.monitorStartAt = preWindow.startAt;
     signal.monitorEndAt = preWindow.endAt;
     signal.tradeCount = preWindow.tradeCount || preWindow.trades.length;
     signal.coverage = fullyCovered ? 'COMPLETE' : 'INCOMPLETE';
+    signal.targetMarketStart = Number(market.start);
     preWindow.finalized = true;
     preWindow.status = fullyCovered ? 'FINALIZED' : 'INCOMPLETE';
-    preWindow.signalForNextWindow = signal;
-    this.windowSignals[String(market.end)] = signal;
-    if (fullyCovered) {
-      this.previousPreWindowSide = signal.side || null;
-    } else {
-      this.previousPreWindowSide = null;
-    }
+    preWindow.signalForThisWindow = signal;
+    schedule.incomingSignal = signal;
+    this.windowSignals[String(market.start)] = signal;
+    if (fullyCovered && signal.side) this.previousPreWindowSide = signal.side;
     this.dirty = true;
     const summary = signal.side
-      ? `${signal.side} selected for the next window (${signal.source}).`
-      : 'No next-window signal; the pre-window trade feed was incomplete or no prior signal exists.';
+      ? `${signal.side} selected for this same market from its pre-start interval (${signal.source}).`
+      : 'No signal selected; the target market’s pre-start feed was incomplete or no prior valid signal exists.';
     this.log(`Pre-window completed: ${summary}`);
     return signal;
   }
@@ -502,15 +549,6 @@ class BtcPrewindowLadderBot extends CalibratedBot {
         : 'WAITING_FOR_PREWINDOW_SIGNAL';
     }
 
-    if (now < Number(preWindow.startAt)) {
-      preWindow.status = this.marketStreamConnectedAt == null
-        ? 'WAITING_FOR_CLOB_STREAM'
-        : 'WAITING_FOR_FINAL_10_SECONDS';
-    } else if (!preWindow.finalized) {
-      preWindow.status = this.marketStreamStatus.status === 'CONNECTED'
-        ? 'MONITORING_LAST_10_SECONDS'
-        : 'CLOB_STREAM_INCOMPLETE';
-    }
     const orderSummary = this.orders
       .filter(order => order.windowStart === Number(market.start))
       .map(order => `${order.rungId} ${order.status.toLowerCase()}`);
@@ -520,7 +558,7 @@ class BtcPrewindowLadderBot extends CalibratedBot {
     this.decide(record, schedule.ordersPlaced ? 'ORDERS_PLACED' : 'WAIT',
       schedule.incomingSignal?.side
         ? currentStatus
-        : 'No usable signal from the preceding window’s final 10 seconds; no ladder is placed.',
+        : 'No usable signal from this market’s own pre-start interval; no ladder is placed.',
       {
         side: schedule.incomingSignal?.side || null,
         signalSource: schedule.incomingSignal?.source || null,
@@ -678,6 +716,9 @@ class BtcPrewindowLadderBot extends CalibratedBot {
     this.windowSchedules = {};
     this.windowSignals = {};
     this.previousPreWindowSide = null;
+    this.upcomingMarket = null;
+    this.upcomingLookupAt = 0;
+    this.marketByToken = new Map();
     this.orderSequence = 0;
     this.tradeSequence = 0;
     this.seenTradeIds.clear();
@@ -693,7 +734,7 @@ class BtcPrewindowLadderBot extends CalibratedBot {
       archivedOpen: previous?.positions?.length || 0,
       archivedOrders: savedLedger?.orders?.length || savedLedger?.snapshot?.orders?.length || 0,
       previousCash: previous?.cash ?? null,
-      reason: 'User requested replacement with the pre-window $0.55 signal and zero-fee maker ladder.',
+      reason: 'User requested the same-market pre-start $0.55 signal and zero-fee maker ladder.',
     };
     this.historyResetRequestId = requestId;
     this.dirty = true;
@@ -818,7 +859,6 @@ class BtcPrewindowLadderBot extends CalibratedBot {
         lastTrade: this.lastTradePrices?.[side] || null,
       } : { bestBid: null, bestAsk: null, midpoint: null, updatedAt: null, lastTrade: this.lastTradePrices?.[side] || null }];
     }));
-    const monitorStartAt = market ? Number(market.end) - PREWINDOW_MS : null;
     const monitor = schedule?.preWindow || null;
     const monitorTrades = monitor?.trades || [];
     const maximums = Object.fromEntries(SIDES.map(side => [
@@ -826,16 +866,22 @@ class BtcPrewindowLadderBot extends CalibratedBot {
     ]));
     const completedSchedule = Object.values(this.windowSchedules)
       .filter(item => item.preWindow?.finalized)
-      .sort((a, b) => Number(b.windowEnd) - Number(a.windowEnd))[0] || null;
+      .sort((a, b) => Number(b.windowStart) - Number(a.windowStart))[0] || null;
     const completedPreWindow = completedSchedule ? {
       windowStart: completedSchedule.windowStart,
       windowEnd: completedSchedule.windowEnd,
+      marketSlug: completedSchedule.marketSlug || null,
       tradeCount: completedSchedule.preWindow.tradeCount || completedSchedule.preWindow.trades.length,
       latestTradePrice: completedSchedule.preWindow.latestTradePrice,
       maximumTradePrice: completedSchedule.preWindow.maximumTradePrice,
-      signalForNextWindow: completedSchedule.preWindow.signalForNextWindow,
-      coverage: completedSchedule.preWindow.signalForNextWindow?.coverage || 'UNKNOWN',
+      signalForThisWindow: completedSchedule.preWindow.signalForThisWindow,
+      coverage: completedSchedule.preWindow.signalForThisWindow?.coverage || 'UNKNOWN',
     } : null;
+    const upcomingMarket = this.upcomingMarket;
+    const upcomingSchedule = upcomingMarket
+      ? this.windowSchedules[String(upcomingMarket.start)] || this.scheduleFor(upcomingMarket)
+      : null;
+    const upcomingMonitor = upcomingSchedule?.preWindow || null;
     const summary = {
       title: market?.title || 'Waiting for a BTC 5-minute market',
       marketId: market?.id || null,
@@ -850,14 +896,32 @@ class BtcPrewindowLadderBot extends CalibratedBot {
       quotes: quoteSnapshot,
       lastCompletedPreWindow: completedPreWindow,
       preWindow: market ? {
-        startAt: monitorStartAt,
-        endAt: Number(market.end),
-        secondsUntilStart: Math.max(0, Math.ceil((Number(monitorStartAt) - state.now) / 1000)),
-        status: monitor?.status || 'WAITING_FOR_FINAL_10_SECONDS',
+        marketSlug: market.slug,
+        startAt: Number(market.start) - PREWINDOW_MS,
+        endAt: Number(market.start),
+        secondsUntilStart: 0,
+        status: monitor?.status || 'WAITING_FOR_PRESTART_10_SECONDS',
         tradeCount: monitor?.tradeCount || monitorTrades.length,
         maximumTradePrice: maximums,
         latestTradePrice: monitor?.latestTradePrice || { UP: null, DOWN: null },
-        signalForNextWindow: monitor?.signalForNextWindow || null,
+        signalForThisWindow: monitor?.signalForThisWindow || null,
+      } : null,
+      upcomingMarket: upcomingMarket ? {
+        title: upcomingMarket.title,
+        slug: upcomingMarket.slug,
+        marketId: upcomingMarket.id,
+        start: Number(upcomingMarket.start),
+        end: Number(upcomingMarket.end),
+        secondsUntilStart: Math.max(0, Math.ceil((Number(upcomingMarket.start) - state.now) / 1000)),
+        preWindow: {
+          startAt: Number(upcomingMarket.start) - PREWINDOW_MS,
+          endAt: Number(upcomingMarket.start),
+          status: upcomingMonitor?.status || 'WAITING_FOR_PRESTART_10_SECONDS',
+          tradeCount: upcomingMonitor?.tradeCount || upcomingMonitor?.trades?.length || 0,
+          latestTradePrice: upcomingMonitor?.latestTradePrice || { UP: null, DOWN: null },
+          maximumTradePrice: upcomingMonitor?.maximumTradePrice || { UP: null, DOWN: null },
+          signalForThisWindow: upcomingMonitor?.signalForThisWindow || null,
+        },
       } : null,
       decision: record.decision || null,
       status: record.status,

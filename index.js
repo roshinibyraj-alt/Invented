@@ -279,7 +279,7 @@ async function main() {
   bot.start();
   const server = startServer(bot, process.env.PORT || 3000);
 
-  console.log('MODE: PAPER ONLY -- monitor Polymarket CLOB last-trade prices during the final 10 seconds of each BTC 5-minute window. A side trading above $0.55 selects that side for the next window; if neither trades above the threshold, select the opposite of the previous valid pre-window signal. Submit 100-share post-only maker limits at $0.40, $0.30, and $0.25 on the selected side. Seller-initiated trades and estimated visible queue determine partial fills at the exact rung price; fees are zero and no rebate is assumed. Unfilled orders expire at their window end; filled shares hold to official resolution. The old paper ledger is archived and the new $5,000 ledger starts empty. No live orders are submitted.');
+  console.log('MODE: PAPER ONLY -- subscribe to the upcoming BTC 5-minute market before it starts. During that same market’s final 10 seconds before its start, capture its own UP and DOWN last-trade prices. A side trading above $0.55 selects that side for this same market; if neither crosses, select the opposite of the previous valid pre-window signal. At the market start, submit 100-share post-only maker limits at $0.40, $0.30, and $0.25 on the selected side. Seller-initiated trades and estimated visible queue determine partial fills at the exact rung price; fees are zero and no rebate is assumed. Unfilled orders expire at their window end; filled shares hold to official resolution. The old paper ledger is archived and the new $5,000 ledger starts empty. No live orders are submitted.');
 
   let stopping = false;
   const shutdown = async () => {
