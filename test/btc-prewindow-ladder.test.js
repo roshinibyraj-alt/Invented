@@ -120,6 +120,17 @@ test('pre-window monitor stores both token prices and sends the last crossing to
   assert.equal(f.bot.windowSignals[String(f.market.end)].side, 'DOWN');
 });
 
+test('pre-window latest price is selected by exchange timestamp, not late message arrival', () => {
+  const f = fixture();
+  const preStart = f.market.end - PREWINDOW_MS;
+  f.setTime(f.market.end + 500);
+  f.emit('UP', 0.62, 10, 'BUY', preStart + 7000, 'up-late');
+  f.emit('UP', 0.58, 10, 'SELL', preStart + 3000, 'up-delayed');
+  const schedule = f.bot.windowSchedules[String(f.market.start)];
+  assert.equal(schedule.preWindow.latestTradePrice.UP.price, 0.62);
+  assert.equal(schedule.preWindow.latestTradePrice.UP.at, preStart + 7000);
+});
+
 test('an interrupted CLOB interval produces no fallback signal', () => {
   const f = fixture();
   f.bot.previousPreWindowSide = 'UP';

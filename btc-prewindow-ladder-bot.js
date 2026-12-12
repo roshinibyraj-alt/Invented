@@ -303,7 +303,16 @@ class BtcPrewindowLadderBot extends CalibratedBot {
       at: trade.at,
       sequence: trade.sequence,
     });
-    preWindow.latestTradePrice[trade.side] = { price: trade.price, at: trade.at };
+    const previousLatest = preWindow.latestTradePrice[trade.side];
+    if (!previousLatest || Number(trade.at) > Number(previousLatest.at)
+      || (Number(trade.at) === Number(previousLatest.at)
+        && Number(trade.sequence) > Number(previousLatest.sequence || 0))) {
+      preWindow.latestTradePrice[trade.side] = {
+        price: trade.price,
+        at: trade.at,
+        sequence: trade.sequence,
+      };
+    }
     const previousMaximum = preWindow.maximumTradePrice[trade.side];
     if (!previousMaximum || Number(trade.price) > Number(previousMaximum.price)) {
       preWindow.maximumTradePrice[trade.side] = { price: trade.price, at: trade.at };

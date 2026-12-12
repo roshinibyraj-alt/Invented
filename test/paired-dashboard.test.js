@@ -101,7 +101,10 @@ test('dashboard shows current and pre-window last-trade prices and highs for bot
   assert.equal(elements.get('upPreHigh').textContent, '$0.61');
   assert.equal(elements.get('downPreLast').textContent, '$0.44');
   assert.equal(elements.get('downPreHigh').textContent, '$0.48');
-  assert.match(elements.get('completedSummary').textContent, /DOWN last \$0\.59 \/ high \$0\.62/);
+  assert.equal(elements.get('completedDownLast').textContent, '$0.59');
+  assert.equal(elements.get('completedDownHigh').textContent, '$0.62');
+  assert.match(elements.get('completedRange').textContent, /Captured from/);
+  assert.match(elements.get('completedSummary').textContent, /Signal generated from this capture: DOWN/);
   assert.match(elements.get('nextSignal').textContent, /DOWN/);
   assert.equal(elements.get('modeText').textContent, 'PAPER · RUNNING');
 });
@@ -109,11 +112,13 @@ test('dashboard shows current and pre-window last-trade prices and highs for bot
 test('dashboard is mobile-first and documents maker-only, no-fee fill policy', () => {
   assert.match(html, /name="viewport"/);
   assert.match(html, /<meta name="theme-color"/);
-  assert.match(html, /Final 10 seconds/);
+  assert.match(html, /final 10 seconds/i);
+  assert.match(html, /not the current UP\/DOWN prices shown above/i);
+  assert.match(html, /previous window’s final 10 seconds/i);
   assert.match(html, /\$0\.40/);
   assert.match(html, /\$0\.30/);
   assert.match(html, /\$0\.25/);
   assert.match(html, /seller-initiated CLOB trade volume/);
   assert.match(html, /no fees/i);
-  assert.match(html, /last traded price/i);
+  assert.match(html, /last-trade prints/i);
 });

@@ -107,33 +107,59 @@
 
   <section class="card">
     <div class="sectionhead">
-      <div><div class="label">Signal window for the next market</div><h2 style="margin:4px 0 0">Final 10 seconds</h2></div>
-      <div id="monitorStatus" class="tag">Waiting</div>
+      <div><div class="label">Previous window capture</div><h2 style="margin:4px 0 0">Prices in its final 10 seconds</h2></div>
+      <div id="completedCoverage" class="tag">None yet</div>
     </div>
-    <div class="notice">
-      Use the last traded price. Any UP or DOWN trade strictly above <b>$0.55</b> selects that side; if both cross, the side that crosses last wins. If neither crosses, the next side is opposite the previous valid pre-window signal.
-    </div>
+    <div class="notice">These are last-trade prints captured only during the previous window’s final 10 seconds—not the current UP/DOWN prices shown above.</div>
+    <div id="completedRange" class="fineprint" style="margin-top:10px">No completed 10-second capture yet.</div>
     <div class="pricegrid">
       <article class="pricecard">
-        <div class="pricehead"><span class="side green">UP pre-window</span><span class="tag">Current interval</span></div>
-        <div class="label">Pre-window last-trade price</div><div id="upPreLast" class="lastprice">—</div>
+        <div class="pricehead"><span class="side green">UP · captured trades</span><span class="tag">Previous window</span></div>
+        <div class="label">Latest trade inside final 10s</div><div id="completedUpLast" class="lastprice">—</div>
         <div class="pricefacts">
-          <div><div class="label">10s high</div><div id="upPreHigh" class="smallvalue">—</div></div>
-          <div><div class="label">Latest time</div><div id="upPreAt" class="smallvalue">—</div></div>
+          <div><div class="label">Highest trade in 10s</div><div id="completedUpHigh" class="smallvalue">—</div></div>
+          <div><div class="label">Latest trade time</div><div id="completedUpLastAt" class="smallvalue">—</div></div>
         </div>
       </article>
       <article class="pricecard">
-        <div class="pricehead"><span class="side violet">DOWN pre-window</span><span class="tag">Current interval</span></div>
-        <div class="label">Pre-window last-trade price</div><div id="downPreLast" class="lastprice">—</div>
+        <div class="pricehead"><span class="side violet">DOWN · captured trades</span><span class="tag">Previous window</span></div>
+        <div class="label">Latest trade inside final 10s</div><div id="completedDownLast" class="lastprice">—</div>
         <div class="pricefacts">
-          <div><div class="label">10s high</div><div id="downPreHigh" class="smallvalue">—</div></div>
-          <div><div class="label">Latest time</div><div id="downPreAt" class="smallvalue">—</div></div>
+          <div><div class="label">Highest trade in 10s</div><div id="completedDownHigh" class="smallvalue">—</div></div>
+          <div><div class="label">Latest trade time</div><div id="completedDownLastAt" class="smallvalue">—</div></div>
+        </div>
+      </article>
+    </div>
+    <div id="completedSummary" class="notice">The first complete 10-second interval will appear here.</div>
+  </section>
+
+  <section class="card">
+    <div class="sectionhead">
+      <div><div class="label">Signal capture for the next market</div><h2 style="margin:4px 0 0">Current window’s final 10 seconds</h2></div>
+      <div id="monitorStatus" class="tag">Waiting</div>
+    </div>
+    <div class="notice">
+      This is a separate, live capture for the current market. It fills only during this market’s final 10 seconds. A last trade strictly above <b>$0.55</b> selects that side; if neither crosses, the next signal reverses the previous valid one.
+    </div>
+    <div class="pricegrid">
+      <article class="pricecard">
+        <div class="pricehead"><span class="side green">UP · current capture</span><span class="tag">This window only</span></div>
+        <div class="label">Latest trade inside final 10s</div><div id="upPreLast" class="lastprice">—</div>
+        <div class="pricefacts">
+          <div><div class="label">Highest trade in 10s</div><div id="upPreHigh" class="smallvalue">—</div></div>
+          <div><div class="label">Latest trade time</div><div id="upPreAt" class="smallvalue">—</div></div>
+        </div>
+      </article>
+      <article class="pricecard">
+        <div class="pricehead"><span class="side violet">DOWN · current capture</span><span class="tag">This window only</span></div>
+        <div class="label">Latest trade inside final 10s</div><div id="downPreLast" class="lastprice">—</div>
+        <div class="pricefacts">
+          <div><div class="label">Highest trade in 10s</div><div id="downPreHigh" class="smallvalue">—</div></div>
+          <div><div class="label">Latest trade time</div><div id="downPreAt" class="smallvalue">—</div></div>
         </div>
       </article>
     </div>
     <p id="nextSignal" class="notice">No next-window signal selected yet.</p>
-    <div class="sectionhead" style="margin:16px 0 4px"><h3>Last completed pre-window</h3><span id="completedCoverage" class="tag">None yet</span></div>
-    <div id="completedSummary" class="fineprint">The first complete 10-second interval will appear here.</div>
   </section>
 
   <section class="card">
@@ -189,6 +215,11 @@
     setText(prefix+'PreHigh',price(high?.price));
     setText(prefix+'PreAt',clock(last?.at));
   }
+  function renderCompletedSide(prefix,last,high){
+    setText(prefix+'Last',price(last?.price));
+    setText(prefix+'High',price(high?.price));
+    setText(prefix+'LastAt',clock(last?.at));
+  }
   function render(state){
     const account=state.accounts?.['5m']||state.account||{},win=state.currentWindow||{},pre=win.preWindow||{};
     const status=String(state.status||'UNKNOWN').toUpperCase(),mode=$('mode');
@@ -220,8 +251,16 @@
     setText('completedCoverage',completed?.coverage||'None yet');
     if(completed){
       const s=completed.signalForNextWindow||{},u=completed.latestTradePrice?.UP,d=completed.latestTradePrice?.DOWN,uh=completed.maximumTradePrice?.UP,dh=completed.maximumTradePrice?.DOWN;
-      setText('completedSummary',`UP last ${price(u?.price)} / high ${price(uh?.price)} · DOWN last ${price(d?.price)} / high ${price(dh?.price)} · ${completed.tradeCount} trades · next ${s.side||'no signal'}${s.source?` (${s.source.replaceAll('_',' ')})`:''}`);
-    }else setText('completedSummary','The first complete 10-second interval will appear here.');
+      renderCompletedSide('completedUp',u,uh);
+      renderCompletedSide('completedDown',d,dh);
+      setText('completedRange',`Captured from ${clock(Number(completed.windowEnd)-10000)} to ${clock(completed.windowEnd)} local time · ${completed.tradeCount} trade(s) in the interval`);
+      setText('completedSummary',`Signal generated from this capture: ${s.side||'no side'}${s.source?` · ${s.source.replaceAll('_',' ')}`:''} · ${completed.coverage} feed coverage`);
+    }else{
+      renderCompletedSide('completedUp',null,null);
+      renderCompletedSide('completedDown',null,null);
+      setText('completedRange','No completed 10-second capture yet.');
+      setText('completedSummary','The first complete 10-second interval will appear here.');
+    }
     const orders=win.orders||[];
     setText('orderCount',`${orders.filter(o=>['RESTING','PARTIAL'].includes(o.status)).length} active`);
     $('orders').innerHTML=orders.length?orders.map(o=>{

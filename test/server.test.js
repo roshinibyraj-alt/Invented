@@ -134,7 +134,8 @@ test('root and paired routes serve the pre-window maker-ladder dashboard', async
   assert.match(html, /\$0\.30/);
   assert.match(html, /\$0\.25/);
   assert.match(html, /seller-initiated CLOB trade volume/i);
-  assert.match(html, /pre-window last-trade price/i);
+  assert.match(html, /latest trade inside final 10s/i);
+  assert.match(html, /not the current UP\/DOWN prices shown above/i);
   assert.match(html, /held to official market resolution/i);
   assert.match(html, /PAPER ONLY/i);
   assert.doesNotMatch(html, /Two-Stop Shadow Gate|recovery flip|0\.70–0\.73|1m Pattern/i);
