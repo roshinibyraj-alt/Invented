@@ -1,0 +1,229 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const Bot = require('../btc-prewindow-ladder-bot');
+const { selectPreWindowSide, WINDOW_MS, PREWINDOW_MS } = require('../btc-prewindow-ladder-strategy');
+const { restoreOrResetLedger } = require('../index');
+
+const START = 1_800_000_000_000;
+
+function marketAt(start = START) {
+  return {
+    id: `market-${start}`,
+    slug: `btc-updown-${start}`,
+    title: 'BTC Up or Down',
+    start,
+    end: start + WINDOW_MS,
+    tokens: { UP: `up-${start}`, DOWN: `down-${start}` },
+    raw: { acceptingOrders: true },
+  };
+}
+
+function fixture(options = {}) {
+  let now = options.now ?? START + 1000;
+  const market = options.market || marketAt(options.start ?? START);
+  const quoteFor = (side, overrides = {}) => ({
+    tokenId: market.tokens[side],
+    marketId: market.id,
+    updatedAt: now,
+    exchangeAt: now,
+    bestBid: 0.49,
+    bestAsk: 0.50,
+    bids: [
+      { price: 0.40, size: 4 },
+      { price: 0.30, size: 3 },
+      { price: 0.25, size: 2 },
+      { price: 0.20, size: 8 },
+    ],
+    asks: [{ price: 0.50, size: 1000 }],
+    ...overrides,
+  });
+  const stream = { close() {} };
+  const marketData = {
+    getBtcMarket: async start => marketAt(start),
+    getBook: async tokenId => {
+      const side = tokenId === market.tokens.UP ? 'UP' : 'DOWN';
+      return {
+        asset_id: tokenId,
+        timestamp: now,
+        bids: [{ price: '0.49', size: '100' }],
+        asks: [{ price: '0.50', size: '100' }],
+      };
+    },
+    connectMarketStream: (_tokens, callbacks) => {
+      callbacks.onStatus({ status: 'CONNECTED', reconnectCount: 0 });
+      return stream;
+    },
+  };
+  const bot = new Bot({ marketData, now: () => now, ...options.botOptions });
+  const record = bot.records['5m'];
+  record.targetStart = Number(market.start);
+  record.market = market;
+  record.quotes = { UP: quoteFor('UP'), DOWN: quoteFor('DOWN') };
+  bot.marketStreamStatus = { status: 'CONNECTED', reconnectCount: 0 };
+  bot.marketStreamConnectedAt = Number(market.start) - 20_000;
+  const setTime = value => { now = value; };
+  function emit(side, price, shares, action, at, tx = `${side}-${price}-${at}`) {
+    now = Math.max(now, at);
+    bot.handleMarketMessage({
+      event_type: 'last_trade_price',
+      asset_id: market.tokens[side],
+      price: String(price),
+      size: String(shares),
+      side: action,
+      timestamp: at,
+      transaction_hash: tx,
+    });
+  }
+  return {
+    bot, record, market, quoteFor, setTime, emit,
+    get now() { return now; },
+  };
+}
+
+test('last crossing in a complete pre-window selects its side; strict $0.55 threshold', () => {
+  const trades = [
+    { side: 'UP', price: 0.55, at: 10, sequence: 1 },
+    { side: 'UP', price: 0.56, at: 11, sequence: 2 },
+    { side: 'DOWN', price: 0.58, at: 12, sequence: 3 },
+    { side: 'UP', price: 0.54, at: 13, sequence: 4 },
+  ];
+  const signal = selectPreWindowSide(trades, 'DOWN');
+  assert.equal(signal.side, 'DOWN');
+  assert.equal(signal.source, 'THRESHOLD_CROSS');
+  assert.equal(signal.crossingPrice, 0.58);
+  assert.equal(signal.crossingCount, 2);
+});
+
+test('quiet pre-window reverses the previous valid side, but never invents a first signal', () => {
+  assert.equal(selectPreWindowSide([], 'UP').side, 'DOWN');
+  assert.equal(selectPreWindowSide([], 'DOWN').side, 'UP');
+  assert.equal(selectPreWindowSide([], null).side, null);
+});
+
+test('pre-window monitor stores both token prices and sends the last crossing to next window', () => {
+  const f = fixture();
+  const preStart = f.market.end - PREWINDOW_MS;
+  f.setTime(f.market.end + 500);
+  f.emit('UP', 0.57, 12, 'BUY', preStart + 1000, 'up-cross');
+  f.emit('DOWN', 0.61, 20, 'SELL', preStart + 4000, 'down-cross');
+  f.bot.marketStreamConnectedAt = preStart - 1000;
+  f.bot.marketStreamStatus = { status: 'CONNECTED', reconnectCount: 0 };
+  const signal = f.bot.finalizePreWindow(f.market);
+  const schedule = f.bot.windowSchedules[String(f.market.start)];
+  assert.equal(signal.side, 'DOWN');
+  assert.equal(signal.coverage, 'COMPLETE');
+  assert.equal(signal.crossingCount, 2);
+  assert.equal(schedule.preWindow.latestTradePrice.UP.price, 0.57);
+  assert.equal(schedule.preWindow.maximumTradePrice.DOWN.price, 0.61);
+  assert.equal(f.bot.windowSignals[String(f.market.end)].side, 'DOWN');
+});
+
+test('an interrupted CLOB interval produces no fallback signal', () => {
+  const f = fixture();
+  f.bot.previousPreWindowSide = 'UP';
+  const schedule = f.bot.scheduleFor(f.market);
+  schedule.preWindow.interrupted = true;
+  f.bot.marketStreamConnectedAt = schedule.preWindow.startAt - 500;
+  f.bot.marketStreamStatus = { status: 'DISCONNECTED', reconnectCount: 1 };
+  const signal = f.bot.finalizePreWindow(f.market);
+  assert.equal(signal.side, null);
+  assert.equal(signal.source, 'INCOMPLETE_PREWINDOW_DATA');
+  assert.equal(f.bot.previousPreWindowSide, null);
+});
+
+test('a selected side gets exactly three fixed 100-share maker orders with zero fees', () => {
+  const f = fixture();
+  f.bot.windowSignals[String(f.market.start)] = {
+    side: 'UP', source: 'THRESHOLD_CROSS', previousSide: null, crossingPrice: 0.57,
+  };
+  f.bot.consider('5m', f.now);
+  const orders = f.bot.orders.filter(order => order.windowStart === f.market.start);
+  assert.equal(orders.length, 3);
+  assert.deepEqual(orders.map(order => [order.limitPrice, order.requestedShares]), [
+    [0.25, 100], [0.30, 100], [0.40, 100],
+  ]);
+  assert.ok(orders.every(order => order.side === 'UP' && order.status === 'RESTING'));
+  assert.equal(f.bot.reservedCash(), 95);
+  assert.equal(f.bot.availableCash(), 4905);
+  assert.equal(f.bot.accounts['5m'].cash, 5000);
+});
+
+test('seller trades consume visible queue first, allow partial fills, and fill at exact rung with no fees', () => {
+  const f = fixture();
+  f.bot.windowSignals[String(f.market.start)] = { side: 'UP', source: 'THRESHOLD_CROSS' };
+  f.bot.consider('5m', f.now);
+  const order = f.bot.orders.find(item => item.rungId === 'rung-040');
+
+  f.emit('UP', 0.40, 4, 'SELL', f.now + 100, 'queue-only');
+  assert.equal(order.filledShares, 0);
+  assert.equal(order.queueAheadRemaining, 0);
+
+  f.emit('UP', 0.40, 30, 'SELL', f.now + 200, 'partial-fill');
+  assert.equal(order.status, 'PARTIAL');
+  assert.equal(order.filledShares, 30);
+  assert.equal(f.bot.accounts['5m'].positions[0].fills[0].price, 0.40);
+  assert.equal(f.bot.accounts['5m'].positions[0].fees, 0);
+  assert.equal(f.bot.accounts['5m'].positions[0].cost, 12);
+
+  f.emit('UP', 0.39, 70, 'SELL', f.now + 300, 'finish-fill');
+  assert.equal(order.status, 'FILLED');
+  assert.equal(order.filledShares, 100);
+  assert.equal(f.bot.accounts['5m'].positions[0].cost, 40);
+  assert.equal(f.bot.accounts['5m'].cash, 4960);
+  assert.equal(f.bot.accounts['5m'].positions[0].fees, 0);
+  assert.equal(f.bot.accounts['5m'].positions[0].fills.reduce((sum, fill) => sum + fill.shares, 0), 100);
+});
+
+test('maker buy ignores buyer-initiated prints and orders expire at their own window end', () => {
+  const f = fixture();
+  f.bot.windowSignals[String(f.market.start)] = { side: 'UP', source: 'THRESHOLD_CROSS' };
+  f.bot.consider('5m', f.now);
+  const order = f.bot.orders.find(item => item.rungId === 'rung-040');
+  f.emit('UP', 0.39, 100, 'BUY', f.now + 100, 'taker-buy-does-not-fill-bid');
+  assert.equal(order.filledShares, 0);
+  f.bot.expireOrders(f.market.end);
+  assert.equal(order.status, 'EXPIRED');
+  assert.equal(order.reservedCash, 0);
+});
+
+test('post-only rung is rejected if it would cross the ask; other fixed rungs remain', () => {
+  const f = fixture();
+  f.record.quotes.UP = f.quoteFor('UP', { bestAsk: 0.39 });
+  f.bot.windowSignals[String(f.market.start)] = { side: 'UP', source: 'THRESHOLD_CROSS' };
+  f.bot.consider('5m', f.now);
+  const orderByRung = Object.fromEntries(f.bot.orders.map(order => [order.rungId, order]));
+  assert.equal(orderByRung['rung-040'].status, 'POST_ONLY_REJECTED');
+  assert.equal(orderByRung['rung-030'].status, 'RESTING');
+  assert.equal(orderByRung['rung-025'].status, 'RESTING');
+  assert.equal(f.bot.reservedCash(), 55);
+});
+
+test('requested reset archives the prior ledger and starts once with $5,000', async () => {
+  let saved = null;
+  let archived = null;
+  const ledgerStore = {
+    async archive(ledger) { archived = ledger; return '/data/paper-ledger.archive-old.json'; },
+    async save(ledger) { saved = ledger; },
+  };
+  const bot = new Bot({ now: () => START, ledgerStore });
+  const old = {
+    strategyId: 'old-strategy',
+    accounts: {
+      '5m': { initialCapital: 1500, cash: 1475, positions: [], history: [{ id: 'old-result' }] },
+    },
+  };
+  const result = await restoreOrResetLedger(bot, old, Bot.STRATEGY.id);
+  assert.equal(result, 'reset');
+  assert.equal(archived, old);
+  assert.equal(bot.accounts['5m'].cash, 5000);
+  assert.equal(bot.accounts['5m'].positions.length, 0);
+  assert.equal(bot.accounts['5m'].history.length, 0);
+  assert.equal(saved.historyResetRequestId, Bot.RESET_REQUEST_ID);
+  assert.equal(saved.ledgerReset.archivedClosed, 1);
+
+  const restarted = new Bot({ now: () => START + 1, ledgerStore });
+  assert.equal(await restoreOrResetLedger(restarted, saved, Bot.STRATEGY.id), 'restored');
+  assert.equal(restarted.accounts['5m'].cash, 5000);
+});

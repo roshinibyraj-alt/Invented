@@ -7,6 +7,7 @@ const WickReclaimBot = require('./wick-reclaim-bot');
 const IndependentPriceRecoveryBot = require('./independent-price-recovery-bot');
 const PostOpenThresholdBot = require('./post-open-threshold-bot');
 const BtcOneMinutePatternBot = require('./btc-one-minute-pattern-bot');
+const BtcPrewindowLadderBot = require('./btc-prewindow-ladder-bot');
 const WICK_STRATEGY_ID = WickReclaimBot.STRATEGY.id;
 const WICK_HISTORY_RESET_REQUEST_ID = WickReclaimBot.RESET_REQUEST_ID;
 const PRICE_RECOVERY_STRATEGY_ID = PostOpenThresholdBot.STRATEGY.id;
@@ -14,6 +15,24 @@ const PRICE_RECOVERY_RESET_REQUEST_ID = PostOpenThresholdBot.RESET_REQUEST_ID;
 const PREVIOUS_PRICE_RECOVERY_STRATEGY_ID = PostOpenThresholdBot.PREVIOUS_STRATEGY_ID;
 async function restoreOrResetLedger(bot, savedLedger, strategyId) {
   const savedStrategyId = savedLedger?.snapshot?.strategy?.id || savedLedger?.strategyId;
+  if (strategyId === BtcPrewindowLadderBot.STRATEGY.id) {
+    if (savedLedger && savedStrategyId === strategyId
+      && savedLedger.historyResetRequestId === BtcPrewindowLadderBot.RESET_REQUEST_ID) {
+      bot.restoreLedger(savedLedger);
+      await bot.flushLedger();
+      return 'restored';
+    }
+    let archive = null;
+    if (savedLedger) {
+      if (!bot.ledgerStore?.archive) {
+        throw new Error('Cannot replace the existing strategy without archiving its full paper ledger.');
+      }
+      archive = await bot.ledgerStore.archive(savedLedger);
+    }
+    bot.resetPaperHistory(savedLedger, archive, BtcPrewindowLadderBot.RESET_REQUEST_ID);
+    await bot.flushLedger();
+    return savedLedger ? 'reset' : 'fresh';
+  }
   if (strategyId === BtcOneMinutePatternBot.STRATEGY.id) {
     if (savedLedger && savedStrategyId === strategyId
       && savedLedger.historyResetRequestId === BtcOneMinutePatternBot.RESET_REQUEST_ID) {
@@ -227,7 +246,7 @@ async function main() {
     return;
   }
 
-  const Bot = BtcOneMinutePatternBot;
+  const Bot = BtcPrewindowLadderBot;
   const startServer = require('./server');
   const fs = require('node:fs');
   const path = require('node:path');
@@ -243,13 +262,13 @@ async function main() {
   if (ledgerPath && savedStrategyId !== Bot.STRATEGY.id) {
     const legacyShadowFile = path.join(path.dirname(ledgerStore.filePath), 'trigger-price-shadow.json');
     if (fs.existsSync(legacyShadowFile)) {
-      let archivePath = `${legacyShadowFile}.archive-before-one-minute-pattern-${Date.now()}`;
+      let archivePath = `${legacyShadowFile}.archive-before-prewindow-ladder-${Date.now()}`;
       let suffix = 1;
       while (fs.existsSync(archivePath)) {
         archivePath = `${legacyShadowFile}.archive-before-one-minute-pattern-${Date.now()}-${suffix++}`;
       }
       fs.renameSync(legacyShadowFile, archivePath);
-      console.log('Archived the inactive legacy shadow history before resetting the new paper strategy.');
+      console.log('Archived the inactive legacy shadow history before resetting the pre-window paper strategy.');
     }
   }
   await restoreOrResetLedger(bot, savedLedger, Bot.STRATEGY.id);
@@ -260,7 +279,7 @@ async function main() {
   bot.start();
   const server = startServer(bot, process.env.PORT || 3000);
 
-  console.log('MODE: PAPER ONLY -- the previous closed Binance BTC 5-minute candle selects UP after green or DOWN after red. The first three closed 1-minute candle colors are checked against the three-stage opposite-color pattern: 100 shares at minute 1, another 100 at minute 2, then 300 at minute 3 when the first two remain opposite and the third returns to the prior 5-minute color. One-minute dojis inherit the preceding effective candle color. There are no price/model gates; fills remain fresh-book, visible-depth, market-fee, cash-backed paper taker sweeps. Positions hold to official resolution. The $5,000 paper ledger is reset and prior records archived; no live orders are submitted.');
+  console.log('MODE: PAPER ONLY -- monitor Polymarket CLOB last-trade prices during the final 10 seconds of each BTC 5-minute window. A side trading above $0.55 selects that side for the next window; if neither trades above the threshold, select the opposite of the previous valid pre-window signal. Submit 100-share post-only maker limits at $0.40, $0.30, and $0.25 on the selected side. Seller-initiated trades and estimated visible queue determine partial fills at the exact rung price; fees are zero and no rebate is assumed. Unfilled orders expire at their window end; filled shares hold to official resolution. The old paper ledger is archived and the new $5,000 ledger starts empty. No live orders are submitted.');
 
   let stopping = false;
   const shutdown = async () => {
@@ -290,4 +309,5 @@ module.exports = {
   restoreOrResetLedger, HISTORY_RESET_REQUEST_ID, BOX_HISTORY_RESET_REQUEST_ID,
   WICK_HISTORY_RESET_REQUEST_ID, PRICE_RECOVERY_RESET_REQUEST_ID,
   BTC_ONE_MINUTE_PATTERN_RESET_REQUEST_ID: BtcOneMinutePatternBot.RESET_REQUEST_ID,
+  BTC_PREWINDOW_LADDER_RESET_REQUEST_ID: BtcPrewindowLadderBot.RESET_REQUEST_ID,
 };

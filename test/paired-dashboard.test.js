@@ -5,12 +5,15 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
 
-const html = fs.readFileSync(require.resolve('../public/btc-one-minute-pattern-dashboard.html'), 'utf8');
+const html = fs.readFileSync(require.resolve('../public/btc-prewindow-ladder-dashboard.html'), 'utf8');
 const script = html.match(/<script>([\s\S]*?)<\/script>/)?.[1];
 assert.ok(script, 'dashboard script should exist');
 
 function renderDashboard(state) {
   const elements = new Map();
+  const canvasContext = {
+    scale() {}, clearRect() {}, beginPath() {}, moveTo() {}, lineTo() {}, stroke() {}, fillText() {},
+  };
   const document = {
     getElementById(id) {
       if (!elements.has(id)) {
@@ -19,7 +22,11 @@ function renderDashboard(state) {
           className: '',
           innerHTML: '',
           attributes: {},
+          width: 0,
+          height: 0,
           setAttribute(name, value) { this.attributes[name] = String(value); },
+          getBoundingClientRect() { return { width: 360, height: 190 }; },
+          getContext() { return canvasContext; },
         });
       }
       return elements.get(id);
@@ -27,123 +34,86 @@ function renderDashboard(state) {
   };
   const context = {
     document,
+    window: { devicePixelRatio: 1, addEventListener() {} },
     fetch: async () => ({ ok: true, json: async () => state }),
     setInterval: () => 0,
     console,
   };
   vm.runInNewContext(script, context);
-  return new Promise((resolve) => setImmediate(() => resolve(elements)));
+  return new Promise(resolve => setImmediate(() => resolve(elements)));
 }
 
-test('equity chart skips null samples and computes drawdown from real values', async () => {
+test('dashboard shows current and pre-window last-trade prices and highs for both sides', async () => {
   const elements = await renderDashboard({
-    now: 4_000,
+    now: 4000,
     mode: 'PAPER',
     status: 'RUNNING',
+    strategy: { warning: 'Paper-only feed.' },
     account: {
-      equity: 900,
-      cash: 800,
-      realizedPnl: -100,
-      positions: [],
-      history: [],
-      equityCurve: [
-        { at: 1_000, equity: 1_000 },
-        { at: 2_000, equity: null },
-        { at: 3_000, equity: 950 },
-      ],
+      equity: 5000, cash: 4905, reservedCash: 95, realizedPnl: 0,
+      positions: [], history: [], totalClosed: 0, equityCurve: [],
     },
-    currentWindow: { quotes: {}, postOpenStrategy: null },
-  });
-  const line = elements.get('equityLine').attributes.d;
-  assert.match(line, /^M /);
-  assert.doesNotMatch(line, /NaN|Infinity/);
-  assert.equal(elements.get('curveSamples').textContent, '3 points');
-  assert.match(elements.get('maxDrawdown').textContent, /^\$100\.00/);
-  assert.equal(elements.get('currentDrawdown').textContent, '$100.00');
-  assert.equal(elements.get('equityLow').textContent.startsWith('$'), true);
-});
-
-test('equity chart clears stale paths when there are no valid samples', async () => {
-  const elements = await renderDashboard({
-    now: 4_000,
-    mode: 'PAPER',
-    status: 'RUNNING',
-    account: {
-      equity: null,
-      cash: 5_000,
-      realizedPnl: 0,
-      positions: [],
-      history: [],
-      equityCurve: [{ at: 1_000, equity: null }],
-    },
-    currentWindow: { quotes: {}, postOpenStrategy: null },
-  });
-  assert.equal(elements.get('equityLine').attributes.d, '');
-  assert.equal(elements.get('curveSamples').textContent, 'No samples');
-  assert.equal(elements.get('curveCurrent').textContent, '$5,000.00');
-  assert.equal(elements.get('maxDrawdown').textContent, '—');
-});
-
-test('dashboard prints all five minute candles and shows additive stage buys', async () => {
-  const elements = await renderDashboard({
-    now: 4_000,
-    mode: 'PAPER',
-    status: 'RUNNING',
-    account: {
-      equity: 5_000,
-      cash: 5_000,
-      realizedPnl: 0,
-      positions: [],
-      history: [],
-      equityCurve: [],
-    },
+    accounts: {},
     events: [],
-    candleFeed: { status: 'CONNECTED', historyStatus: 'READY' },
-    minuteFeed: { status: 'CONNECTED', historyStatus: 'READY' },
-    directionSignal: {
-      status: 'GREEN_PREVIOUS_5M_CANDLE', side: 'UP', color: 'GREEN',
-      reason: 'Green previous 5m candle selects UP.',
-      candle: { open: 100, close: 101, end: 3_000 },
-    },
+    marketStream: { status: 'CONNECTED' },
+    orderSummary: { active: 3 },
+    persistence: { enabled: true, error: null },
     currentWindow: {
-      title: 'BTC 5m test',
-      secondsRemaining: 180,
-      entryCount: 1,
-      sharesEntered: 100,
-      maxEntries: 3,
-      nextStage: { shares: 100 },
-      side: 'UP',
-      previousCandleColor: 'GREEN',
-      previousCandle: { open: 100, close: 101, end: 3_000 },
-      directionReason: 'Green previous 5m candle selects UP.',
-      minuteCandles: [
-        { minute: 1, status: 'CLOSED', open: 100, high: 101, low: 99, close: 99, color: 'RED', effectiveColor: 'RED' },
-        { minute: 2, status: 'CLOSED', open: 99, high: 100, low: 98, close: 99, color: 'DOJI', rawColor: 'DOJI', effectiveColor: 'RED' },
-        { minute: 3, status: 'FORMING', open: 99, high: 101, low: 99, close: 101, color: 'GREEN' },
-        { minute: 4, status: 'WAITING', color: null },
-        { minute: 5, status: 'WAITING', color: null },
-      ],
-      stages: [
-        { id: 'minute-1', minute: 1, shares: 100, expectedColors: ['RED'], actualColors: ['RED'], ready: true, matches: true, status: 'FILLED', attempt: { status: 'FILLED', reason: 'Filled.' } },
-        { id: 'minute-2', minute: 2, shares: 100, expectedColors: ['RED', 'RED'], actualColors: ['RED', 'RED'], ready: true, matches: true, status: 'SIGNAL' },
-        { id: 'minute-3', minute: 3, shares: 300, expectedColors: ['RED', 'RED', 'GREEN'], actualColors: [], ready: false, matches: false, status: 'WAITING' },
-      ],
+      title: 'BTC Up or Down',
+      secondsRemaining: 120,
+      incomingSignal: { side: 'UP', source: 'THRESHOLD_CROSS' },
+      decision: { reason: 'UP selected; three maker limits resting.' },
       quotes: {
-        UP: { bestAsk: 0.48, bestBid: 0.47 },
-        DOWN: { bestAsk: 0.53, bestBid: 0.52 },
+        UP: { bestBid: 0.54, bestAsk: 0.56, lastTrade: { price: 0.55, at: 3500 } },
+        DOWN: { bestBid: 0.43, bestAsk: 0.45, lastTrade: { price: 0.44, at: 3600 } },
       },
-      decision: { action: 'WAIT', reason: 'Waiting for minute 2 to close.' },
+      orders: [],
+      preWindow: {
+        status: 'MONITORING_LAST_10_SECONDS',
+        signalForNextWindow: { side: 'DOWN', source: 'THRESHOLD_CROSS', coverage: 'COMPLETE' },
+        latestTradePrice: {
+          UP: { price: 0.57, at: 3000 },
+          DOWN: { price: 0.44, at: 3200 },
+        },
+        maximumTradePrice: {
+          UP: { price: 0.61, at: 3100 },
+          DOWN: { price: 0.48, at: 3150 },
+        },
+      },
+      lastCompletedPreWindow: {
+        coverage: 'COMPLETE',
+        tradeCount: 5,
+        latestTradePrice: {
+          UP: { price: 0.52, at: 1200 },
+          DOWN: { price: 0.59, at: 1300 },
+        },
+        maximumTradePrice: {
+          UP: { price: 0.53, at: 1250 },
+          DOWN: { price: 0.62, at: 1300 },
+        },
+        signalForNextWindow: { side: 'DOWN', source: 'THRESHOLD_CROSS' },
+      },
     },
   });
-  assert.equal(elements.get('mode').textContent, 'PAPER ONLY');
-  assert.equal(elements.get('allowedSide').textContent, 'UP');
-  assert.equal(elements.get('candleColor').textContent, 'GREEN');
-  assert.equal(elements.get('buyCount').textContent, '1 / 3');
-  assert.equal(elements.get('sharesEntered').textContent, '100 / 500');
-  assert.equal(elements.get('nextBuy').textContent, '100 shares');
-  assert.equal(elements.get('upAsk').textContent, '$0.48');
-  assert.match(elements.get('minuteCandles').innerHTML, /MIN 5/);
-  assert.match(elements.get('minuteCandles').innerHTML, /Doji → RED/);
-  assert.match(elements.get('stages').innerHTML, /RED \+ RED \+ GREEN/);
-  assert.match(elements.get('windowNotice').textContent, /minute 2/i);
+  assert.equal(elements.get('upLast').textContent, '$0.55');
+  assert.equal(elements.get('downLast').textContent, '$0.44');
+  assert.equal(elements.get('upPreLast').textContent, '$0.57');
+  assert.equal(elements.get('upPreHigh').textContent, '$0.61');
+  assert.equal(elements.get('downPreLast').textContent, '$0.44');
+  assert.equal(elements.get('downPreHigh').textContent, '$0.48');
+  assert.match(elements.get('completedSummary').textContent, /DOWN last \$0\.59 \/ high \$0\.62/);
+  assert.match(elements.get('nextSignal').textContent, /DOWN/);
+  assert.equal(elements.get('modeText').textContent, 'PAPER · RUNNING');
+});
+
+test('dashboard is mobile-first and documents maker-only, no-fee fill policy', () => {
+  assert.match(html, /name="viewport"/);
+  assert.match(html, /<meta name="theme-color"/);
+  assert.match(html, /Final 10 seconds/);
+  assert.match(html, /\$0\.40/);
+  assert.match(html, /\$0\.30/);
+  assert.match(html, /\$0\.25/);
+  assert.match(html, /seller-initiated CLOB trade volume/);
+  assert.match(html, /no fees/i);
+  assert.match(html, /last traded price/i);
 });

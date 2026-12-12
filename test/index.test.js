@@ -23,15 +23,15 @@ function makeStubBot() {
   };
 }
 
-test('paper startup banner describes the three-stage one-minute pattern', () => {
+test('paper startup banner describes the pre-window maker ladder', () => {
   const source = fs.readFileSync(require.resolve('../index'), 'utf8');
-  assert.match(source, /previous closed Binance BTC 5-minute candle selects UP after green or DOWN after red/i);
-  assert.match(source, /100 shares at minute 1, another 100 at minute 2, then 300 at minute 3/i);
-  assert.match(source, /no price\/model gates/i);
-  assert.match(source, /Positions hold to official resolution/i);
-  assert.match(source, /paper ledger is reset and prior records archived/i);
+  assert.match(source, /last-trade prices during the final 10 seconds/i);
+  assert.match(source, /trading above \$0\.55 selects that side/i);
+  assert.match(source, /100-share post-only maker limits at \$0\.40, \$0\.30, and \$0\.25/i);
+  assert.match(source, /fees are zero/i);
+  assert.match(source, /old paper ledger is archived and the new \$5,000 ledger starts empty/i);
   assert.match(source, /No live orders are submitted/i);
-  assert.doesNotMatch(source, /price-recovery ladder/i);
+  assert.doesNotMatch(source, /previous closed Binance BTC 5-minute candle selects/i);
 });
 
 test('one-minute pattern archives the old ledger, resets to $5,000 once, then restores', async () => {

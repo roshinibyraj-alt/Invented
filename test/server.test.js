@@ -117,7 +117,7 @@ test('history export requires a bearer token and returns paginated no-cache data
   assert.deepEqual(calls, [{ offset: 100, limit: 10 }]);
 });
 
-test('root and paired routes serve the 5-minute one-minute-pattern dashboard', async t => {
+test('root and paired routes serve the pre-window maker-ladder dashboard', async t => {
   const server = startServer({ snapshot: () => ({}) }, 0);
   await new Promise(resolve => server.once('listening', resolve));
   t.after(() => new Promise(resolve => server.close(resolve)));
@@ -127,24 +127,25 @@ test('root and paired routes serve the 5-minute one-minute-pattern dashboard', a
   const paired = await (await fetch(`${base}/paired`)).text();
   assert.equal(response.status, 200);
   assert.equal(html, paired);
-  assert.match(html, /BTC 5-minute · 1m Pattern/i);
-  assert.match(html, /Previous 5-minute candle/i);
-  assert.match(html, /red buys 100, then red-red buys another 100/i);
-  assert.match(html, /All five 1-minute candles/i);
-  assert.match(html, /No price or model gates/i);
-  assert.match(html, /Each matched stage adds its own paper buy/i);
-  assert.match(html, /hold to official resolution/i);
-  assert.match(html, /No take-profit, stop-loss, flip or recovery buy/i);
+  assert.match(html, /BTC 5-minute pre-window bot/i);
+  assert.match(html, /Final 10 seconds/i);
+  assert.match(html, /\$0\.55/);
+  assert.match(html, /\$0\.40/);
+  assert.match(html, /\$0\.30/);
+  assert.match(html, /\$0\.25/);
+  assert.match(html, /seller-initiated CLOB trade volume/i);
+  assert.match(html, /pre-window last-trade price/i);
+  assert.match(html, /held to official market resolution/i);
   assert.match(html, /PAPER ONLY/i);
-  assert.doesNotMatch(html, /Two-Stop Shadow Gate|two stops in one window|recovery flip|0\.70–0\.73/i);
-  assert.match(html, /official resolution/i);
-  assert.doesNotMatch(html, /Wick|SHADOW MODE/i);
+  assert.doesNotMatch(html, /Two-Stop Shadow Gate|recovery flip|0\.70–0\.73|1m Pattern/i);
+  assert.match(html, /official market resolution/i);
   assert.match(html, /color-scheme:\s*dark/i);
   assert.match(html, /viewport/);
   assert.match(html, /paper only/i);
   assert.doesNotMatch(html, /Shadow test|SHADOW ONLY|shadowCutoffComparison|triggerPriceShadow/i);
-  assert.ok(html.indexOf('<h2>Previous 5-minute candle</h2>') < html.indexOf('<h2>Current BTC 5-minute window</h2>'));
-  assert.ok(html.indexOf('<h2>Current BTC 5-minute window</h2>') < html.indexOf('<h2>Paper equity curve</h2>'));
+  assert.match(html, /upPreLast/);
+  assert.match(html, /downPreLast/);
+  assert.ok(html.indexOf('Signal window for the next market') < html.indexOf('Selected-side ladder'));
 });
 
 test('unknown dashboard paths still return 404', async t => {

@@ -1,17 +1,22 @@
-# BTC 5-minute one-minute-pattern paper bot
+# BTC 5-minute pre-window maker-ladder paper bot
 
 The service runs a paper-only BTC 5-minute strategy. It does not sign or submit live Polymarket orders.
 
 ## Active strategy
 
-- The previous fully closed Binance BTCUSDT 5-minute spot candle selects the side for the current 5-minute Polymarket window: green selects **UP**, red selects **DOWN**. A 5-minute doji inherits the nearest earlier non-doji 5-minute candle.
-- The bot monitors the first three closed Binance 1-minute candles in that market window. If the previous 5-minute candle was green, red triggers a 100-share UP buy, red-red triggers another 100-share UP buy, and red-red-green triggers another 300-share UP buy. If the previous 5-minute candle was red, the exact opposite color sequence buys DOWN.
-- A 1-minute doji counts as the previous effective candle color. The dashboard prints all five 1-minute candles in the current window, including forming candles and OHLC values; only the first three closed candles can trigger entries.
-- Each matching stage can buy once. Each all-or-none paper taker sweep requires a fresh visible ask book, the market fee schedule, enough depth, and available cash. There is no entry price cap or model-value gate. A qualifying stage retries for up to one minute after its signal candle closes.
-- There is no take-profit, stop-loss, flip, or recovery entry. Open shares remain until official market resolution and settle at $1 or $0 per share.
-- The previous paper ledger is archived. The active ledger is reset to **$5,000**, with no positions or trade history, and a persistent reset marker prevents subsequent restarts from resetting it again.
+- The bot watches the **last 10 seconds** of each BTC 5-minute market and records the UP/DOWN CLOB last-trade prices.
+- A trade strictly above **$0.55** selects that side for the *next* window. If both sides cross during the interval, the side whose qualifying trade occurred last is selected.
+- If neither side crosses, the next signal is the opposite of the previous valid pre-window signal. If the trade stream did not cover the full 10 seconds, the bot skips the next signal rather than infer one from incomplete data. Before a first valid signal exists, it also waits.
+- At the beginning of the selected window, the bot places one paper post-only maker order on that side at each fixed rung: **100 shares at $0.40, 100 at $0.30, and 100 at $0.25**. Rungs are independent.
+- A rung fills only from later seller-initiated CLOB trade volume, after estimated displayed queue at that exact price is consumed. Partial fills are supported and recorded at the exact limit price. Simple price touches do not fill an order. If a rung would cross the current ask, the post-only order is rejected instead of treated as a maker fill.
+- Maker fees are **$0** and no rebate income is assumed. Unfilled order remainder expires at that market's end. Filled shares stay open until official market resolution; there is no TP, SL, signal sale, or live order submission.
+- The old paper ledger is archived. The active ledger is reset to **$5,000**, with no positions or trade history. A persistent reset marker prevents later restarts from resetting it again.
 
-The dashboard shows the previous 5-minute candle, all five 1-minute candles in the current window, the three stage states, Polymarket prices, paper positions, outcomes, and equity curve. The strategy is experimental and is not evidence of profitability.
+The mobile-first dashboard shows current UP/DOWN last trades, current bids and asks, each side's last and highest pre-window trade price, the signal for the next market, rung order/fill states, paper positions, history, and an equity chart.
+
+### Paper-fill limitation
+
+The fill model uses public seller-initiated trades and visible book snapshots to estimate queue progress. A public feed cannot expose the exact queue position or reproduce the effect a real order would have on the book, so simulated fills are not a guarantee of live execution.
 
 ## Run
 
@@ -24,7 +29,7 @@ npm start
 
 Set `PAPER_LEDGER_PATH` to persistent storage (Railway volume mounted at `/data`). `PORT` defaults to 3000. Setting `LIVE_TRADING=true` refuses startup. Dashboard `/`; state `/api/state`; health `/api/healthz`.
 
-The candle colors come from Binance BTCUSDT spot klines. Order-book prices and visible depth come from Polymarket's CLOB; this bot only simulates taker fills.
+The signal and order-fill inputs come from Polymarket's public CLOB market stream and order books. This app only simulates paper orders.
 
 ## Protected full-history export
 

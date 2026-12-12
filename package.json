@@ -1,13 +1,13 @@
 {
-  "name": "invented-btc5m-one-minute-pattern-paper-bot",
+  "name": "invented-btc5m-prewindow-ladder-paper-bot",
   "version": "7.0.0",
   "private": true,
-  "description": "Paper-only BTC 5m bot using the previous 5m candle and first three closed 1m candle patterns.",
+  "description": "Paper-only BTC 5m bot using pre-window Polymarket signals and a fixed maker limit ladder.",
   "main": "index.js",
   "scripts": {
     "start": "node index.js",
     "build": "npm test",
-    "test": "node --test test/btc-one-minute-pattern-strategy.test.js test/binance-one-minute-candle-feed.test.js test/btc-one-minute-pattern-bot.test.js test/post-open-threshold-bot.test.js test/paired-dashboard.test.js test/price-recovery-strategy.test.js test/price-recovery-bot.test.js test/binance-closed-candle-feed.test.js test/wick-reclaim-strategy.test.js test/wick-reclaim-bot.test.js test/intrabar-candle-feed.test.js test/rotating-box-bot.test.js test/index.test.js test/server.test.js test/fractal-selector.test.js test/fractal-feed.test.js test/fractal-bot.test.js test/dual-taker.test.js test/dual-box.test.js test/dual-box-process.test.js test/probability.test.js test/wick-market-data.test.js test/market-stream.test.js test/paper-ledger-store.test.js"
+  "test": "node --test test/btc-prewindow-ladder.test.js test/btc-one-minute-pattern-strategy.test.js test/binance-one-minute-candle-feed.test.js test/btc-one-minute-pattern-bot.test.js test/post-open-threshold-bot.test.js test/paired-dashboard.test.js test/price-recovery-strategy.test.js test/price-recovery-bot.test.js test/binance-closed-candle-feed.test.js test/wick-reclaim-strategy.test.js test/wick-reclaim-bot.test.js test/intrabar-candle-feed.test.js test/rotating-box-bot.test.js test/index.test.js test/server.test.js test/fractal-selector.test.js test/fractal-feed.test.js test/fractal-bot.test.js test/dual-taker.test.js test/dual-box.test.js test/dual-box-process.test.js test/probability.test.js test/wick-market-data.test.js test/market-stream.test.js test/paper-ledger-store.test.js"
   },
   "engines": {
     "node": ">=22"
