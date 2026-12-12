@@ -11,36 +11,44 @@ assert.ok(script, 'dashboard script should exist');
 
 function renderDashboard(state) {
   const elements = new Map();
-  const canvasContext = {
-    scale() {}, clearRect() {}, beginPath() {}, moveTo() {}, lineTo() {}, stroke() {}, fillText() {},
-  };
+  const requestedUrls = [];
+  const createNode = tagName => ({
+    tagName,
+    children: [],
+    attributes: {},
+    textContent: '',
+    setAttribute(name, value) { this.attributes[name] = String(value); },
+    appendChild(node) { this.children.push(node); },
+    replaceChildren(...nodes) { this.children = nodes; },
+  });
   const document = {
     getElementById(id) {
       if (!elements.has(id)) {
-        elements.set(id, {
+        elements.set(id, Object.assign(createNode(id === 'equityChart' ? 'svg' : 'div'), {
           textContent: '',
           className: '',
           innerHTML: '',
-          attributes: {},
-          width: 0,
-          height: 0,
-          setAttribute(name, value) { this.attributes[name] = String(value); },
-          getBoundingClientRect() { return { width: 360, height: 190 }; },
-          getContext() { return canvasContext; },
-        });
+        }));
       }
       return elements.get(id);
     },
+    createElementNS(_namespace, tagName) { return createNode(tagName); },
   };
   const context = {
     document,
     window: { devicePixelRatio: 1, addEventListener() {} },
-    fetch: async () => ({ ok: true, json: async () => state }),
+    fetch: async url => {
+      requestedUrls.push(url);
+      return { ok: true, json: async () => state };
+    },
     setInterval: () => 0,
     console,
   };
   vm.runInNewContext(script, context);
-  return new Promise(resolve => setImmediate(() => resolve(elements)));
+  return new Promise(resolve => setImmediate(() => {
+    elements.requestedUrls = requestedUrls;
+    resolve(elements);
+  }));
 }
 
 test('dashboard shows current BTC gates, market prices, and rung execution details', async () => {
@@ -51,7 +59,12 @@ test('dashboard shows current BTC gates, market prices, and rung execution detai
     strategy: { warning: 'Paper-only feed.' },
     account: {
       equity: 5000, cash: 4905, reservedCash: 95, realizedPnl: 0,
-      positions: [], history: [], totalClosed: 0, equityCurve: [],
+      positions: [], history: [], totalClosed: 0,
+      equityCurve: [
+        { at: 1000, equity: 4900 },
+        { at: 2000, equity: 4960 },
+        { at: 3000, equity: 5000 },
+      ],
     },
     accounts: {},
     events: [],
@@ -97,6 +110,13 @@ test('dashboard shows current BTC gates, market prices, and rung execution detai
   assert.match(elements.get('orders').innerHTML, /Limit \$0\.30 · fill \$0\.10/);
   assert.match(elements.get('orders').innerHTML, /fees \$0\.90/);
   assert.equal(elements.get('modeText').textContent, 'PAPER · RUNNING');
+  assert.deepEqual(elements.requestedUrls, ['/api/dashboard-state']);
+  const chart = elements.get('equityChart');
+  assert.equal(chart.tagName, 'svg');
+  assert.equal(chart.attributes.viewBox, '0 0 800 220');
+  assert.ok(chart.children.some(child => child.tagName === 'polyline'
+    && child.attributes.points.split(' ').length === 3));
+  assert.match(chart.attributes['aria-label'], /3 samples/);
 });
 
 test('dashboard is mobile-first and documents the quiet-market ladder and paper-fill assumptions', () => {

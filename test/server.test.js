@@ -26,6 +26,68 @@ test('dashboard state route serves the same live strategy snapshot', async t => 
   assert.equal(response.headers.get('cache-control'), 'no-store');
 });
 
+test('compact dashboard state keeps chart extrema and avoids returning the full paper ledger', async t => {
+  const equityCurve = Array.from({ length: 1500 }, (_, index) => ({
+    at: 1000 + index * 1000,
+    equity: 5000 + Math.sin(index / 20) * 10,
+  }));
+  equityCurve[321].equity = 4400;
+  equityCurve[977].equity = 5600;
+  const snapshot = {
+    now: 2000,
+    mode: 'PAPER',
+    status: 'RUNNING',
+    strategy: { id: 'buzzer', warning: 'Paper only', privateDetail: 'not for dashboard' },
+    accounts: { '5m': {
+      initialCapital: 5000,
+      cash: 4200,
+      equity: 5000,
+      positions: [],
+      history: Array.from({ length: 80 }, (_, index) => ({ id: `trade-${index}`, pnl: index })),
+      totalClosed: 80,
+      equityCurve,
+    } },
+    orders: Array.from({ length: 300 }, (_, index) => ({ id: `order-${index}`, fills: Array(10).fill({ price: 0.3 }) })),
+    currentWindow: {
+      title: 'BTC window',
+      secondsRemaining: 10,
+      buzzer: { status: 'ORDERS_RESTING', metrics: {
+        measured: { range: 4, volume: 5 }, rangeThreshold: 20, volumeThreshold: 10,
+        baselineWindows: Array(20).fill({ range: 1, volume: 1 }),
+      } },
+      quotes: { UP: { bestBid: 0.2, bestAsk: 0.3, lastTrade: { price: 0.25, at: 1999 } } },
+      orders: [{ id: 'current', side: 'UP', rungId: 'rung-030', status: 'RESTING', fills: Array(30).fill({ price: 0.3 }) }],
+    },
+    events: Array.from({ length: 100 }, (_, index) => ({ at: index, message: `event-${index}` })),
+    persistence: { enabled: true, error: null },
+    orderSummary: { active: 3, reservedCash: 120 },
+    marketStream: { status: 'CONNECTED', debugFrames: Array(500).fill('unused') },
+    btcSpot: { status: 'LIVE', price: 100000, ageMs: 10 },
+  };
+  const server = startServer({ snapshot: () => snapshot }, 0);
+  await new Promise(resolve => server.once('listening', resolve));
+  t.after(() => new Promise(resolve => server.close(resolve)));
+
+  const response = await fetch(`http://127.0.0.1:${server.address().port}/api/dashboard-state`);
+  const result = await response.json();
+  const account = result.accounts['5m'];
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get('cache-control'), 'no-store');
+  assert.equal(account.equityCurve[0].at, equityCurve[0].at);
+  assert.equal(account.equityCurve.at(-1).at, equityCurve.at(-1).at);
+  assert.ok(account.equityCurve.some(point => point.equity === 4400));
+  assert.ok(account.equityCurve.some(point => point.equity === 5600));
+  assert.ok(account.equityCurve.length <= 400);
+  assert.equal(account.history.length, 12);
+  assert.equal(account.totalClosed, 80);
+  assert.equal(result.currentWindow.orders.length, 1);
+  assert.equal(result.events.length, 8);
+  assert.equal(result.orders, undefined);
+  assert.equal(result.strategy.privateDetail, undefined);
+  assert.ok(Buffer.byteLength(JSON.stringify(result)) < 50000);
+  assert.equal(snapshot.accounts['5m'].equityCurve.length, 1500, 'the durable ledger must not be changed');
+});
+
 test('health endpoint reports the demo service without secrets', async t => {
   const server = startServer({ snapshot: () => ({ mode: 'DEMO ONLY', status: 'scanning', now: 123 }) }, 0);
   await new Promise(resolve => server.once('listening', resolve));

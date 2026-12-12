@@ -49,8 +49,8 @@
     .rowmain b{font-size:13px}
     .rowmain small,.right small{display:block;color:var(--muted);font-size:11px;margin-top:4px;overflow-wrap:anywhere}
     .right{text-align:right;font-size:13px;font-weight:750;white-space:nowrap}
-    .chartwrap{height:190px;width:100%;position:relative}
-    canvas{height:100%;width:100%;display:block}
+    .chartwrap{height:220px;width:100%;position:relative}
+    .chart{height:100%;width:100%;display:block;overflow:visible}
     .empty{font-size:12px;color:var(--muted);padding:12px 0}
     .fineprint{font-size:11px;color:var(--muted);line-height:1.5}
     .orderstate{font-size:10px;text-transform:uppercase;letter-spacing:.04em;font-weight:800}
@@ -120,7 +120,7 @@
 
   <section class="card">
     <div class="sectionhead"><div><div class="label">Paper performance</div><h2 style="margin:4px 0 0">Equity history</h2></div><div id="closedCount" class="tag">0 settled</div></div>
-    <div class="chartwrap"><canvas id="equityChart" aria-label="Paper equity chart"></canvas></div>
+    <div class="chartwrap"><svg id="equityChart" class="chart" viewBox="0 0 800 220" role="img" aria-label="Paper equity chart"></svg></div>
     <div class="fineprint">The paper ledger starts at $5,000. Marketable-at-activation fills use variable taker fees; resting fills have no taker fee. Rebates are not assumed. The price-touch simulation does not validate book depth or queue position.</div>
   </section>
 
@@ -148,17 +148,59 @@
   function setText(id,text){$(id).textContent=text}
   function sideClass(side){return side==='UP'?'green':side==='DOWN'?'violet':'amber'}
   function renderChart(points){
-    const canvas=$('equityChart'),ctx=canvas.getContext('2d'),rect=canvas.getBoundingClientRect(),dpr=window.devicePixelRatio||1;
-    canvas.width=Math.max(1,Math.floor(rect.width*dpr));canvas.height=Math.max(1,Math.floor(rect.height*dpr));ctx.scale(dpr,dpr);
-    const w=rect.width,h=rect.height,pad=18;ctx.clearRect(0,0,w,h);
-    ctx.strokeStyle='#26364a';ctx.lineWidth=1;
-    for(let i=0;i<4;i++){const y=pad+(h-2*pad)*i/3;ctx.beginPath();ctx.moveTo(pad,y);ctx.lineTo(w-pad,y);ctx.stroke()}
-    const values=(points||[]).map(p=>Number(p.equity)).filter(Number.isFinite);
-    if(values.length<2){ctx.fillStyle='#93a4b9';ctx.font='12px system-ui';ctx.fillText('Equity samples appear as the bot runs.',pad,h/2);return}
-    let min=Math.min(...values),max=Math.max(...values);if(max-min<.01){max+=.5;min-=.5}
-    ctx.strokeStyle='#52d3e8';ctx.lineWidth=2.5;ctx.beginPath();
-    values.forEach((v,i)=>{const x=pad+(w-2*pad)*i/(values.length-1),y=h-pad-(v-min)/(max-min)*(h-2*pad);i?ctx.lineTo(x,y):ctx.moveTo(x,y)});
-    ctx.stroke();ctx.fillStyle='#93a4b9';ctx.font='10px system-ui';ctx.fillText(money(max),pad,12);ctx.fillText(money(min),pad,h-3);
+    const svg=$('equityChart'),ns='http://www.w3.org/2000/svg',width=800,height=220;
+    const left=78,right=14,top=18,bottom=28,plotWidth=width-left-right,plotHeight=height-top-bottom;
+    svg.setAttribute('viewBox',`0 0 ${width} ${height}`);
+    svg.setAttribute('role','img');
+    svg.replaceChildren();
+    const add=(tag,attributes={},text='')=>{
+      const node=document.createElementNS(ns,tag);
+      Object.entries(attributes).forEach(([name,value])=>node.setAttribute(name,String(value)));
+      if(text)node.textContent=text;
+      svg.appendChild(node);
+      return node;
+    };
+    for(let i=0;i<4;i++){
+      const y=top+plotHeight*i/3;
+      add('line',{x1:left,y1:y,x2:width-right,y2:y,stroke:'#26364a','stroke-width':1});
+    }
+    const values=(Array.isArray(points)?points:[])
+      .map(point=>({equity:Number(point?.equity),at:Number(point?.at)}))
+      .filter(point=>Number.isFinite(point.equity));
+    if(!values.length){
+      add('text',{x:width/2,y:height/2,'text-anchor':'middle',fill:'#93a4b9','font-size':13},
+        'Waiting for valid equity samples.');
+      svg.setAttribute('aria-label','Paper equity chart; no valid samples yet');
+      return;
+    }
+    let min=Math.min(...values.map(point=>point.equity)),max=Math.max(...values.map(point=>point.equity));
+    if(max-min<.01){const padding=Math.max(.5,Math.abs(max)*.0001);max+=padding;min-=padding}
+    const sampled=values.length>400
+      ?Array.from({length:400},(_,index)=>values[Math.round(index*(values.length-1)/399)])
+      :values;
+    const coordinates=sampled.map((point,index)=>{
+      const x=left+plotWidth*(sampled.length===1?.5:index/(sampled.length-1));
+      const y=top+plotHeight-(point.equity-min)/(max-min)*plotHeight;
+      return {x,y,point};
+    });
+    for(let i=0;i<4;i++){
+      const y=top+plotHeight*i/3,value=max-(max-min)*i/3;
+      add('text',{x:left-9,y:y+4,'text-anchor':'end',fill:'#93a4b9','font-size':11},money(value));
+    }
+    add('polyline',{
+      points:coordinates.map(({x,y})=>`${x.toFixed(2)},${y.toFixed(2)}`).join(' '),
+      fill:'none',stroke:'#52d3e8','stroke-width':3,'stroke-linecap':'round','stroke-linejoin':'round',
+      'vector-effect':'non-scaling-stroke',
+    });
+    const latest=coordinates.at(-1);
+    add('circle',{cx:latest.x,cy:latest.y,r:4,fill:'#52d3e8'});
+    if(Number.isFinite(values[0].at)){
+      add('text',{x:left,y:height-5,fill:'#93a4b9','font-size':10},clock(values[0].at));
+    }
+    if(Number.isFinite(latest.point.at)){
+      add('text',{x:width-right,y:height-5,'text-anchor':'end',fill:'#93a4b9','font-size':10},clock(latest.point.at));
+    }
+    svg.setAttribute('aria-label',`Paper equity chart with ${values.length} samples, from ${money(values[0].equity)} to ${money(latest.point.equity)}`);
   }
   function render(state){
     const account=state.accounts?.['5m']||state.account||{},win=state.currentWindow||{};
@@ -218,7 +260,7 @@
     $('events').innerHTML=events.length?events.map(e=>`<div class="row"><div class="rowmain"><b>${esc(e.message||e.type||'Event')}</b><small>${clock(e.at)}</small></div></div>`).join(''):'<div class="empty">No recent events.</div>';
     setText('updated',`Updated ${clock(state.now)} · ${Number(state.orderSummary?.active||0)} active order(s)`);
   }
-  async function poll(){try{const response=await fetch('/api/state',{cache:'no-store'});if(!response.ok)throw new Error(`State request failed (${response.status})`);render(await response.json())}catch(error){setText('modeText','OFFLINE');$('mode').className='pill bad';setText('updated',error.message)}}
+  async function poll(){try{const response=await fetch('/api/dashboard-state',{cache:'no-store'});if(!response.ok)throw new Error(`State request failed (${response.status})`);render(await response.json())}catch(error){setText('modeText','OFFLINE');$('mode').className='pill bad';setText('updated',error.message)}}
   poll();setInterval(poll,1500);window.addEventListener('resize',()=>poll());
 </script>
 </body>
