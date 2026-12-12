@@ -16,7 +16,7 @@ const {
 } = require('./btc-prewindow-ladder-strategy');
 
 const STARTING_CAPITAL = 5000;
-const RESET_REQUEST_ID = 'btc5m-prestart-single-buy-sl15-20261213-v4';
+const RESET_REQUEST_ID = 'btc5m-prestart-single-buy-sl15-20261213-v5';
 const SIDES = ['UP', 'DOWN'];
 const ACTIVE_ORDER_STATUSES = new Set(['RESTING', 'PARTIAL']);
 const PRICE_EPSILON = 1e-8;

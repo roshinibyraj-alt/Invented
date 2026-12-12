@@ -452,3 +452,39 @@ test('requested reset archives the prior ledger and starts once with $5,000', as
   assert.equal(await restoreOrResetLedger(restarted, saved, Bot.STRATEGY.id), 'restored');
   assert.equal(restarted.accounts['5m'].cash, 5000);
 });
+
+test('a reset marker change archives the current ledger and clears it only once', async () => {
+  let saved = null;
+  let archived = null;
+  const ledgerStore = {
+    async archive(ledger) { archived = ledger; return '/data/paper-ledger.archive-current.json'; },
+    async save(ledger) { saved = ledger; },
+  };
+  const old = {
+    strategyId: Bot.STRATEGY.id,
+    historyResetRequestId: 'btc5m-prestart-single-buy-sl15-20261213-v4',
+    accounts: {
+      '5m': {
+        initialCapital: 5000,
+        cash: 4440.03,
+        positions: [{ id: 'position-to-clear' }],
+        history: [{ id: 'trade-to-clear' }],
+        equityCurve: [{ at: START, equity: 4440.03 }],
+      },
+    },
+    orders: [{ id: 'order-to-clear' }],
+  };
+  const bot = new Bot({ now: () => START, ledgerStore });
+  assert.equal(await restoreOrResetLedger(bot, old, Bot.STRATEGY.id), 'reset');
+  assert.equal(archived, old);
+  assert.equal(bot.accounts['5m'].cash, 5000);
+  assert.equal(bot.accounts['5m'].positions.length, 0);
+  assert.equal(bot.accounts['5m'].history.length, 0);
+  assert.equal(bot.orders.length, 0);
+  assert.equal(saved.historyResetRequestId, Bot.RESET_REQUEST_ID);
+
+  const restarted = new Bot({ now: () => START + 1, ledgerStore });
+  assert.equal(await restoreOrResetLedger(restarted, saved, Bot.STRATEGY.id), 'restored');
+  assert.equal(restarted.accounts['5m'].cash, 5000);
+  assert.equal(restarted.accounts['5m'].history.length, 0);
+});
