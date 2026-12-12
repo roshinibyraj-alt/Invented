@@ -216,6 +216,24 @@ test('upcoming-market prices display throughout the preceding window, before sig
   assert.equal(state.currentWindow.upcomingMarket.preWindow.latestTradePrice.UP, null);
 });
 
+test('persisted lead-in schedules are upgraded before live quote updates', () => {
+  const f = fixture();
+  f.bot.windowSchedules[String(f.market.start)] = {
+    windowStart: f.market.start,
+    windowEnd: f.market.end,
+    priceLeadIn: {
+      startAt: f.market.start - WINDOW_MS,
+      endAt: f.market.start,
+      tradeCount: 0,
+      latestTradePrice: { UP: null, DOWN: null },
+      maximumTradePrice: { UP: null, DOWN: null },
+    },
+    preWindow: { startAt: f.market.start - PREWINDOW_MS, endAt: f.market.start },
+  };
+  const schedule = f.bot.scheduleFor(f.market);
+  assert.deepEqual(schedule.priceLeadIn.latestQuote, { UP: null, DOWN: null });
+});
+
 test('current market closing trades cannot become the upcoming market signal', async () => {
   const f = fixture();
   const upcoming = marketAt(f.market.start + WINDOW_MS);

@@ -113,7 +113,21 @@ class BtcPrewindowLadderBot extends CalibratedBot {
         },
       };
     }
-    return this.windowSchedules[key];
+    const schedule = this.windowSchedules[key];
+    if (!schedule.priceLeadIn) {
+      schedule.priceLeadIn = {
+        startAt: Number(market.start) - WINDOW_MS,
+        endAt: Number(market.start),
+        tradeCount: 0,
+        latestTradePrice: { UP: null, DOWN: null },
+        maximumTradePrice: { UP: null, DOWN: null },
+        latestQuote: { UP: null, DOWN: null },
+      };
+    }
+    schedule.priceLeadIn.latestTradePrice ||= { UP: null, DOWN: null };
+    schedule.priceLeadIn.maximumTradePrice ||= { UP: null, DOWN: null };
+    schedule.priceLeadIn.latestQuote ||= { UP: null, DOWN: null };
+    return schedule;
   }
 
   pruneState() {
