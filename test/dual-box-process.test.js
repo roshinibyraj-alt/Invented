@@ -54,8 +54,8 @@ test('real process archives old history, resets once, and restores the new ledge
     const Bot = require('../btc-prewindow-ladder-bot');
     assert.equal(state.strategy.id, Bot.STRATEGY.id);
     assert.equal(state.strategy.signalTimeframe, 'Final 10 seconds before the target 5-minute market starts');
-    assert.deepEqual(state.strategy.orderPrices, [0.40, 0.30, 0.25]);
-    assert.deepEqual(state.strategy.orderShares, [100, 100, 100]);
+    assert.deepEqual(state.strategy.orderPrices, [0.49, 0.40, 0.30, 0.25]);
+    assert.deepEqual(state.strategy.orderShares, [300, 100, 100, 100]);
     assert.equal(state.strategy.liveTradingEnabled, false);
     assert.match(state.strategy.signalRule, /upcoming market’s own UP and DOWN last-trade prices/i);
     assert.match(state.strategy.entryRule, /that same 5-minute market/i);

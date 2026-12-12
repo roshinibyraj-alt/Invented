@@ -74,19 +74,33 @@ test('dashboard distinguishes current quotes from the upcoming market pre-start 
         start: 5000,
         end: 305000,
         secondsUntilStart: 1,
+        leadIn: {
+          startAt: -295000,
+          endAt: 5000,
+          status: 'TRACKING_UPCOMING_PRICES',
+          tradeCount: 18,
+          latestTradePrice: {
+            UP: { price: 0.64, at: 3000 },
+            DOWN: { price: 0.34, at: 3500 },
+          },
+          maximumTradePrice: {
+            UP: { price: 0.66, at: 3100 },
+            DOWN: { price: 0.45, at: 3200 },
+          },
+        },
         preWindow: {
           startAt: -5000,
           endAt: 5000,
-          status: 'MONITORING_PRESTART_10_SECONDS',
-          tradeCount: 5,
+          status: 'WAITING_FOR_PRESTART_10_SECONDS',
+          tradeCount: 0,
           signalForThisWindow: { side: 'DOWN', source: 'THRESHOLD_CROSS', coverage: 'COMPLETE' },
           latestTradePrice: {
-            UP: { price: 0.57, at: 3000 },
-            DOWN: { price: 0.44, at: 3200 },
+            UP: { price: 0.58, at: 3000 },
+            DOWN: { price: 0.54, at: 3200 },
           },
           maximumTradePrice: {
-            UP: { price: 0.61, at: 3100 },
-            DOWN: { price: 0.48, at: 3150 },
+            UP: { price: 0.59, at: 3100 },
+            DOWN: { price: 0.54, at: 3150 },
           },
         },
       },
@@ -94,11 +108,14 @@ test('dashboard distinguishes current quotes from the upcoming market pre-start 
   });
   assert.equal(elements.get('upLast').textContent, '$0.55');
   assert.equal(elements.get('downLast').textContent, '$0.44');
-  assert.equal(elements.get('upcomingUpLast').textContent, '$0.57');
-  assert.equal(elements.get('upcomingUpHigh').textContent, '$0.61');
-  assert.equal(elements.get('upcomingDownLast').textContent, '$0.44');
-  assert.equal(elements.get('upcomingDownHigh').textContent, '$0.48');
+  assert.equal(elements.get('upcomingUpLast').textContent, '$0.64');
+  assert.equal(elements.get('upcomingUpHigh').textContent, '$0.66');
+  assert.equal(elements.get('upcomingDownLast').textContent, '$0.34');
+  assert.equal(elements.get('upcomingDownHigh').textContent, '$0.45');
   assert.match(elements.get('upcomingTitle').textContent, /upcoming/i);
+  assert.match(elements.get('upcomingStatus').textContent, /TRACKING UPCOMING PRICES/);
+  assert.match(elements.get('upcomingRange').textContent, /Live price lead-in/);
+  assert.match(elements.get('upcomingRange').textContent, /Signal interval/);
   assert.match(elements.get('upcomingSignal').textContent, /same market: DOWN/);
   assert.equal(elements.get('modeText').textContent, 'PAPER · RUNNING');
 });
@@ -106,12 +123,14 @@ test('dashboard distinguishes current quotes from the upcoming market pre-start 
 test('dashboard is mobile-first and documents maker-only, no-fee fill policy', () => {
   assert.match(html, /name="viewport"/);
   assert.match(html, /<meta name="theme-color"/);
-  assert.match(html, /upcoming market itself before it starts/i);
+  assert.match(html, /throughout the whole preceding 5-minute window/i);
   assert.match(html, /same market once it goes live/i);
+  assert.match(html, /final 10 seconds before it starts/i);
+  assert.match(html, /\$0\.49/);
   assert.match(html, /\$0\.40/);
   assert.match(html, /\$0\.30/);
   assert.match(html, /\$0\.25/);
   assert.match(html, /seller-initiated CLOB trade volume/);
   assert.match(html, /no fees/i);
-  assert.match(html, /last-trade prices/i);
+  assert.match(html, /last-trade price/i);
 });

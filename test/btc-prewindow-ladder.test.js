@@ -167,8 +167,35 @@ test('future market prices are captured before start and place its own ladder at
   const orders = f.bot.orders.filter(order => order.windowStart === upcoming.start);
   assert.equal(upcomingSchedule.incomingSignal.side, 'UP');
   assert.equal(upcomingSchedule.incomingSignal.targetMarketStart, upcoming.start);
-  assert.equal(orders.length, 3);
+  assert.equal(orders.length, 4);
   assert.ok(orders.every(order => order.marketId === upcoming.id && order.side === 'UP'));
+});
+
+test('upcoming-market prices display throughout the preceding window, before signal capture starts', async () => {
+  const f = fixture();
+  const upcoming = marketAt(f.market.start + WINDOW_MS);
+  await f.bot.refresh('5m', f.now);
+
+  const leadInAt = upcoming.start - 120_000;
+  f.setTime(leadInAt);
+  f.bot.handleMarketMessage({
+    event_type: 'last_trade_price',
+    asset_id: upcoming.tokens.UP,
+    price: '0.63',
+    size: '20',
+    side: 'BUY',
+    timestamp: leadInAt,
+    transaction_hash: 'lead-in-up-price',
+  });
+  const upcomingSchedule = f.bot.windowSchedules[String(upcoming.start)];
+  assert.equal(upcomingSchedule.priceLeadIn.latestTradePrice.UP.price, 0.63);
+  assert.equal(upcomingSchedule.priceLeadIn.tradeCount, 1);
+  assert.equal(upcomingSchedule.preWindow.tradeCount, 0, 'lead-in prices do not enter final-10-second signal logic');
+
+  const state = f.bot.snapshot();
+  assert.equal(state.currentWindow.upcomingMarket.leadIn.latestTradePrice.UP.price, 0.63);
+  assert.equal(state.currentWindow.upcomingMarket.leadIn.startAt, f.market.start);
+  assert.equal(state.currentWindow.upcomingMarket.preWindow.latestTradePrice.UP, null);
 });
 
 test('current market closing trades cannot become the upcoming market signal', async () => {
@@ -212,47 +239,59 @@ test('an interrupted pre-start interval skips orders and preserves the prior val
   assert.equal(f.bot.previousPreWindowSide, 'UP');
 });
 
-test('a selected side gets exactly three fixed 100-share maker orders with zero fees', () => {
+test('a selected side gets four fixed maker orders with zero fees', () => {
   const f = fixture();
   f.bot.windowSignals[String(f.market.start)] = {
     side: 'UP', source: 'THRESHOLD_CROSS', previousSide: null, crossingPrice: 0.57,
   };
   f.bot.consider('5m', f.now);
   const orders = f.bot.orders.filter(order => order.windowStart === f.market.start);
-  assert.equal(orders.length, 3);
+  assert.equal(orders.length, 4);
   assert.deepEqual(orders.map(order => [order.limitPrice, order.requestedShares]), [
-    [0.25, 100], [0.30, 100], [0.40, 100],
+    [0.25, 100], [0.30, 100], [0.40, 100], [0.49, 300],
   ]);
   assert.ok(orders.every(order => order.side === 'UP' && order.status === 'RESTING'));
-  assert.equal(f.bot.reservedCash(), 95);
-  assert.equal(f.bot.availableCash(), 4905);
+  assert.equal(f.bot.reservedCash(), 242);
+  assert.equal(f.bot.availableCash(), 4758);
   assert.equal(f.bot.accounts['5m'].cash, 5000);
 });
 
-test('seller trades consume visible queue first, allow partial fills, and fill at exact rung with no fees', () => {
+test('seller trades fill the highest eligible rung first and preserve each fixed price', () => {
   const f = fixture();
   f.bot.windowSignals[String(f.market.start)] = { side: 'UP', source: 'THRESHOLD_CROSS' };
   f.bot.consider('5m', f.now);
+  const topOrder = f.bot.orders.find(item => item.rungId === 'rung-049');
   const order = f.bot.orders.find(item => item.rungId === 'rung-040');
 
   f.emit('UP', 0.40, 4, 'SELL', f.now + 100, 'queue-only');
+  assert.equal(topOrder.filledShares, 4);
   assert.equal(order.filledShares, 0);
-  assert.equal(order.queueAheadRemaining, 0);
+  assert.equal(order.queueAheadRemaining, 4);
 
-  f.emit('UP', 0.40, 30, 'SELL', f.now + 200, 'partial-fill');
+  f.emit('UP', 0.40, 296, 'SELL', f.now + 200, 'finish-top-rung');
+  assert.equal(topOrder.status, 'FILLED');
+  assert.equal(topOrder.filledShares, 300);
+  assert.equal(order.filledShares, 0);
+
+  f.emit('UP', 0.40, 30, 'SELL', f.now + 300, 'partial-fill');
   assert.equal(order.status, 'PARTIAL');
-  assert.equal(order.filledShares, 30);
-  assert.equal(f.bot.accounts['5m'].positions[0].fills[0].price, 0.40);
-  assert.equal(f.bot.accounts['5m'].positions[0].fees, 0);
-  assert.equal(f.bot.accounts['5m'].positions[0].cost, 12);
+  assert.equal(order.filledShares, 26);
+  const topPosition = f.bot.accounts['5m'].positions.find(position => position.rungId === 'rung-049');
+  const position = f.bot.accounts['5m'].positions.find(item => item.rungId === 'rung-040');
+  assert.equal(topPosition.fills[0].price, 0.49);
+  assert.equal(topPosition.fees, 0);
+  assert.equal(topPosition.cost, 147);
+  assert.equal(position.fills[0].price, 0.40);
+  assert.equal(position.fees, 0);
+  assert.equal(position.cost, 10.4);
 
-  f.emit('UP', 0.39, 70, 'SELL', f.now + 300, 'finish-fill');
+  f.emit('UP', 0.39, 74, 'SELL', f.now + 400, 'finish-fill');
   assert.equal(order.status, 'FILLED');
   assert.equal(order.filledShares, 100);
-  assert.equal(f.bot.accounts['5m'].positions[0].cost, 40);
-  assert.equal(f.bot.accounts['5m'].cash, 4960);
-  assert.equal(f.bot.accounts['5m'].positions[0].fees, 0);
-  assert.equal(f.bot.accounts['5m'].positions[0].fills.reduce((sum, fill) => sum + fill.shares, 0), 100);
+  assert.equal(position.cost, 40);
+  assert.equal(f.bot.accounts['5m'].cash, 4813);
+  assert.equal(position.fees, 0);
+  assert.equal(position.fills.reduce((sum, fill) => sum + fill.shares, 0), 100);
 });
 
 test('maker buy ignores buyer-initiated prints and orders expire at their own window end', () => {
@@ -273,6 +312,7 @@ test('post-only rung is rejected if it would cross the ask; other fixed rungs re
   f.bot.windowSignals[String(f.market.start)] = { side: 'UP', source: 'THRESHOLD_CROSS' };
   f.bot.consider('5m', f.now);
   const orderByRung = Object.fromEntries(f.bot.orders.map(order => [order.rungId, order]));
+  assert.equal(orderByRung['rung-049'].status, 'POST_ONLY_REJECTED');
   assert.equal(orderByRung['rung-040'].status, 'POST_ONLY_REJECTED');
   assert.equal(orderByRung['rung-030'].status, 'RESTING');
   assert.equal(orderByRung['rung-025'].status, 'RESTING');

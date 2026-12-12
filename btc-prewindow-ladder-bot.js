@@ -4,7 +4,7 @@ const { CalibratedBot } = require('./calibrated-bot');
 const { WINDOW_MS, PREWINDOW_MS, RUNGS, STRATEGY, selectPreWindowSide } = require('./btc-prewindow-ladder-strategy');
 
 const STARTING_CAPITAL = 5000;
-const RESET_REQUEST_ID = 'btc5m-prestart-maker-ladder-reset-20261212-v2';
+const RESET_REQUEST_ID = 'btc5m-prestart-maker-ladder-reset-20261213-v3';
 const SIDES = ['UP', 'DOWN'];
 const ACTIVE_ORDER_STATUSES = new Set(['RESTING', 'PARTIAL']);
 const PRICE_EPSILON = 1e-8;
@@ -89,6 +89,13 @@ class BtcPrewindowLadderBot extends CalibratedBot {
         incomingSignal: this.windowSignals[key] || null,
         ordersPlaced: false,
         ordersStatus: 'WAITING_FOR_WINDOW',
+        priceLeadIn: {
+          startAt: Number(market.start) - WINDOW_MS,
+          endAt: Number(market.start),
+          tradeCount: 0,
+          latestTradePrice: { UP: null, DOWN: null },
+          maximumTradePrice: { UP: null, DOWN: null },
+        },
         preWindow: {
           startAt: Number(market.start) - PREWINDOW_MS,
           endAt: Number(market.start),
@@ -306,7 +313,7 @@ class BtcPrewindowLadderBot extends CalibratedBot {
     const at = normalizeTimestamp(message.timestamp, this.now());
     if (!side || !(price > 0 && price < 1) || !(shares > 0)
       || !['BUY', 'SELL'].includes(action)
-      || at < Number(market.start) - PREWINDOW_MS || at >= Number(market.end)
+      || at < Number(market.start) - WINDOW_MS || at >= Number(market.end)
       || at > this.now() + 1000) return;
 
     const key = [
@@ -341,7 +348,26 @@ class BtcPrewindowLadderBot extends CalibratedBot {
 
   recordTradeForPreWindow(market, trade) {
     const schedule = this.scheduleFor(market);
+    const priceLeadIn = schedule.priceLeadIn;
     const preWindow = schedule.preWindow;
+    if (trade.at >= priceLeadIn.startAt && trade.at < priceLeadIn.endAt) {
+      const previousLeadInTrade = priceLeadIn.latestTradePrice[trade.side];
+      if (!previousLeadInTrade || Number(trade.at) > Number(previousLeadInTrade.at)
+        || (Number(trade.at) === Number(previousLeadInTrade.at)
+          && Number(trade.sequence) > Number(previousLeadInTrade.sequence || 0))) {
+        priceLeadIn.latestTradePrice[trade.side] = {
+          price: trade.price,
+          at: trade.at,
+          sequence: trade.sequence,
+        };
+      }
+      const previousLeadInMaximum = priceLeadIn.maximumTradePrice[trade.side];
+      if (!previousLeadInMaximum || Number(trade.price) > Number(previousLeadInMaximum.price)) {
+        priceLeadIn.maximumTradePrice[trade.side] = { price: trade.price, at: trade.at };
+      }
+      priceLeadIn.tradeCount = Number(priceLeadIn.tradeCount || 0) + 1;
+    }
+
     if (trade.at < preWindow.startAt || trade.at >= preWindow.endAt
       || preWindow.finalized) return;
     preWindow.trades.push({
@@ -882,6 +908,14 @@ class BtcPrewindowLadderBot extends CalibratedBot {
       ? this.windowSchedules[String(upcomingMarket.start)] || this.scheduleFor(upcomingMarket)
       : null;
     const upcomingMonitor = upcomingSchedule?.preWindow || null;
+    const upcomingLeadIn = upcomingSchedule?.priceLeadIn || null;
+    const upcomingLeadInStatus = !upcomingLeadIn || state.now < Number(upcomingLeadIn.startAt)
+      ? 'WAITING_FOR_LEAD_IN'
+      : state.now >= Number(upcomingLeadIn.endAt)
+        ? 'LEAD_IN_COMPLETE'
+        : this.marketStreamStatus.status === 'CONNECTED'
+          ? 'TRACKING_UPCOMING_PRICES'
+          : 'PRICE_FEED_DISCONNECTED';
     const summary = {
       title: market?.title || 'Waiting for a BTC 5-minute market',
       marketId: market?.id || null,
@@ -913,6 +947,14 @@ class BtcPrewindowLadderBot extends CalibratedBot {
         start: Number(upcomingMarket.start),
         end: Number(upcomingMarket.end),
         secondsUntilStart: Math.max(0, Math.ceil((Number(upcomingMarket.start) - state.now) / 1000)),
+        leadIn: {
+          startAt: upcomingLeadIn?.startAt ?? Number(upcomingMarket.start) - WINDOW_MS,
+          endAt: upcomingLeadIn?.endAt ?? Number(upcomingMarket.start),
+          status: upcomingLeadInStatus,
+          tradeCount: upcomingLeadIn?.tradeCount || 0,
+          latestTradePrice: upcomingLeadIn?.latestTradePrice || { UP: null, DOWN: null },
+          maximumTradePrice: upcomingLeadIn?.maximumTradePrice || { UP: null, DOWN: null },
+        },
         preWindow: {
           startAt: Number(upcomingMarket.start) - PREWINDOW_MS,
           endAt: Number(upcomingMarket.start),

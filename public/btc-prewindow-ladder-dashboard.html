@@ -107,35 +107,35 @@
 
   <section class="card">
     <div class="sectionhead">
-      <div><div class="label">Upcoming market · pre-window</div><h2 id="upcomingTitle" style="margin:4px 0 0">Loading next market…</h2></div>
+      <div><div class="label">Upcoming market · live lead-in prices</div><h2 id="upcomingTitle" style="margin:4px 0 0">Loading next market…</h2></div>
       <div id="upcomingStatus" class="tag">Waiting</div>
     </div>
-    <div class="notice">These are last-trade prices from the upcoming market itself before it starts, captured during its final 10 seconds—not the current market’s closing prices. A trade above <b>$0.55</b> selects that side; the bot then places the ladder on this same market once it goes live.</div>
-    <div id="upcomingRange" class="fineprint" style="margin-top:10px">Waiting for the upcoming market and its pre-start capture interval.</div>
+    <div class="notice">UP and DOWN show live last trades from the upcoming market throughout the whole preceding 5-minute window. Those earlier prices are for display only: signal selection uses only this market’s final 10 seconds before it starts. A trade above <b>$0.55</b> selects that side; the bot places the ladder on this same market once it goes live.</div>
+    <div id="upcomingRange" class="fineprint" style="margin-top:10px">Waiting for the upcoming market and its lead-in price stream.</div>
     <div class="pricegrid">
       <article class="pricecard">
-        <div class="pricehead"><span class="side green">UP · upcoming market</span><span class="tag">Pre-start trades</span></div>
-        <div class="label">Latest trade in 10s before start</div><div id="upcomingUpLast" class="lastprice">—</div>
+        <div class="pricehead"><span class="side green">UP · upcoming market</span><span class="tag">Live lead-in</span></div>
+        <div class="label">Latest trade this window</div><div id="upcomingUpLast" class="lastprice">—</div>
         <div class="pricefacts">
-          <div><div class="label">10s high</div><div id="upcomingUpHigh" class="smallvalue">—</div></div>
+          <div><div class="label">High since lead-in began</div><div id="upcomingUpHigh" class="smallvalue">—</div></div>
           <div><div class="label">Latest trade time</div><div id="upcomingUpLastAt" class="smallvalue">—</div></div>
         </div>
       </article>
       <article class="pricecard">
-        <div class="pricehead"><span class="side violet">DOWN · upcoming market</span><span class="tag">Pre-start trades</span></div>
-        <div class="label">Latest trade in 10s before start</div><div id="upcomingDownLast" class="lastprice">—</div>
+        <div class="pricehead"><span class="side violet">DOWN · upcoming market</span><span class="tag">Live lead-in</span></div>
+        <div class="label">Latest trade this window</div><div id="upcomingDownLast" class="lastprice">—</div>
         <div class="pricefacts">
-          <div><div class="label">10s high</div><div id="upcomingDownHigh" class="smallvalue">—</div></div>
+          <div><div class="label">High since lead-in began</div><div id="upcomingDownHigh" class="smallvalue">—</div></div>
           <div><div class="label">Latest trade time</div><div id="upcomingDownLastAt" class="smallvalue">—</div></div>
         </div>
       </article>
     </div>
-    <p id="upcomingSignal" class="notice">No signal selected yet; the pre-start interval has not completed.</p>
+    <p id="upcomingSignal" class="notice">Signal pending until the upcoming market’s final 10 seconds.</p>
   </section>
 
   <section class="card">
     <div class="sectionhead"><div><div class="label">Orders in this window</div><h2 style="margin:4px 0 0">Selected-side ladder</h2></div><div id="orderCount" class="tag">0 active</div></div>
-    <div class="notice">At this market’s start: 100 shares at each fixed maker limit of $0.40, $0.30, and $0.25 on the side selected from this same market’s pre-start capture. Partial fills require seller-initiated CLOB trade volume and estimated queue progress. An order that would cross the ask is rejected as post-only. Unfilled portions expire at window end; filled shares are held to official market resolution.</div>
+    <div class="notice">At this market’s start: 300 shares at the $0.49 maker limit, plus 100 shares each at $0.40, $0.30, and $0.25 on the side selected from this same market’s final 10-second signal. Partial fills require seller-initiated CLOB trade volume and estimated queue progress. An order that would cross the ask is rejected as post-only. Unfilled portions expire at window end; filled shares are held to official market resolution.</div>
     <div id="orders" class="rows"><div class="empty">No ladder orders yet.</div></div>
   </section>
 
@@ -187,7 +187,7 @@
     setText(prefix+'LastAt',clock(last?.at));
   }
   function render(state){
-    const account=state.accounts?.['5m']||state.account||{},win=state.currentWindow||{},pre=win.preWindow||{};
+    const account=state.accounts?.['5m']||state.account||{},win=state.currentWindow||{};
     const status=String(state.status||'UNKNOWN').toUpperCase(),mode=$('mode');
     mode.className=`pill ${status==='RUNNING'?'good':status==='ERROR'?'bad':''}`;
     setText('modeText',state.mode==='PAPER'?`PAPER · ${status}`:status);
@@ -207,19 +207,20 @@
     setText('upBid',price(win.quotes?.UP?.bestBid));setText('upAsk',price(win.quotes?.UP?.bestAsk));
     setText('downBid',price(win.quotes?.DOWN?.bestBid));setText('downAsk',price(win.quotes?.DOWN?.bestAsk));
     const upcoming=win.upcomingMarket;
+    const leadIn=upcoming?.leadIn||{};
     const upcomingPre=upcoming?.preWindow||{};
     setText('upcomingTitle',upcoming?.title||'Next market not listed yet');
-    setText('upcomingStatus',upcomingPre.status?.replaceAll('_',' ')||'WAITING');
+    setText('upcomingStatus',leadIn.status?.replaceAll('_',' ')||'WAITING');
     if(upcoming){
-      renderPrestartSide('upcomingUp',upcomingPre.latestTradePrice?.UP,upcomingPre.maximumTradePrice?.UP);
-      renderPrestartSide('upcomingDown',upcomingPre.latestTradePrice?.DOWN,upcomingPre.maximumTradePrice?.DOWN);
-      setText('upcomingRange',`Capture: ${clock(upcomingPre.startAt)}–${clock(upcomingPre.endAt)} local · market starts in ${upcoming.secondsUntilStart}s · ${Number(upcomingPre.tradeCount||0)} captured trade(s)`);
+      renderPrestartSide('upcomingUp',leadIn.latestTradePrice?.UP,leadIn.maximumTradePrice?.UP);
+      renderPrestartSide('upcomingDown',leadIn.latestTradePrice?.DOWN,leadIn.maximumTradePrice?.DOWN);
+      setText('upcomingRange',`Live price lead-in: ${clock(leadIn.startAt)}–${clock(leadIn.endAt)} local · ${Number(leadIn.tradeCount||0)} trade(s). Signal interval: ${clock(upcomingPre.startAt)}–${clock(upcomingPre.endAt)} · market starts in ${upcoming.secondsUntilStart}s.`);
       const selected=upcomingPre.signalForThisWindow;
       setText('upcomingSignal',selected?.side
         ? `Signal for this same market: ${selected.side} · ${selected.source.replaceAll('_',' ')} · ${selected.coverage||'complete'}`
         : selected?.coverage==='INCOMPLETE'
           ? 'No order: this market’s full pre-start interval was not captured.'
-          : 'The pre-start capture is pending; no side has been selected yet.');
+          : 'Signal pending until the upcoming market’s final 10 seconds; earlier price updates do not trigger it.');
     }else{
       renderPrestartSide('upcomingUp',null,null);
       renderPrestartSide('upcomingDown',null,null);

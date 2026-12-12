@@ -23,13 +23,14 @@ function makeStubBot() {
   };
 }
 
-test('paper startup banner describes the same-market pre-start maker ladder', () => {
+test('paper startup banner describes full-window lead-in prices and the same-market signal', () => {
   const source = fs.readFileSync(require.resolve('../index'), 'utf8');
-  assert.match(source, /upcoming BTC 5-minute market before it starts/i);
-  assert.match(source, /final 10 seconds before its start/i);
-  assert.match(source, /selects that side for this same market/i);
+  assert.match(source, /upcoming BTC 5-minute market during the preceding 5-minute window/i);
+  assert.match(source, /preceding 5-minute window and display its UP and DOWN last-trade prices throughout that lead-in/i);
+  assert.match(source, /signal selection still uses only the target market’s final 10 seconds/i);
+  assert.match(source, /A trade above \$0\.55 selects the side that crossed last/i);
   assert.match(source, /At the market start/i);
-  assert.match(source, /100-share post-only maker limits at \$0\.40, \$0\.30, and \$0\.25/i);
+  assert.match(source, /300 shares at \$0\.49 and 100 shares each at \$0\.40, \$0\.30, and \$0\.25/i);
   assert.match(source, /fees are zero/i);
   assert.match(source, /old paper ledger is archived and the new \$5,000 ledger starts empty/i);
   assert.match(source, /No live orders are submitted/i);

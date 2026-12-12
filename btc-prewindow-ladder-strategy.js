@@ -4,24 +4,26 @@ const WINDOW_MS = 5 * 60 * 1000;
 const PREWINDOW_MS = 10 * 1000;
 const SIGNAL_PRICE = 0.55;
 const RUNGS = Object.freeze([
+  Object.freeze({ id: 'rung-049', price: 0.49, shares: 300 }),
   Object.freeze({ id: 'rung-040', price: 0.40, shares: 100 }),
   Object.freeze({ id: 'rung-030', price: 0.30, shares: 100 }),
   Object.freeze({ id: 'rung-025', price: 0.25, shares: 100 }),
 ]);
 
 const STRATEGY = Object.freeze({
-  id: 'invented-btc5m-prestart-055-maker-ladder-v2',
+  id: 'invented-btc5m-prestart-055-maker-ladder-v3',
   name: 'BTC 5m · Same-market pre-start signal / maker ladder',
-  version: 2,
+  version: 3,
   mode: 'PAPER',
   liveTradingEnabled: false,
   timeframes: ['5m'],
   signalTimeframe: 'Final 10 seconds before the target 5-minute market starts',
+  priceDisplayRule: 'Track and display the target market’s UP/DOWN last trades throughout the preceding 5-minute window. Only trades in the final 10 seconds can select a signal.',
   signalSource: 'Polymarket CLOB last-trade prints on UP and DOWN tokens',
   signalRule: 'Monitor the upcoming market’s own UP and DOWN last-trade prices during the 10 seconds before that market starts. If either side trades above $0.55, select the side that crossed last. If neither crosses, select the opposite of the previous valid pre-window signal. An incomplete feed interval produces no signal.',
-  entryRule: 'At the start of that same 5-minute market, place one post-only 100-share buy order on the selected side at each of $0.40, $0.30, and $0.25.',
-  orderPrices: [0.40, 0.30, 0.25],
-  orderShares: [100, 100, 100],
+  entryRule: 'At the start of that same 5-minute market, place post-only buys on the selected side: 300 shares at $0.49 and 100 shares each at $0.40, $0.30, and $0.25.',
+  orderPrices: [0.49, 0.40, 0.30, 0.25],
+  orderShares: [300, 100, 100, 100],
   buyExecution: 'Paper maker simulation: a rung fills only from subsequent seller-initiated CLOB trade volume after estimated visible queue ahead is cleared. Partial fills are allowed and recorded at the exact limit price. A limit that would cross the current ask is rejected as post-only.',
   fees: 'Zero maker fees; no maker rebate is assumed.',
   orderExpiry: 'Unfilled order remainder expires at the end of its own 5-minute window.',
