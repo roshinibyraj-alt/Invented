@@ -23,17 +23,16 @@ function makeStubBot() {
   };
 }
 
-test('paper startup banner describes the pre-open entry held to resolution', () => {
+test('paper startup banner describes the quiet-market buzzer ladder held to resolution', () => {
   const source = fs.readFileSync(require.resolve('../index'), 'utf8');
-  assert.match(source, /upcoming BTC 5-minute market during the preceding 5-minute window/i);
-  assert.match(source, /display live best bid\/ask quotes and last trades/i);
-  assert.match(source, /Freeze the signal .* when one second remains before it opens/i);
-  assert.match(source, /sweep visible asks for up to 300 shares/i);
-  assert.match(source, /no stop-loss, take-profit, or signal-based sale is used/i);
-  assert.match(source, /variable taker fees/i);
+  assert.match(source, /first 280 seconds/i);
+  assert.match(source, /final 20 seconds/i);
+  assert.match(source, /prior-20-window 25th percentiles/i);
+  assert.match(source, /official Chainlink opening reference/i);
+  assert.match(source, /resting limits at \$0\.30, \$0\.20, and \$0\.10/i);
+  assert.match(source, /200 shares per rung/i);
   assert.match(source, /No live orders are submitted/i);
-  assert.doesNotMatch(source, /best bid reaches \$0\.15 or lower/i);
-  assert.doesNotMatch(source, /selects that side for the next window/i);
+  assert.doesNotMatch(source, /final 10 seconds/i);
 });
 
 test('one-minute pattern archives the old ledger, resets to $5,000 once, then restores', async () => {

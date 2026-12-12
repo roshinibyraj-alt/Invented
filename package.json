@@ -1,8 +1,8 @@
 {
-  "name": "invented-btc5m-preopen-single-entry-paper-bot",
+  "name": "invented-btc5m-buzzer-ladder-paper-bot",
   "version": "7.0.0",
   "private": true,
-  "description": "Paper-only BTC 5m bot using pre-open Polymarket signals and one taker entry held to resolution.",
+  "description": "Paper-only BTC 5m buzzer bot with quiet-market gates and a two-sided limit ladder.",
   "main": "index.js",
   "scripts": {
     "start": "node index.js",

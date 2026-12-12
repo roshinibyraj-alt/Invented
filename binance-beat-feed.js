@@ -148,6 +148,11 @@ class BinanceBeatFeed {
     return true;
   }
 
+  getLatestTick() {
+    const latest = this.ticks[this.ticks.length - 1];
+    return latest ? { price: latest.price, at: latest.timestamp } : null;
+  }
+
   getBeatPriceAt(targetTimestamp) {
     const target = Number(targetTimestamp);
     if (!Number.isFinite(target)) return null;

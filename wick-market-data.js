@@ -190,4 +190,66 @@ function resolvedWinner(market){
   return null;
 }
 
-module.exports={getAssetMarket,getBtcMarket,getEthMarket,getBook,connectMarketStream,getBinanceCandles,getMarket,resolvedWinner};
+async function getBinanceWindowStats(windowStart,durationMs){
+  const start=Number(windowStart),duration=Number(durationMs);
+  if(!Number.isFinite(start)||!Number.isInteger(duration)||duration<1000||duration>300000
+    ||duration%1000!==0)throw new Error('Invalid Binance measurement-window request.');
+  const end=start+duration;
+  const params=new URLSearchParams({
+    symbol:'BTCUSDT',interval:'1s',startTime:String(Math.floor(start)),
+    endTime:String(Math.floor(end)-1),limit:String(Math.ceil(duration/1000)),
+  });
+  const rows=await getJson(`${BINANCE_DATA}/api/v3/klines?${params}`);
+  const candles=(Array.isArray(rows)?rows:[])
+    .filter(row=>Array.isArray(row)&&Number(row[0])>=start&&Number(row[6])<end)
+    .map(row=>({start:Number(row[0]),high:Number(row[2]),low:Number(row[3]),
+      volume:Number(row[5]),closeAt:Number(row[6])}))
+    .filter(row=>Number.isFinite(row.start)&&Number.isFinite(row.high)&&Number.isFinite(row.low)
+      &&row.low>0&&row.high>=row.low&&Number.isFinite(row.volume)&&row.volume>=0);
+  if(candles.length<Math.floor(duration/1000)*0.8
+    ||!candles.length
+    ||candles[0].start>start+2000
+    ||candles.at(-1).closeAt<end-2000){
+    throw new Error(`Binance returned incomplete one-second data for the ${duration/1000}-second measurement window.`);
+  }
+  for(let i=1;i<candles.length;i++){
+    if(candles[i].start-candles[i-1].start>10_000){
+      throw new Error('Binance one-second data has a gap over 10 seconds in the measurement window.');
+    }
+  }
+  const high=Math.max(...candles.map(row=>row.high));
+  const low=Math.min(...candles.map(row=>row.low));
+  return {
+    startAt:start,endAt:end,high,low,range:high-low,
+    volume:candles.reduce((sum,row)=>sum+row.volume,0),
+    sampleCount:candles.length,source:'BINANCE_BTCUSDT_1S_KLINES',
+  };
+}
+
+async function getBtcPriceToBeat(market,now=Date.now()){
+  const description=String(market?.raw?.description||'');
+  const resolutionSource=String(market?.raw?.resolutionSource||market?.raw?.resolution_source||'');
+  if(!/chainlink/i.test(description)||!/TWAP|time.weighted/i.test(description)
+    ||!/60s|60.seconds|60-second/i.test(resolutionSource)){
+    throw new Error('Unsupported BTC market resolution rules; expected Chainlink 60-second TWAP.');
+  }
+  const start=Number(market.start),end=Number(market.end);
+  if(!Number.isFinite(start)||!Number.isFinite(end)||end<=start){
+    throw new Error('BTC market window is invalid for its opening reference.');
+  }
+  const params=new URLSearchParams({symbol:'BTC',eventStartTime:new Date(start).toISOString(),
+    variant:'fiveminute',endDate:new Date(end).toISOString()});
+  const result=await getJson(`https://polymarket.com/api/crypto/crypto-price?${params}`);
+  const price=Number(result?.openPrice);
+  let timestamp=Number(result?.timestamp);
+  if(timestamp>0&&timestamp<1e12)timestamp*=1000;
+  if(!(price>0)||!Number.isFinite(timestamp)||timestamp<Number(now)-60_000
+    ||timestamp>Number(now)+5000){
+    throw new Error('Missing or stale official BTC opening reference.');
+  }
+  return {price,at:timestamp,referenceTimestamp:start,
+    source:'POLYMARKET_CHAINLINK_OPEN_REFERENCE'};
+}
+
+module.exports={getAssetMarket,getBtcMarket,getEthMarket,getBook,connectMarketStream,
+  getBinanceCandles,getBinanceWindowStats,getBtcPriceToBeat,getMarket,resolvedWinner};

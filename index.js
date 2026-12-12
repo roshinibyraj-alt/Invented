@@ -22,6 +22,12 @@ async function restoreOrResetLedger(bot, savedLedger, strategyId) {
       await bot.flushLedger();
       return 'restored';
     }
+    if (savedLedger && savedStrategyId === BtcPrewindowLadderBot.PREVIOUS_SINGLE_ENTRY_STRATEGY_ID
+      && savedLedger.historyResetRequestId === BtcPrewindowLadderBot.PREVIOUS_SINGLE_ENTRY_RESET_REQUEST_ID) {
+      bot.migratePreviousSingleEntryLedger(savedLedger);
+      await bot.flushLedger();
+      return 'migrated';
+    }
     if (savedLedger && savedStrategyId === BtcPrewindowLadderBot.PREVIOUS_STOP_STRATEGY_ID
       && savedLedger.historyResetRequestId === BtcPrewindowLadderBot.PREVIOUS_STOP_RESET_REQUEST_ID) {
       bot.migrateStopLossRemovalLedger(savedLedger);
@@ -34,14 +40,10 @@ async function restoreOrResetLedger(bot, savedLedger, strategyId) {
       await bot.flushLedger();
       return 'migrated';
     }
-    let archive = null;
     if (savedLedger) {
-      if (!bot.ledgerStore?.archive) {
-        throw new Error('Cannot replace the existing strategy without archiving its full paper ledger.');
-      }
-      archive = await bot.ledgerStore.archive(savedLedger);
+      throw new Error(`Cannot safely migrate the existing BTC paper ledger (${savedStrategyId || 'unknown strategy'}); the current ledger was left untouched.`);
     }
-    bot.resetPaperHistory(savedLedger, archive, BtcPrewindowLadderBot.RESET_REQUEST_ID);
+    bot.resetPaperHistory(null, null, BtcPrewindowLadderBot.RESET_REQUEST_ID);
     await bot.flushLedger();
     return savedLedger ? 'reset' : 'fresh';
   }
@@ -278,7 +280,7 @@ async function main() {
   bot.start();
   const server = startServer(bot, process.env.PORT || 3000);
 
-  console.log('MODE: PAPER ONLY -- subscribe to the upcoming BTC 5-minute market during the preceding 5-minute window and display live best bid/ask quotes and last trades. Freeze the signal from that target market’s last trades when one second remains before it opens: a trade above $0.55 selects the side that crossed last; if neither crosses, select the opposite of the previous valid signal. In that final second, sweep visible asks for up to 300 shares and apply the market’s variable taker fees. Hold filled shares to official market resolution; no stop-loss, take-profit, or signal-based sale is used. No live orders are submitted.');
+  console.log('MODE: PAPER ONLY -- measure BTC range and volume over the first 280 seconds; during the final 20 seconds, require both measures below their prior-20-window 25th percentiles and Binance BTCUSDT spot within $10 of the official Chainlink opening reference. Then place UP and DOWN resting limits at $0.30, $0.20, and $0.10 for 200 shares per rung. Same-price opposite rung cancels after a fill. Filled shares settle at official market resolution. Price-touch fills are simulated; no live orders are submitted.');
 
   let stopping = false;
   const shutdown = async () => {

@@ -1,22 +1,21 @@
-# BTC 5-minute pre-open single-entry paper bot
+# BTC 5-minute buzzer paper bot
 
 The service runs a paper-only BTC 5-minute strategy. It does not sign or submit live Polymarket orders.
 
 ## Active strategy
 
-- The bot subscribes to the **upcoming BTC 5-minute market itself** during the preceding five-minute window and displays its live UP/DOWN best bid/ask quotes and last trades throughout that lead-in.
-- Signal selection uses trades from the target market’s **final 10 seconds**, then freezes when one second remains before that market opens. Prices shown earlier are for visibility, not an early signal.
-- A trade strictly above **$0.55** selects that side for the **same target market**. If both sides cross during the interval, the side whose qualifying trade occurred last is selected.
-- If neither side crosses, the signal reverses the previous valid pre-start signal. If the feed did not cover the signal interval, the bot skips that market and retains the previous valid signal. Before a first valid signal exists, it waits.
-- In the final second before the target market opens, the bot sweeps visible asks on the selected side for **up to 300 shares**. It records actual visible-depth fills and applies the market’s variable taker fees.
-- Filled shares remain open until official market resolution. The strategy does not use a stop-loss, take-profit, or signal-based sale.
-- The strategy remains paper-only. On this strategy change, the active $5,000 ledger, resolved history, and filled positions are preserved; unfilled maker-ladder remainders are cancelled.
+- The bot measures the first **280 seconds** of each BTC 5-minute market. It compares BTCUSDT range and volume with the 25th percentile from the prior **20 completed 5-minute windows**.
+- During the final **20 seconds**, the condition qualifies only if both current range and volume are below their thresholds and fresh Binance BTCUSDT spot is within **$10** of the market’s official Chainlink opening reference. Binance spot is a proxy, not the resolution feed; missing/stale inputs fail closed.
+- On qualification, it places UP and DOWN resting paper limits at **$0.30, $0.20, and $0.10**, with **200 shares per rung**.
+- If the observed last-trade price is already $0.10 when the ladder activates, all three rungs on that side fill at $0.10. For later crossings, the paper model requires the price to remain at or below the rung for 250 ms. A fill cancels only the opposite rung at the same price.
+- Marketable-at-activation fills use the market’s variable taker fee. Later resting fills assume no taker fee; rebates are not included. Filled shares remain open until official market resolution; there is no stop-loss or take-profit.
+- This strategy change preserves the existing $5,000 paper ledger, history, and open positions. It cancels any unfilled orders from the prior strategy; it does **not** reset history.
 
-The mobile-first dashboard shows current-market UP/DOWN last trades and quotes, the upcoming market’s live lead-in prices, signal and entry state, single-entry fills and fees, paper positions, history, and an equity chart.
+The mobile-first dashboard shows current BTC spot, the official opening reference, range and volume gates, UP/DOWN CLOB prices, rung fills, positions, history, and an equity chart.
 
 ### Paper-fill limitation
 
-The paper fill model sweeps the visible ask or bid depth available in a market-book snapshot and applies the market’s displayed taker fee schedule. It cannot reproduce latency, hidden liquidity, book changes during execution, or the effect of a real order on the book, so simulated fills are not a guarantee of live execution.
+The price-touch model assumes all 200 shares fill at the observed token price when the condition is met. It does not validate available depth, queue position, or actual resting-order execution and is not a guarantee of live fills.
 
 ## Run
 
@@ -29,7 +28,7 @@ npm start
 
 Set `PAPER_LEDGER_PATH` to persistent storage (Railway volume mounted at `/data`). `PORT` defaults to 3000. Setting `LIVE_TRADING=true` refuses startup. Dashboard `/`; state `/api/state`; health `/api/healthz`.
 
-The signal and order-fill inputs come from Polymarket's public CLOB market stream and order books. This app only simulates paper orders.
+The strategy uses Binance public BTCUSDT candles and spot trades, the public Polymarket Chainlink opening-reference endpoint, and Polymarket's public CLOB market stream. This app only simulates paper orders.
 
 ## Protected full-history export
 

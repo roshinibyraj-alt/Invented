@@ -1,26 +1,41 @@
 'use strict';
 
 const { CalibratedBot } = require('./calibrated-bot');
+const BinanceBeatFeed = require('./binance-beat-feed');
 const {
   WINDOW_MS,
   PREWINDOW_MS,
   ENTRY_CUTOFF_MS,
   SIGNAL_PRICE,
   TARGET_SHARES,
+  MEASURE_WINDOW_MS,
+  ENTRY_WINDOW_MS,
+  ENTRY_POLL_MS,
+  FILL_CONFIRM_MS,
+  BASELINE_WINDOWS,
+  QUIET_PERCENTILE,
+  NEAR_REFERENCE_USD,
+  RUNGS,
   PREVIOUS_STRATEGY_ID,
   PREVIOUS_RESET_REQUEST_ID,
+  PREVIOUS_SINGLE_ENTRY_STRATEGY_ID,
+  PREVIOUS_SINGLE_ENTRY_RESET_REQUEST_ID,
   PREVIOUS_STOP_STRATEGY_ID,
   PREVIOUS_STOP_RESET_REQUEST_ID,
+  PREVIOUS_LADDER_STRATEGY_ID,
+  PREVIOUS_LADDER_RESET_REQUEST_ID,
   LEGACY_RUNGS,
   STRATEGY,
   selectPreWindowSide,
 } = require('./btc-prewindow-ladder-strategy');
 
 const STARTING_CAPITAL = 5000;
-const RESET_REQUEST_ID = 'btc5m-prestart-single-no-stop-20261213-v6';
+const RESET_REQUEST_ID = 'btc5m-buzzer-underdog-ladder-20261213-v7';
 const SIDES = ['UP', 'DOWN'];
 const ACTIVE_ORDER_STATUSES = new Set(['RESTING', 'PARTIAL']);
 const PRICE_EPSILON = 1e-8;
+const MAX_SPOT_AGE_MS = 5000;
+const MAX_TRADE_AGE_MS = 3000;
 
 function emptyAccount() {
   return {
@@ -55,9 +70,17 @@ function unitFee(price, rate, exponent) {
   return Number(rate) * Math.pow(Number(price) * (1 - Number(price)), Number(exponent));
 }
 
+function percentile(values, quantile) {
+  const sorted = (Array.isArray(values) ? values : [])
+    .map(Number).filter(Number.isFinite).sort((a, b) => a - b);
+  if (!sorted.length) return null;
+  return sorted[Math.max(0, Math.min(sorted.length - 1, Math.floor((sorted.length - 1) * quantile)))];
+}
+
 class BtcPrewindowLadderBot extends CalibratedBot {
   constructor(options = {}) {
     super(options);
+    this.spotFeed = options.spotFeed || new BinanceBeatFeed({ now: this.now, ...(options.spotFeedOptions || {}) });
     this.accounts = { '5m': emptyAccount() };
     this.records = {
       '5m': {
@@ -91,13 +114,15 @@ class BtcPrewindowLadderBot extends CalibratedBot {
   }
 
   start() {
+    this.spotFeed.start();
     super.start();
-    this.entryTimer = setInterval(() => this.evaluatePreOpenEntry(), 50);
+    this.entryTimer = setInterval(() => this.evaluateBuzzerEntry(), ENTRY_POLL_MS);
     this.entryTimer.unref?.();
   }
 
   stop() {
     clearInterval(this.entryTimer);
+    this.spotFeed.stop();
     this.closeMarketStream();
     super.stop();
   }
@@ -138,9 +163,29 @@ class BtcPrewindowLadderBot extends CalibratedBot {
           status: 'WAITING_FOR_PRESTART_10_SECONDS',
           signalForThisWindow: null,
         },
+        buzzer: {
+          status: 'WAITING_FOR_280_SECOND_MEASUREMENT',
+          loading: false,
+          dataReady: false,
+          statsAttemptAt: null,
+          spotReference: null,
+          metrics: null,
+          activatedAt: null,
+          reason: null,
+        },
       };
     }
     const schedule = this.windowSchedules[key];
+    schedule.buzzer ||= {
+      status: 'WAITING_FOR_280_SECOND_MEASUREMENT',
+      loading: false,
+      dataReady: false,
+      statsAttemptAt: null,
+      spotReference: null,
+      metrics: null,
+      activatedAt: null,
+      reason: null,
+    };
     if (!schedule.priceLeadIn) {
       schedule.priceLeadIn = {
         startAt: Number(market.start) - WINDOW_MS,
@@ -197,24 +242,6 @@ class BtcPrewindowLadderBot extends CalibratedBot {
     if (record.targetStart !== targetStart) {
       const previousMarket = record.market;
       if (previousMarket) this.expireOrders(now);
-      if (this.upcomingMarket && Number(this.upcomingMarket.start) === targetStart) {
-        const targetSchedule = this.scheduleFor(this.upcomingMarket);
-        this.finalizePreWindow(this.upcomingMarket, targetStart);
-        if (['WAITING_FOR_CUTOFF', 'WAITING_FOR_FRESH_BOOK'].includes(targetSchedule.entryStatus)) {
-          targetSchedule.entryStatus = 'MISSED_ENTRY_CUTOFF';
-          targetSchedule.entryReason = 'The target market opened before a pre-open entry completed.';
-        }
-      } else if (!this.windowSignals[String(targetStart)]) {
-        this.windowSignals[String(targetStart)] = {
-          side: null,
-          source: 'MISSED_PREWINDOW',
-          threshold: SIGNAL_PRICE,
-          crossingCount: 0,
-          previousSide: this.previousPreWindowSide,
-          reason: 'The target market’s own pre-start interval was not fully observed.',
-          coverage: 'INCOMPLETE',
-        };
-      }
       this.closeMarketStream();
       this.marketStreamConnectedAt = null;
       this.lastTradePrices = { UP: null, DOWN: null };
@@ -226,12 +253,8 @@ class BtcPrewindowLadderBot extends CalibratedBot {
     const market = record.market;
     if (market) {
       const schedule = this.scheduleFor(market);
-      if (Number(now) >= Number(market.start) && !schedule.preWindow.finalized) {
-        this.finalizePreWindow(market);
-      }
-      await this.updateUpcomingMarket(market, now);
-      this.ensureMarketStream([market, this.upcomingMarket].filter(Boolean));
-      this.evaluatePreOpenEntry(this.now());
+      this.ensureMarketStream([market]);
+      this.evaluateBuzzerEntry(this.now());
     }
     this.pruneState();
   }
@@ -418,6 +441,9 @@ class BtcPrewindowLadderBot extends CalibratedBot {
       this.lastTradePrices[side] = { price, at, action };
     }
     this.recordTradeForPreWindow(market, trade);
+    if (currentMarket && Number(currentMarket.start) === Number(market.start)) {
+      this.evaluateBuzzerEntry(this.now());
+    }
     this.dirty = true;
   }
 
@@ -445,7 +471,6 @@ class BtcPrewindowLadderBot extends CalibratedBot {
     const bestBid = bids[0]?.price ?? null;
     const bestAsk = asks[0]?.price ?? null;
     this.recordLeadInQuote(payload, bestBid, bestAsk, at, market, side);
-    this.evaluatePreOpenEntry(this.now());
   }
 
   recordCurrentBook(market, side, bids, asks, at) {
@@ -465,6 +490,7 @@ class BtcPrewindowLadderBot extends CalibratedBot {
     };
     this.dirty = true;
     this.consider('5m', this.now());
+    this.evaluateBuzzerEntry(this.now());
   }
 
   applyLeadInPriceChange(payload, change) {
@@ -651,6 +677,369 @@ class BtcPrewindowLadderBot extends CalibratedBot {
       : 'No signal selected; the target market’s pre-start feed was incomplete or no prior valid signal exists.';
     this.log(`Pre-window completed: ${summary}`);
     return signal;
+  }
+
+  loadBuzzerMetrics(market, schedule, now) {
+    const buzzer = schedule.buzzer;
+    if (buzzer.loading || buzzer.dataReady || now < Number(market.start) + MEASURE_WINDOW_MS
+      || now - Number(buzzer.statsAttemptAt || 0) < 2000) return;
+    buzzer.loading = true;
+    buzzer.statsAttemptAt = now;
+    buzzer.status = 'LOADING_280_SECOND_METRICS';
+    buzzer.reason = 'Loading the first 280 seconds and 20 completed BTC comparison windows.';
+    this.dirty = true;
+    const fetchMetrics = async () => {
+      const [measured, baseline, reference] = await Promise.all([
+        this.data.getBinanceWindowStats(Number(market.start), MEASURE_WINDOW_MS),
+        this.data.getBinanceCandles('BTC', Number(market.start), BASELINE_WINDOWS),
+        this.data.getBtcPriceToBeat(market, this.now()),
+      ]);
+      if (!Array.isArray(baseline) || baseline.length !== BASELINE_WINDOWS) {
+        throw new Error(`Need ${BASELINE_WINDOWS} completed BTC windows to calculate the quiet-market percentiles.`);
+      }
+      const rangeThreshold = percentile(baseline.map(candle => Number(candle.high) - Number(candle.low)),
+        QUIET_PERCENTILE);
+      const volumeThreshold = percentile(baseline.map(candle => Number(candle.volume)), QUIET_PERCENTILE);
+      if (!measured || !Number.isFinite(Number(measured.range))
+        || !Number.isFinite(Number(measured.volume))
+        || !(Number(reference?.price) > 0)
+        || !(rangeThreshold > 0) || !(volumeThreshold > 0)) {
+        throw new Error('BTC quiet-market measurements or official opening reference are invalid.');
+      }
+      buzzer.metrics = {
+        measured,
+        rangeThreshold,
+        volumeThreshold,
+        baselineWindows: baseline.map(candle => ({
+          start: Number(candle.openTime),
+          range: Number(candle.high) - Number(candle.low),
+          volume: Number(candle.volume),
+        })),
+        baselineCount: baseline.length,
+      };
+      buzzer.spotReference = reference;
+      buzzer.dataReady = true;
+      buzzer.status = 'CHECKING_FINAL_20_SECOND_GATE';
+      buzzer.reason = 'Quiet-market metrics are ready; waiting for fresh BTC spot within $10 of the opening reference.';
+      this.dirty = true;
+    };
+    return fetchMetrics()
+      .catch(error => {
+        buzzer.error = String(error?.message || error).slice(0, 220);
+        buzzer.status = 'METRIC_DATA_UNAVAILABLE';
+        buzzer.reason = buzzer.error;
+        this.dirty = true;
+      })
+      .finally(() => {
+        buzzer.loading = false;
+        if (Number(this.records['5m']?.market?.start) === Number(market.start)) {
+          this.evaluateBuzzerEntry(this.now());
+        }
+      });
+  }
+
+  spotSnapshot(now = this.now()) {
+    const latest = this.spotFeed?.getLatestTick?.() || {
+      price: this.spotFeed?.price,
+      at: this.spotFeed?.tickAt,
+    };
+    const price = Number(latest?.price);
+    const at = Number(latest?.at);
+    const ageMs = Number.isFinite(at) ? Math.max(0, now - at) : null;
+    const ready = Number.isFinite(price) && price > 0 && ageMs != null && ageMs <= MAX_SPOT_AGE_MS;
+    return {
+      source: 'BINANCE_BTCUSDT_SPOT_PROXY',
+      status: ready ? 'LIVE' : this.spotFeed?.status || 'WAITING',
+      price: ready ? price : null,
+      at: Number.isFinite(at) ? at : null,
+      ageMs,
+      error: this.spotFeed?.error || null,
+    };
+  }
+
+  evaluateBuzzerEntry(now = this.now()) {
+    const market = this.records['5m']?.market;
+    if (!market || now < Number(market.start) || now >= Number(market.end)) return;
+    const schedule = this.scheduleFor(market);
+    const buzzer = schedule.buzzer;
+    if (buzzer.activatedAt != null) {
+      this.processBuzzerOrders(market, schedule, now);
+      return;
+    }
+    if (this.accounts['5m'].positions.some(position =>
+      Number(position.windowStart) === Number(market.start))) {
+      buzzer.status = 'PRIOR_POSITION_CARRIED';
+      buzzer.reason = 'This market already has a paper position from before the strategy change; no duplicate entry will be added.';
+      return;
+    }
+    const remainingMs = Number(market.end) - now;
+    if (remainingMs > ENTRY_WINDOW_MS) {
+      buzzer.status = now < Number(market.start) + MEASURE_WINDOW_MS
+        ? 'MEASURING_FIRST_280_SECONDS'
+        : 'WAITING_FOR_FINAL_20_SECONDS';
+      buzzer.reason = now < Number(market.start) + MEASURE_WINDOW_MS
+        ? 'Waiting for the first 280 seconds of BTC range and volume.'
+        : 'Quiet-market test is ready; activation only runs during the final 20 seconds.';
+      return;
+    }
+    if (now < Number(market.start) + MEASURE_WINDOW_MS) {
+      buzzer.status = 'INSUFFICIENT_MEASUREMENT_TIME';
+      buzzer.reason = 'The market did not provide a complete first-280-second measurement window.';
+      return;
+    }
+    if (!buzzer.dataReady) {
+      this.loadBuzzerMetrics(market, schedule, now);
+      return;
+    }
+
+    const spot = this.spotSnapshot(now);
+    buzzer.currentSpot = spot.price;
+    buzzer.currentSpotAt = spot.at;
+    buzzer.currentSpotAgeMs = spot.ageMs;
+    if (!spot.price) {
+      buzzer.status = 'WAITING_FOR_FRESH_BTC_SPOT';
+      buzzer.reason = 'Binance BTCUSDT spot is missing or stale; the Chainlink opening reference is not substituted.';
+      return;
+    }
+    const metrics = buzzer.metrics;
+    const rangeQuiet = Number(metrics.measured.range) < Number(metrics.rangeThreshold);
+    const volumeQuiet = Number(metrics.measured.volume) < Number(metrics.volumeThreshold);
+    buzzer.rangeQuiet = rangeQuiet;
+    buzzer.volumeQuiet = volumeQuiet;
+    buzzer.referenceDistanceUsd = spot.price - Number(buzzer.spotReference.price);
+    buzzer.absoluteReferenceDistanceUsd = Math.abs(buzzer.referenceDistanceUsd);
+    if (!rangeQuiet || !volumeQuiet) {
+      buzzer.status = 'QUIET_FILTERS_NOT_MET';
+      buzzer.reason = `First 280s range $${Number(metrics.measured.range).toFixed(2)} / threshold $${Number(metrics.rangeThreshold).toFixed(2)}; BTC volume ${Number(metrics.measured.volume).toFixed(4)} / threshold ${Number(metrics.volumeThreshold).toFixed(4)} BTC.`;
+      return;
+    }
+    if (buzzer.absoluteReferenceDistanceUsd > NEAR_REFERENCE_USD) {
+      buzzer.status = 'WAITING_FOR_NEAR_REFERENCE';
+      buzzer.reason = `Quiet-window gate passed; BTC is $${buzzer.absoluteReferenceDistanceUsd.toFixed(2)} from the official opening reference (needs ≤$${NEAR_REFERENCE_USD.toFixed(2)}).`;
+      return;
+    }
+    if (market.raw?.closed || market.raw?.acceptingOrders === false) {
+      buzzer.status = 'MARKET_NOT_ACCEPTING_ORDERS';
+      buzzer.reason = 'The Polymarket market is not accepting orders.';
+      return;
+    }
+    this.activateBuzzerLadder(market, schedule, now, spot);
+    this.processBuzzerOrders(market, schedule, now, true);
+  }
+
+  activateBuzzerLadder(market, schedule, now, spot) {
+    const account = this.accounts['5m'];
+    const requiredReserve = RUNGS.reduce((sum, rung) => sum + rung.price * rung.shares * SIDES.length, 0);
+    if (requiredReserve > this.availableCash() + 1e-8) {
+      schedule.buzzer.status = 'INSUFFICIENT_CASH';
+      schedule.buzzer.reason = `The six ladder orders need $${requiredReserve.toFixed(2)} of reserved buying power.`;
+      return;
+    }
+    const feeRate = market.feesEnabled === false ? 0 : Number(market.feeSchedule?.rate);
+    const feeExponent = market.feesEnabled === false ? 1 : Number(market.feeSchedule?.exponent);
+    if (!Number.isFinite(feeRate) || feeRate < 0
+      || !Number.isFinite(feeExponent) || feeExponent <= 0) {
+      schedule.buzzer.status = 'FEE_SCHEDULE_UNAVAILABLE';
+      schedule.buzzer.reason = 'Polymarket fee parameters are unavailable; the bot will not guess taker fees for an immediately marketable fill.';
+      return;
+    }
+    const condition = {
+      measuredRange: schedule.buzzer.metrics.measured.range,
+      rangeThreshold: schedule.buzzer.metrics.rangeThreshold,
+      measuredVolume: schedule.buzzer.metrics.measured.volume,
+      volumeThreshold: schedule.buzzer.metrics.volumeThreshold,
+      referencePrice: schedule.buzzer.spotReference.price,
+      spotPrice: spot.price,
+      referenceDistanceUsd: schedule.buzzer.referenceDistanceUsd,
+      evaluatedAt: now,
+    };
+    for (const side of SIDES) {
+      for (const rung of RUNGS) {
+        const id = `buzzer-limit-${market.start}-${side}-${rung.id}-${++this.orderSequence}`;
+        this.orders.unshift({
+          id,
+          strategyId: STRATEGY.id,
+          type: 'LIMIT_BUY',
+          execution: 'POST_ONLY_MAKER',
+          marketId: String(market.id || market.slug),
+          marketSlug: market.slug,
+          marketTitle: market.title,
+          tokenId: String(market.tokens[side]),
+          side,
+          rungId: rung.id,
+          windowStart: Number(market.start),
+          windowEnd: Number(market.end),
+          requestedShares: rung.shares,
+          filledShares: 0,
+          remainingShares: rung.shares,
+          limitPrice: rung.price,
+          placedAt: now,
+          status: 'RESTING',
+          reservedCash: rung.price * rung.shares,
+          fees: 0,
+          feeRate: Number.isFinite(feeRate) ? feeRate : null,
+          feeExponent: Number.isFinite(feeExponent) ? feeExponent : null,
+          sourceCondition: condition,
+          fills: [],
+          crossedAt: null,
+          reason: 'Resting until its observed token price reaches the limit, or until the 5-minute market ends.',
+        });
+      }
+    }
+    schedule.buzzer.activatedAt = now;
+    schedule.buzzer.status = 'ORDERS_RESTING';
+    schedule.buzzer.reason = 'Quiet-window condition qualified; all six limit rungs are active.';
+    schedule.entryStatus = 'ORDERS_RESTING';
+    schedule.entryReason = schedule.buzzer.reason;
+    schedule.entry = {
+      type: 'BOTH_SIDES_LIMIT_LADDER',
+      orderCount: RUNGS.length * SIDES.length,
+      activatedAt: now,
+      rungShares: RUNGS.map(rung => ({ ...rung })),
+      sourceCondition: condition,
+    };
+    account.reservedCash = this.reservedCash();
+    this.dirty = true;
+    this.log(`Buzzer gate qualified; placed six limit rungs on UP and DOWN at $0.30, $0.20, and $0.10.`);
+  }
+
+  processBuzzerOrders(market, schedule, now = this.now(), activationPass = false) {
+    const account = this.accounts['5m'];
+    const active = this.orders.filter(order => activeOrder(order)
+      && Number(order.windowStart) === Number(market.start)
+      && order.strategyId === STRATEGY.id)
+      .sort((a, b) => {
+        const rungRank = id => RUNGS.findIndex(rung => rung.id === id);
+        return rungRank(a.rungId) - rungRank(b.rungId)
+          || (a.side === 'UP' ? -1 : 1);
+      });
+    let changed = false;
+    for (const order of active) {
+      if (!activeOrder(order)) continue;
+      const trade = this.lastTradePrices[order.side];
+      const at = Number(trade?.at);
+      const price = Number(trade?.price);
+      if (!Number.isFinite(at) || now - at > MAX_TRADE_AGE_MS
+        || !(price > 0 && price < 1)) {
+        order.crossedAt = null;
+        continue;
+      }
+      if (price > Number(order.limitPrice)) {
+        order.crossedAt = null;
+        continue;
+      }
+      const immediate = activationPass
+        && Number(order.placedAt) === Number(schedule.buzzer.activatedAt);
+      if (!immediate) {
+        if (order.crossedAt == null || !Number.isFinite(Number(order.crossedAt))) {
+          order.crossedAt = now;
+          changed = true;
+          continue;
+        }
+        if (now - Number(order.crossedAt) < FILL_CONFIRM_MS) continue;
+        const latest = this.lastTradePrices[order.side];
+        if (!latest || Number(latest.price) > Number(order.limitPrice)
+          || now - Number(latest.at) > MAX_TRADE_AGE_MS) {
+          order.crossedAt = null;
+          continue;
+        }
+      }
+      const fillPrice = Math.min(Number(order.limitPrice), price);
+      const feeRate = order.feeRate == null ? NaN : Number(order.feeRate);
+      const feeExponent = order.feeExponent == null ? NaN : Number(order.feeExponent);
+      const perShareFee = immediate && Number.isFinite(feeRate) && Number.isFinite(feeExponent)
+        ? unitFee(fillPrice, feeRate, feeExponent) : 0;
+      const fillFee = Number((Number(order.remainingShares) * perShareFee).toFixed(5));
+      const shares = Number(order.remainingShares);
+      const cost = shares * fillPrice;
+      const totalCost = cost + fillFee;
+      const fillBudget = this.availableCash() + Number(order.reservedCash || 0);
+      if (!Number.isFinite(totalCost) || totalCost > fillBudget + 1e-8) {
+        order.status = 'CANCELLED_INSUFFICIENT_CASH';
+        order.cancelledAt = now;
+        order.cancelledShares = shares;
+        order.remainingShares = 0;
+        order.reservedCash = 0;
+        order.reason = 'Order cancelled because available paper cash could not cover the fill and applicable taker fee.';
+        changed = true;
+        continue;
+      }
+
+      const fill = { price: fillPrice, shares, fee: fillFee, at: now, source: immediate ? 'MARKETABLE_AT_ACTIVATION' : 'CONFIRMED_PRICE_CROSS' };
+      order.fills.push(fill);
+      order.filledShares = Number(order.filledShares || 0) + shares;
+      order.remainingShares = 0;
+      order.reservedCash = 0;
+      order.fees = Number(order.fees || 0) + fillFee;
+      order.status = 'FILLED';
+      order.averageFillPrice = fillPrice;
+      order.filledAt = now;
+      order.reason = immediate
+        ? `Limit was already marketable at activation; filled ${shares} shares at the observed $${fillPrice.toFixed(2)} token price.`
+        : `Price remained at/below the limit for ${FILL_CONFIRM_MS} ms; filled ${shares} shares at the observed $${fillPrice.toFixed(2)} token price.`;
+
+      account.cash -= totalCost;
+      const position = {
+        id: `buzzer-position-${market.start}-${order.side}-${order.rungId}-${this.orderSequence}`,
+        strategyId: STRATEGY.id,
+        timeframe: '5m',
+        marketId: String(market.id || market.slug),
+        marketSlug: market.slug,
+        title: market.title,
+        tokenId: String(market.tokens[order.side]),
+        side: order.side,
+        rungId: order.rungId,
+        orderId: order.id,
+        windowStart: Number(market.start),
+        windowEnd: Number(market.end),
+        shares,
+        initialShares: shares,
+        cost,
+        initialCost: cost,
+        entryPrice: fillPrice,
+        fees: fillFee,
+        entryFees: fillFee,
+        exitFees: 0,
+        feeRate: Number.isFinite(feeRate) ? feeRate : 0,
+        feeExponent: Number.isFinite(feeExponent) ? feeExponent : 1,
+        proceeds: 0,
+        sales: [],
+        fills: [fill],
+        openedAt: now,
+        mark: null,
+        status: 'OPEN',
+      };
+      account.positions.unshift(position);
+      const opposite = this.orders.find(candidate => activeOrder(candidate)
+        && candidate.strategyId === STRATEGY.id
+        && Number(candidate.windowStart) === Number(order.windowStart)
+        && candidate.side !== order.side
+        && candidate.rungId === order.rungId);
+      if (opposite) {
+        opposite.status = 'CANCELLED_BY_OPPOSITE_FILL';
+        opposite.cancelledAt = now;
+        opposite.cancelledShares = Number(opposite.remainingShares || 0);
+        opposite.remainingShares = 0;
+        opposite.reservedCash = 0;
+        opposite.reason = `Cancelled because the ${order.side} ${order.rungId} rung filled.`;
+      }
+      this.log(`${order.side} ${order.rungId} filled ${shares} shares at $${fillPrice.toFixed(2)}${fillFee ? ` plus $${fillFee.toFixed(4)} taker fee` : ' with no taker fee'}; matching opposite rung cancelled.`);
+      changed = true;
+    }
+    if (changed) {
+      const activeCount = this.orders.filter(order => activeOrder(order)
+        && Number(order.windowStart) === Number(market.start)
+        && order.strategyId === STRATEGY.id).length;
+      const filledCount = this.orders.filter(order => order.strategyId === STRATEGY.id
+        && Number(order.windowStart) === Number(market.start)
+        && Number(order.filledShares) > 0).length;
+      schedule.buzzer.status = activeCount ? 'ORDERS_RESTING' : 'LADDER_COMPLETE';
+      schedule.buzzer.activeRungs = activeCount;
+      schedule.buzzer.filledRungs = filledCount;
+      schedule.entryStatus = schedule.buzzer.status;
+      schedule.entryReason = schedule.buzzer.reason;
+      this.dirty = true;
+    }
   }
 
   evaluatePreOpenEntry(now = this.now()) {
@@ -848,35 +1237,26 @@ class BtcPrewindowLadderBot extends CalibratedBot {
     }
     const schedule = this.scheduleFor(market);
     if (now >= Number(market.end)) {
-      if (schedule.entryStatus === 'WAITING_FOR_CUTOFF'
-        || schedule.entryStatus === 'WAITING_FOR_FRESH_BOOK') {
-        schedule.entryStatus = 'MISSED_ENTRY_CUTOFF';
-      }
+      schedule.buzzer.status = 'WINDOW_ENDED';
+      schedule.buzzer.reason ||= 'This 5-minute window ended; filled positions settle at official resolution.';
       this.decide(record, 'WINDOW_ENDED',
-        'This window ended; open positions settle at official resolution.');
+        schedule.buzzer.reason);
       return;
     }
-    if (schedule.entryStatus === 'WAITING_FOR_CUTOFF'
-      || schedule.entryStatus === 'WAITING_FOR_FRESH_BOOK') {
-      schedule.entryStatus = 'MISSED_ENTRY_CUTOFF';
-      schedule.entryReason = 'The target market opened before a pre-open entry completed.';
-      this.dirty = true;
-    }
-
-    const position = this.accounts['5m'].positions
-      .find(item => Number(item.windowStart) === Number(market.start)
-        && item.strategyId === STRATEGY.id);
-    const side = schedule.incomingSignal?.side || schedule.entry?.side || null;
-    const action = position ? 'HOLD'
-      : schedule.entryStatus === 'FILLED' || schedule.entryStatus === 'PARTIAL' ? 'POSITION_OPEN'
-        : 'WAIT';
-    const reason = position
-      ? `Holding ${position.shares.toFixed(2)} ${position.side} shares to market resolution; no stop-loss is active.`
-      : schedule.entryReason || schedule.entryStatus.replaceAll('_', ' ').toLowerCase();
+    const positions = this.accounts['5m'].positions
+      .filter(item => Number(item.windowStart) === Number(market.start));
+    const activeOrders = this.orders.filter(order => activeOrder(order)
+      && Number(order.windowStart) === Number(market.start)
+      && order.strategyId === STRATEGY.id);
+    const action = positions.length ? 'POSITION_OPEN'
+      : activeOrders.length ? 'ORDERS_RESTING' : schedule.buzzer.status;
+    const reason = positions.length
+      ? `Holding ${positions.length} rung position(s) to market resolution.`
+      : schedule.buzzer.reason || schedule.buzzer.status.replaceAll('_', ' ').toLowerCase();
     this.decide(record, action, reason, {
-      side,
-      signalSource: schedule.incomingSignal?.source || null,
-      entryStatus: schedule.entryStatus,
+      entryStatus: schedule.buzzer.status,
+      activeRungs: activeOrders.length,
+      filledRungs: schedule.buzzer.filledRungs || 0,
       entry: schedule.entry,
     });
   }
@@ -926,12 +1306,12 @@ class BtcPrewindowLadderBot extends CalibratedBot {
       archivedOpen: previous?.positions?.length || 0,
       archivedOrders: savedLedger?.orders?.length || savedLedger?.snapshot?.orders?.length || 0,
       previousCash: previous?.cash ?? null,
-      reason: 'User requested a single 300-share pre-open entry with a 15-cent stop.',
+      reason: 'Initialized the buzzer ladder paper account because no saved BTC ledger was available.',
     };
     this.historyResetRequestId = requestId;
     this.strategyMigration = null;
     this.dirty = true;
-    this.log(`Archived the previous paper ledger and reset to $${STARTING_CAPITAL.toFixed(2)} with no positions, orders, or history.`);
+    this.log(`Initialized a fresh buzzer paper ledger at $${STARTING_CAPITAL.toFixed(2)}; no previous saved ledger was available.`);
   }
 
   restoreLedger(saved) {
@@ -952,7 +1332,7 @@ class BtcPrewindowLadderBot extends CalibratedBot {
     const ids = new Set();
     for (const position of [...account.positions, ...account.history]) {
       if (!position || ids.has(position.id)
-        || ![STRATEGY.id, PREVIOUS_STOP_STRATEGY_ID, PREVIOUS_STRATEGY_ID].includes(position.strategyId)
+        || ![STRATEGY.id, PREVIOUS_SINGLE_ENTRY_STRATEGY_ID, PREVIOUS_STOP_STRATEGY_ID, PREVIOUS_STRATEGY_ID].includes(position.strategyId)
         || !SIDES.includes(position.side)
         || !Number.isFinite(Number(position.cost))
         || !Number.isFinite(Number(position.shares))
@@ -990,10 +1370,13 @@ class BtcPrewindowLadderBot extends CalibratedBot {
       const legacyOrder = order.strategyId === PREVIOUS_STRATEGY_ID
         && LEGACY_RUNGS.some(rung => rung.id === order.rungId)
         && order.execution === 'POST_ONLY_MAKER';
-      const singleEntry = [STRATEGY.id, PREVIOUS_STOP_STRATEGY_ID].includes(order.strategyId)
+      const singleEntry = [PREVIOUS_SINGLE_ENTRY_STRATEGY_ID, PREVIOUS_STOP_STRATEGY_ID].includes(order.strategyId)
         && order.rungId === 'single-entry'
         && order.execution === 'TAKER_SWEEP';
-      if ((!legacyOrder && !singleEntry)
+      const buzzerOrder = order.strategyId === STRATEGY.id
+        && RUNGS.some(rung => rung.id === order.rungId)
+        && order.execution === 'POST_ONLY_MAKER';
+      if ((!legacyOrder && !singleEntry && !buzzerOrder)
         || !SIDES.includes(order.side)
         || (order.limitPrice != null && !Number.isFinite(Number(order.limitPrice)))
         || !Number.isFinite(Number(order.requestedShares))
@@ -1069,6 +1452,81 @@ class BtcPrewindowLadderBot extends CalibratedBot {
     };
     this.dirty = true;
     this.log(`Strategy changed to the single-entry model; preserved ${account.positions.length} open and ${account.history.length} resolved records, cancelled ${cancelledOrders} resting ladder orders.`);
+  }
+
+  migratePreviousSingleEntryLedger(saved) {
+    const ledger = saved?.snapshot || saved;
+    const account = ledger?.accounts?.['5m'];
+    if (ledger?.strategyId !== PREVIOUS_SINGLE_ENTRY_STRATEGY_ID
+      || ledger?.historyResetRequestId !== PREVIOUS_SINGLE_ENTRY_RESET_REQUEST_ID
+      || Number(account?.initialCapital) !== STARTING_CAPITAL
+      || !Number.isFinite(Number(account?.cash))
+      || !Array.isArray(account?.positions)
+      || !Array.isArray(account?.history)
+      || !Array.isArray(account?.equityCurve)) {
+      throw new Error('Cannot safely migrate the prior single-entry paper ledger.');
+    }
+    this.accounts = ledger.accounts;
+    this.events = Array.isArray(ledger.events) ? ledger.events : [];
+    this.orders = Array.isArray(ledger.orders) ? ledger.orders : [];
+    this.windowSchedules = ledger.windowSchedules && typeof ledger.windowSchedules === 'object'
+      ? ledger.windowSchedules : {};
+    this.windowSignals = ledger.windowSignals && typeof ledger.windowSignals === 'object'
+      ? ledger.windowSignals : {};
+    this.previousPreWindowSide = ['UP', 'DOWN'].includes(ledger.previousPreWindowSide)
+      ? ledger.previousPreWindowSide : null;
+    this.orderSequence = Number(ledger.orderSequence) || 0;
+    this.tradeSequence = Number(ledger.tradeSequence) || 0;
+    this.seenTradeIds = new Set(Array.isArray(ledger.seenTradeIds) ? ledger.seenTradeIds : []);
+    this.lastTradePrices = ledger.lastTradePrices || { UP: null, DOWN: null };
+    this.ledgerReset = ledger.ledgerReset || null;
+    this.historyResetRequestId = RESET_REQUEST_ID;
+
+    for (const position of account.positions) {
+      position.strategyId = STRATEGY.id;
+      delete position.stopLossBid;
+      delete position.stopTriggeredAt;
+      delete position.lastStopBookAt;
+      delete position.stopDepth;
+    }
+    let cancelledOrders = 0;
+    for (const order of this.orders) {
+      if (!activeOrder(order)) continue;
+      order.status = 'CANCELLED_BY_STRATEGY_CHANGE';
+      order.cancelledAt = this.now();
+      order.cancelledShares = Number(order.remainingShares || 0);
+      order.remainingShares = 0;
+      order.reservedCash = 0;
+      order.reason = 'Unfilled prior-strategy order cancelled when the buzzer strategy replaced the single-entry strategy.';
+      cancelledOrders += 1;
+    }
+    for (const schedule of Object.values(this.windowSchedules)) {
+      schedule.buzzer ||= {
+        status: 'WAITING_FOR_280_SECOND_MEASUREMENT',
+        loading: false,
+        dataReady: false,
+        statsAttemptAt: null,
+        spotReference: null,
+        metrics: null,
+        activatedAt: null,
+        reason: null,
+      };
+      if (account.positions.some(position => Number(position.windowStart) === Number(schedule.windowStart))) {
+        schedule.buzzer.status = 'PRIOR_STRATEGY_POSITION_OPEN';
+        schedule.buzzer.reason = 'This window already contains a position carried over from the prior strategy.';
+      }
+    }
+    this.strategyMigration = {
+      fromStrategyId: PREVIOUS_SINGLE_ENTRY_STRATEGY_ID,
+      toStrategyId: STRATEGY.id,
+      at: this.now(),
+      cancelledRestingOrders: cancelledOrders,
+      preservedOpenPositions: account.positions.length,
+      preservedClosedTrades: account.history.length,
+      historyReset: false,
+    };
+    this.dirty = true;
+    this.log(`Buzzer strategy activated; preserved ${account.positions.length} open positions and ${account.history.length} closed records without resetting the ledger.`);
   }
 
   migrateStopLossRemovalLedger(saved) {
@@ -1167,6 +1625,7 @@ class BtcPrewindowLadderBot extends CalibratedBot {
     const schedule = market ? this.windowSchedules[String(market.start)] || this.scheduleFor(market) : null;
     const account = state.accounts['5m'];
     const activeOrders = this.orders.filter(activeOrder);
+    const btcSpot = this.spotSnapshot(state.now);
     const quoteSnapshot = Object.fromEntries(SIDES.map(side => {
       const q = record.quotes[side];
       const isFresh = this.fresh(q, market, side, state.now, 5000);
@@ -1219,11 +1678,19 @@ class BtcPrewindowLadderBot extends CalibratedBot {
       end: market?.end ?? null,
       secondsRemaining: market ? Math.max(0, Math.ceil((Number(market.end) - state.now) / 1000)) : null,
       incomingSignal: schedule?.incomingSignal || null,
-      ordersStatus: schedule?.entryStatus || 'WAITING_FOR_MARKET',
-      selectedSide: schedule?.selectedSide || schedule?.incomingSignal?.side || null,
-      entryStatus: schedule?.entryStatus || 'WAITING_FOR_MARKET',
+      ordersStatus: schedule?.buzzer?.status || 'WAITING_FOR_MARKET',
+      selectedSide: null,
+      entryStatus: schedule?.buzzer?.status || 'WAITING_FOR_MARKET',
       entry: schedule?.entry || null,
-      entryReason: schedule?.entryReason || null,
+      entryReason: schedule?.buzzer?.reason || null,
+      buzzer: schedule?.buzzer ? {
+        ...schedule.buzzer,
+        remainingMs: market ? Math.max(0, Number(market.end) - state.now) : null,
+        measureWindowStart: market ? Number(market.start) : null,
+        measureWindowEnd: market ? Number(market.start) + MEASURE_WINDOW_MS : null,
+        entryWindowStart: market ? Number(market.end) - ENTRY_WINDOW_MS : null,
+        btcSpot,
+      } : null,
       orders: this.orders.filter(order => Number(order.windowStart) === Number(market?.start)),
       quotes: quoteSnapshot,
       lastCompletedPreWindow: completedPreWindow,
@@ -1285,9 +1752,10 @@ class BtcPrewindowLadderBot extends CalibratedBot {
         reservedCash: this.reservedCash(),
         availableCash: this.availableCash(),
         noFees: false,
-        feeModel: 'Polymarket variable taker fees',
+        feeModel: 'Variable taker fee on marketable activation fills; no taker fee assumed for resting fills.',
       },
       marketStream: this.marketStreamStatus,
+      btcSpot,
       lastTradePrices: this.lastTradePrices,
       previousPreWindowSide: this.previousPreWindowSide,
       ledgerReset: this.ledgerReset,
@@ -1307,6 +1775,8 @@ BtcPrewindowLadderBot.STARTING_CAPITAL = STARTING_CAPITAL;
 BtcPrewindowLadderBot.RESET_REQUEST_ID = RESET_REQUEST_ID;
 BtcPrewindowLadderBot.PREVIOUS_STRATEGY_ID = PREVIOUS_STRATEGY_ID;
 BtcPrewindowLadderBot.PREVIOUS_RESET_REQUEST_ID = PREVIOUS_RESET_REQUEST_ID;
+BtcPrewindowLadderBot.PREVIOUS_SINGLE_ENTRY_STRATEGY_ID = PREVIOUS_SINGLE_ENTRY_STRATEGY_ID;
+BtcPrewindowLadderBot.PREVIOUS_SINGLE_ENTRY_RESET_REQUEST_ID = PREVIOUS_SINGLE_ENTRY_RESET_REQUEST_ID;
 BtcPrewindowLadderBot.PREVIOUS_STOP_STRATEGY_ID = PREVIOUS_STOP_STRATEGY_ID;
 BtcPrewindowLadderBot.PREVIOUS_STOP_RESET_REQUEST_ID = PREVIOUS_STOP_RESET_REQUEST_ID;
 BtcPrewindowLadderBot.WINDOW_MS = WINDOW_MS;

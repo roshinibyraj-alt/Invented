@@ -43,7 +43,7 @@ function renderDashboard(state) {
   return new Promise(resolve => setImmediate(() => resolve(elements)));
 }
 
-test('dashboard distinguishes current prices and shows upcoming single-entry state', async () => {
+test('dashboard shows current BTC gates, market prices, and rung execution details', async () => {
   const elements = await renderDashboard({
     now: 4000,
     mode: 'PAPER',
@@ -57,85 +57,60 @@ test('dashboard distinguishes current prices and shows upcoming single-entry sta
     events: [],
     marketStream: { status: 'CONNECTED' },
     orderSummary: { active: 3 },
+    btcSpot: { status: 'LIVE', price: 100005, at: 3995, ageMs: 5 },
     persistence: { enabled: true, error: null },
     currentWindow: {
       title: 'BTC Up or Down',
       secondsRemaining: 120,
-      incomingSignal: { side: 'UP', source: 'THRESHOLD_CROSS' },
-      decision: { reason: 'UP selected; waiting for the final-second entry.' },
+      entryStatus: 'ORDERS_RESTING',
+      buzzer: {
+        status: 'ORDERS_RESTING',
+        reason: 'Quiet-market condition qualified; six limit rungs are active.',
+        activatedAt: 3000,
+        referenceDistanceUsd: 5,
+        spotReference: { price: 100000 },
+        metrics: {
+          measured: { range: 4, volume: 10 },
+          rangeThreshold: 20,
+          volumeThreshold: 50,
+        },
+      },
       quotes: {
         UP: { bestBid: 0.54, bestAsk: 0.56, lastTrade: { price: 0.55, at: 3500 } },
         DOWN: { bestBid: 0.43, bestAsk: 0.45, lastTrade: { price: 0.44, at: 3600 } },
       },
-      orders: [],
-      upcomingMarket: {
-        title: 'BTC Up or Down · upcoming',
-        slug: 'btc-updown-5m-20000',
-        start: 5000,
-        end: 305000,
-        secondsUntilStart: 1,
-        entryStatus: 'WAITING_FOR_CUTOFF',
-        leadIn: {
-          startAt: -295000,
-          endAt: 5000,
-          status: 'TRACKING_UPCOMING_PRICES',
-          tradeCount: 18,
-          latestTradePrice: {
-            UP: { price: 0.64, at: 3000 },
-            DOWN: { price: 0.34, at: 3500 },
-          },
-          maximumTradePrice: {
-            UP: { price: 0.66, at: 3100 },
-            DOWN: { price: 0.45, at: 3200 },
-          },
-          latestQuote: {
-            UP: { bestBid: 0.63, bestAsk: 0.65, midpoint: 0.64, at: 3500 },
-            DOWN: { bestBid: 0.33, bestAsk: 0.35, midpoint: 0.34, at: 3600 },
-          },
-        },
-        preWindow: {
-          startAt: -5000,
-          endAt: 5000,
-          status: 'WAITING_FOR_PRESTART_10_SECONDS',
-          tradeCount: 0,
-          signalForThisWindow: { side: 'DOWN', source: 'THRESHOLD_CROSS', coverage: 'COMPLETE' },
-          latestTradePrice: {
-            UP: { price: 0.58, at: 3000 },
-            DOWN: { price: 0.54, at: 3200 },
-          },
-          maximumTradePrice: {
-            UP: { price: 0.59, at: 3100 },
-            DOWN: { price: 0.54, at: 3150 },
-          },
-        },
-      },
+      orders: [{
+        id: 'up-030', side: 'UP', rungId: 'rung-030', status: 'FILLED',
+        requestedShares: 200, filledShares: 200, limitPrice: 0.3,
+        averageFillPrice: 0.1, fees: 0.9, reason: 'Filled at the activation price.',
+      }],
     },
   });
   assert.equal(elements.get('upLast').textContent, '$0.55');
   assert.equal(elements.get('downLast').textContent, '$0.44');
-  assert.equal(elements.get('upcomingUpLast').textContent, '$0.63 / $0.65');
-  assert.equal(elements.get('upcomingUpHigh').textContent, '$0.66');
-  assert.match(elements.get('upcomingUpLastAt').textContent, /^\$0\.64 · /);
-  assert.equal(elements.get('upcomingDownLast').textContent, '$0.33 / $0.35');
-  assert.equal(elements.get('upcomingDownHigh').textContent, '$0.45');
-  assert.match(elements.get('upcomingTitle').textContent, /upcoming/i);
-  assert.match(elements.get('upcomingStatus').textContent, /TRACKING UPCOMING PRICES/);
-  assert.match(elements.get('upcomingRange').textContent, /Live price lead-in/);
-  assert.match(elements.get('upcomingRange').textContent, /Signal interval/);
-  assert.match(elements.get('upcomingSignal').textContent, /same market: DOWN/);
+  assert.match(elements.get('gateStatus').textContent, /ORDERS RESTING/);
+  assert.equal(elements.get('btcSpot').textContent, '$100,005.00');
+  assert.equal(elements.get('beatPrice').textContent, '$100,000.00');
+  assert.equal(elements.get('btcRange').textContent, '$4.00');
+  assert.equal(elements.get('btcVolume').textContent, '10.0000 BTC');
+  assert.match(elements.get('referenceGap').textContent, /within the \$10 gate/);
+  assert.match(elements.get('orders').innerHTML, /Limit \$0\.30 · fill \$0\.10/);
+  assert.match(elements.get('orders').innerHTML, /fees \$0\.90/);
   assert.equal(elements.get('modeText').textContent, 'PAPER · RUNNING');
 });
 
-test('dashboard is mobile-first and documents taker entry held to resolution', () => {
+test('dashboard is mobile-first and documents the quiet-market ladder and paper-fill assumptions', () => {
   assert.match(html, /name="viewport"/);
   assert.match(html, /<meta name="theme-color"/);
-  assert.match(html, /live best bid\/ask quotes plus last trades from the upcoming market throughout the preceding 5-minute window/i);
-  assert.match(html, /final second before this market opens/i);
-  assert.match(html, /sweeps asks for up to <b>300 shares<\/b>/i);
-  assert.match(html, /holds filled shares through market resolution/i);
-  assert.match(html, /No stop-loss or take-profit is used/i);
-  assert.doesNotMatch(html, /best bid reaches <b>\$0\.15<\/b> or lower/i);
+  assert.match(html, /first 280 seconds/i);
+  assert.match(html, /final 20 seconds/i);
+  assert.match(html, /prior 20-window 25th percentiles/i);
+  assert.match(html, /within \$10 of the official opening reference/i);
+  assert.match(html, /\$0\.30, \$0\.20, and \$0\.10/i);
+  assert.match(html, /200 shares per rung/i);
+  assert.match(html, /A fill cancels only the opposite rung at the same price/i);
+  assert.match(html, /hold/i);
   assert.match(html, /taker fees/i);
-  assert.match(html, /Single entry and exits/i);
+  assert.match(html, /queue position/);
   assert.match(html, /last-trade price/i);
 });

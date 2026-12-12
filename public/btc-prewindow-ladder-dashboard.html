@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#09111e">
-  <title>BTC Pre-window Paper Bot</title>
+  <title>BTC Buzzer Paper Bot</title>
   <style>
     :root{color-scheme:dark;--bg:#09111e;--panel:#101c2d;--panel2:#0c1726;--line:#26364a;--text:#eef4fc;--muted:#93a4b9;--cyan:#52d3e8;--green:#54ddb3;--red:#ff7588;--amber:#ffc766;--violet:#b69cff}
     *{box-sizing:border-box}
@@ -62,8 +62,8 @@
 <main>
   <header>
     <div>
-      <h1>BTC 5-minute pre-window bot</h1>
-      <p class="sub">PAPER ONLY · 300-share pre-open taker entry · held to resolution</p>
+      <h1>BTC 5-minute buzzer bot</h1>
+      <p class="sub">PAPER ONLY · $0.30 / $0.20 / $0.10 limit ladder · 200 shares per rung</p>
     </div>
     <div id="mode" class="pill"><span class="dot"></span><span id="modeText">CONNECTING</span></div>
   </header>
@@ -81,10 +81,17 @@
       <div id="countdown" class="countdown">—</div>
     </div>
     <div class="signalbox">
-      <div><div class="label">Signal for this window</div><div id="signal" class="signal amber">WAITING</div></div>
-      <div id="signalSource" class="tag">No signal yet</div>
+      <div><div class="label">Buzzer gate</div><div id="gateStatus" class="signal amber">WAITING</div></div>
+      <div id="gateClock" class="tag">First 280 seconds</div>
     </div>
-    <div id="windowStatus" class="notice">Waiting for Polymarket market data.</div>
+    <div id="windowStatus" class="notice">Waiting for BTC and Polymarket market data.</div>
+    <div class="grid" style="margin-top:10px" aria-label="Buzzer measurements">
+      <div class="metric"><div class="label">BTCUSDT spot</div><div id="btcSpot" class="smallvalue">—</div><div id="spotAge" class="fineprint">Waiting for Binance</div></div>
+      <div class="metric"><div class="label">Official opening reference</div><div id="beatPrice" class="smallvalue">—</div><div class="fineprint">Chainlink market reference</div></div>
+      <div class="metric"><div class="label">First 280s BTC range</div><div id="btcRange" class="smallvalue">—</div><div id="rangeGate" class="fineprint">25th-percentile gate</div></div>
+      <div class="metric"><div class="label">First 280s BTC volume</div><div id="btcVolume" class="smallvalue">—</div><div id="volumeGate" class="fineprint">25th-percentile gate</div></div>
+    </div>
+    <div id="referenceGap" class="notice">Waiting for spot/reference alignment.</div>
     <div class="pricegrid" aria-label="Current market prices">
       <article class="pricecard">
         <div class="pricehead"><span class="side green">UP</span><span class="tag">Current CLOB</span></div>
@@ -106,43 +113,15 @@
   </section>
 
   <section class="card">
-    <div class="sectionhead">
-      <div><div class="label">Upcoming market · live lead-in prices</div><h2 id="upcomingTitle" style="margin:4px 0 0">Loading next market…</h2></div>
-      <div id="upcomingStatus" class="tag">Waiting</div>
-    </div>
-    <div class="notice">UP and DOWN show live best bid/ask quotes plus last trades from the upcoming market throughout the preceding 5-minute window. At the final second before this market opens, the bot freezes the signal from that market’s final 10 seconds: a last trade strictly above <b>$0.55</b> selects the side that crossed last; otherwise it reverses the previous valid signal. It sweeps asks for up to <b>300 shares</b>, applies taker fees, and holds filled shares through market resolution. No stop-loss or take-profit is used.</div>
-    <div id="upcomingRange" class="fineprint" style="margin-top:10px">Waiting for the upcoming market and its lead-in price stream.</div>
-    <div class="pricegrid">
-      <article class="pricecard">
-        <div class="pricehead"><span class="side green">UP · upcoming market</span><span class="tag">Live lead-in</span></div>
-        <div class="label">Live best bid / ask</div><div id="upcomingUpLast" class="lastprice">—</div>
-        <div class="pricefacts">
-          <div><div class="label">Highest last trade in lead-in</div><div id="upcomingUpHigh" class="smallvalue">—</div></div>
-          <div><div class="label">Latest last trade</div><div id="upcomingUpLastAt" class="smallvalue">—</div></div>
-        </div>
-      </article>
-      <article class="pricecard">
-        <div class="pricehead"><span class="side violet">DOWN · upcoming market</span><span class="tag">Live lead-in</span></div>
-        <div class="label">Live best bid / ask</div><div id="upcomingDownLast" class="lastprice">—</div>
-        <div class="pricefacts">
-          <div><div class="label">Highest last trade in lead-in</div><div id="upcomingDownHigh" class="smallvalue">—</div></div>
-          <div><div class="label">Latest last trade</div><div id="upcomingDownLastAt" class="smallvalue">—</div></div>
-        </div>
-      </article>
-    </div>
-    <p id="upcomingSignal" class="notice">Signal pending until the final-second entry cutoff.</p>
-  </section>
-
-  <section class="card">
-    <div class="sectionhead"><div><div class="label">Orders in this window</div><h2 style="margin:4px 0 0">Single entry and exits</h2></div><div id="orderCount" class="tag">0 active</div></div>
-    <div class="notice">Legacy ladder orders are cancelled; completed fills remain in history. New entries are one taker sweep of up to 300 shares in the final second before the upcoming market opens. Filled shares are held to resolution; no stop-loss or take-profit is active.</div>
+    <div class="sectionhead"><div><div class="label">Orders in this window</div><h2 style="margin:4px 0 0">Buzzer limit ladder</h2></div><div id="orderCount" class="tag">0 active</div></div>
+    <div class="notice">During the final 20 seconds, the bot can place six 200-share limits: UP and DOWN at $0.30, $0.20, and $0.10. It checks first-280-second BTC range and volume against the prior 20-window 25th percentiles, and requires spot within $10 of the official opening reference. A fill cancels only the opposite rung at the same price. Filled positions settle at resolution.</div>
     <div id="orders" class="rows"><div class="empty">No entry order yet.</div></div>
   </section>
 
   <section class="card">
     <div class="sectionhead"><div><div class="label">Paper performance</div><h2 style="margin:4px 0 0">Equity history</h2></div><div id="closedCount" class="tag">0 settled</div></div>
     <div class="chartwrap"><canvas id="equityChart" aria-label="Paper equity chart"></canvas></div>
-    <div class="fineprint">The paper ledger starts at $5,000. Entry and stop-sale fees use the target market’s taker fee schedule.</div>
+    <div class="fineprint">The paper ledger starts at $5,000. Marketable-at-activation fills use variable taker fees; resting fills have no taker fee. Rebates are not assumed. The price-touch simulation does not validate book depth or queue position.</div>
   </section>
 
   <section class="card">
@@ -181,11 +160,6 @@
     values.forEach((v,i)=>{const x=pad+(w-2*pad)*i/(values.length-1),y=h-pad-(v-min)/(max-min)*(h-2*pad);i?ctx.lineTo(x,y):ctx.moveTo(x,y)});
     ctx.stroke();ctx.fillStyle='#93a4b9';ctx.font='10px system-ui';ctx.fillText(money(max),pad,12);ctx.fillText(money(min),pad,h-3);
   }
-  function renderPrestartSide(prefix,quote,last,high){
-    setText(prefix+'Last',quote?`${price(quote.bestBid)} / ${price(quote.bestAsk)}`:'—');
-    setText(prefix+'High',price(high?.price));
-    setText(prefix+'LastAt',last?.at?`${price(last.price)} · ${clock(last.at)}`:'—');
-  }
   function render(state){
     const account=state.accounts?.['5m']||state.account||{},win=state.currentWindow||{};
     const status=String(state.status||'UNKNOWN').toUpperCase(),mode=$('mode');
@@ -193,11 +167,12 @@
     setText('modeText',state.mode==='PAPER'?`PAPER · ${status}`:status);
     setText('marketTitle',win.title||'Waiting for a BTC 5-minute market');
     setText('countdown',win.secondsRemaining==null?'—':`${win.secondsRemaining}s`);
-    const signal=win.incomingSignal?.side||'WAITING';
-    setText('signal',signal);$('signal').className=`signal ${sideClass(signal)}`;
-    setText('signalSource',win.incomingSignal?.source?.replaceAll('_',' ')||'No signal yet');
-    setText('windowStatus',win.decision?.reason||win.status||'Waiting for market data.');
-    $('windowStatus').className=`notice ${win.incomingSignal?.side?'good':'warn'}`;
+    const buzzer=win.buzzer||{},metrics=buzzer.metrics||{},measured=metrics.measured||{};
+    const gateStatus=String(buzzer.status||win.entryStatus||'WAITING').replaceAll('_',' ');
+    setText('gateStatus',gateStatus);$('gateStatus').className=`signal ${/ORDERS RESTING|LADDER COMPLETE/.test(gateStatus)?'green':/UNAVAILABLE|ERROR/.test(gateStatus)?'red':'amber'}`;
+    setText('gateClock',win.secondsRemaining==null?'Waiting for market':`${win.secondsRemaining}s left · trigger last 20s`);
+    setText('windowStatus',buzzer.reason||win.decision?.reason||win.status||'Waiting for market data.');
+    $('windowStatus').className=`notice ${buzzer.activatedAt?'good':buzzer.status==='METRIC_DATA_UNAVAILABLE'?'warn':''}`;
     setText('equity',money(account.equity));setText('cash',money(account.cash));
     setText('reserved',money(account.reservedCash??state.orderSummary?.reservedCash));
     setText('realized',money(account.realizedPnl));
@@ -206,32 +181,26 @@
     setText('downLast',price(win.quotes?.DOWN?.lastTrade?.price));
     setText('upBid',price(win.quotes?.UP?.bestBid));setText('upAsk',price(win.quotes?.UP?.bestAsk));
     setText('downBid',price(win.quotes?.DOWN?.bestBid));setText('downAsk',price(win.quotes?.DOWN?.bestAsk));
-    const upcoming=win.upcomingMarket;
-    const leadIn=upcoming?.leadIn||{};
-    const upcomingPre=upcoming?.preWindow||{};
-    setText('upcomingTitle',upcoming?.title||'Next market not listed yet');
-    setText('upcomingStatus',leadIn.status?.replaceAll('_',' ')||'WAITING');
-    if(upcoming){
-      renderPrestartSide('upcomingUp',leadIn.latestQuote?.UP,leadIn.latestTradePrice?.UP,leadIn.maximumTradePrice?.UP);
-      renderPrestartSide('upcomingDown',leadIn.latestQuote?.DOWN,leadIn.latestTradePrice?.DOWN,leadIn.maximumTradePrice?.DOWN);
-      setText('upcomingRange',`Live price lead-in: ${clock(leadIn.startAt)}–${clock(leadIn.endAt)} local · ${Number(leadIn.tradeCount||0)} trade(s). Signal interval: ${clock(upcomingPre.startAt)}–${clock(upcomingPre.endAt)} · market starts in ${upcoming.secondsUntilStart}s.`);
-      const selected=upcomingPre.signalForThisWindow;
-      setText('upcomingSignal',selected?.side
-        ? `Signal for this same market: ${selected.side} · ${selected.source.replaceAll('_',' ')} · ${selected.coverage||'complete'}. Entry: ${String(upcoming.entryStatus||'WAITING_FOR_CUTOFF').replaceAll('_',' ')} · up to 300 shares.`
-        : selected?.coverage==='INCOMPLETE'
-          ? 'No order: this market’s full pre-start interval was not captured.'
-          : 'Signal pending until the upcoming market’s final 10 seconds; earlier price updates do not trigger it.');
-    }else{
-      renderPrestartSide('upcomingUp',null,null,null);
-      renderPrestartSide('upcomingDown',null,null,null);
-      setText('upcomingRange','Waiting for the next market listing.');
-      setText('upcomingSignal','No signal selected yet; the upcoming market is not available.');
-    }
+    const spot=state.btcSpot||buzzer.btcSpot||{};
+    const reference=Number(buzzer.spotReference?.price);
+    const gap=Number(buzzer.referenceDistanceUsd);
+    setText('btcSpot',spot.price==null?'—':money(spot.price));
+    setText('spotAge',spot.ageMs==null?'No current BTC spot':`${spot.status||'—'} · ${Math.max(0,Math.floor(spot.ageMs/1000))}s old · Binance proxy`);
+    setText('beatPrice',Number.isFinite(reference)?money(reference):'—');
+    setText('btcRange',Number.isFinite(Number(measured.range))?money(measured.range):'—');
+    setText('rangeGate',Number.isFinite(Number(metrics.rangeThreshold))?`Need < ${money(metrics.rangeThreshold)} · previous 20 windows`:'25th-percentile gate · loading');
+    setText('btcVolume',Number.isFinite(Number(measured.volume))?`${Number(measured.volume).toFixed(4)} BTC`:'—');
+    setText('volumeGate',Number.isFinite(Number(metrics.volumeThreshold))?`Need < ${Number(metrics.volumeThreshold).toFixed(4)} BTC · prior 20`:'25th-percentile gate · loading');
+    setText('referenceGap',Number.isFinite(gap)
+      ? `BTC spot is ${money(Math.abs(gap))} ${gap<0?'below':'above'} the official opening reference${Math.abs(gap)<=10?' · within the $10 gate':' · outside the $10 gate'}.`
+      : 'Waiting for fresh BTC spot and the official opening reference.');
+    $('referenceGap').className=`notice ${Number.isFinite(gap)&&Math.abs(gap)<=10?'good':'warn'}`;
     const orders=win.orders||[];
     setText('orderCount',`${orders.filter(o=>['RESTING','PARTIAL'].includes(o.status)).length} active`);
     $('orders').innerHTML=orders.length?orders.map(o=>{
       const statusClass=o.status==='FILLED'?'green':o.status==='PARTIAL'?'amber':o.status==='RESTING'?'cyan':'muted';
-      return `<div class="row"><div class="rowmain"><b class="${sideClass(o.side)}">${esc(o.side)} · ${esc(o.rungId)} · ${Number(o.requestedShares)} shares</b><small>Filled ${Number(o.filledShares||0).toFixed(2)} / ${Number(o.requestedShares)} · ${esc(o.reason||'')}</small></div><div class="right"><span class="orderstate ${statusClass}">${esc(o.status.replaceAll('_',' '))}</span><small>Avg ${price(o.limitPrice)} · fees ${money(o.fees||0)}</small></div></div>`;
+      const fillPrice=o.averageFillPrice??o.fills?.[0]?.price;
+      return `<div class="row"><div class="rowmain"><b class="${sideClass(o.side)}">${esc(o.side)} · ${esc(o.rungId)} · ${Number(o.requestedShares)} shares</b><small>Filled ${Number(o.filledShares||0).toFixed(2)} / ${Number(o.requestedShares)} · ${esc(o.reason||'')}</small></div><div class="right"><span class="orderstate ${statusClass}">${esc(o.status.replaceAll('_',' '))}</span><small>Limit ${price(o.limitPrice)} · fill ${price(fillPrice)} · fees ${money(o.fees||0)}</small></div></div>`;
     }).join(''):'<div class="empty">No ladder orders in this window.</div>';
     setText('closedCount',`${Number(account.totalClosed||0)} settled`);
     setText('positionCount',`${(account.positions||[]).length} open`);
@@ -243,7 +212,7 @@
       const pnl=Number(p.pnl||0);
       return `<div class="row"><div class="rowmain"><b class="${sideClass(p.side)}">${esc(p.side)} · ${esc(p.rungId||'single entry')} · ${esc(p.status||'RESOLVED')}</b><small>${Number(p.initialShares||p.shares||0).toFixed(2)} shares · entry ${price(p.entryPrice)} · winner ${esc(p.winner||'—')} · ${clock(p.closedAt)}</small></div><div class="right ${pnl>=0?'green':'red'}">${money(pnl)}</div></div>`;
     }).join(''):'<div class="empty">No resolved trades yet.</div>';
-    const stream=state.marketStream||{};setText('streamStatus',stream.status||'WAITING');
+    const stream=state.marketStream||{};setText('streamStatus',`${spot.status||'BTC WAITING'} · CLOB ${stream.status||'WAITING'}`);
     setText('systemNotice',`${state.strategy?.warning||'Paper mode only.'} ${state.persistence?.error?`Ledger error: ${state.persistence.error}`:'Ledger persistence active.'}`);
     const events=(state.events||[]).slice(0,8);
     $('events').innerHTML=events.length?events.map(e=>`<div class="row"><div class="rowmain"><b>${esc(e.message||e.type||'Event')}</b><small>${clock(e.at)}</small></div></div>`).join(''):'<div class="empty">No recent events.</div>';

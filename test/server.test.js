@@ -117,7 +117,7 @@ test('history export requires a bearer token and returns paginated no-cache data
   assert.deepEqual(calls, [{ offset: 100, limit: 10 }]);
 });
 
-test('root and paired routes serve the pre-open single-entry dashboard', async t => {
+test('root and paired routes serve the buzzer ladder dashboard', async t => {
   const server = startServer({ snapshot: () => ({}) }, 0);
   await new Promise(resolve => server.once('listening', resolve));
   t.after(() => new Promise(resolve => server.close(resolve)));
@@ -127,22 +127,24 @@ test('root and paired routes serve the pre-open single-entry dashboard', async t
   const paired = await (await fetch(`${base}/paired`)).text();
   assert.equal(response.status, 200);
   assert.equal(html, paired);
-  assert.match(html, /BTC 5-minute pre-window bot/i);
-  assert.match(html, /upcoming market · live lead-in prices/i);
-  assert.match(html, /\$0\.55/);
-  assert.match(html, /sweeps asks for up to <b>300 shares<\/b>/i);
-  assert.match(html, /live best bid \/ ask/i);
-  assert.match(html, /live best bid\/ask quotes plus last trades from the upcoming market throughout the preceding 5-minute window/i);
-  assert.match(html, /Filled shares are held to resolution/i);
+  assert.match(html, /BTC 5-minute buzzer bot/i);
+  assert.match(html, /Buzzer limit ladder/i);
+  assert.match(html, /final 20 seconds/i);
+  assert.match(html, /\$0\.30, \$0\.20, and \$0\.10/i);
+  assert.match(html, /200 shares per rung/i);
+  assert.match(html, /Best bid/i);
+  assert.match(html, /Best ask/i);
+  assert.match(html, /official opening reference/i);
+  assert.match(html, /Filled positions settle at resolution/i);
   assert.match(html, /PAPER ONLY/i);
   assert.doesNotMatch(html, /Two-Stop Shadow Gate|recovery flip|0\.70–0\.73|1m Pattern/i);
   assert.match(html, /color-scheme:\s*dark/i);
   assert.match(html, /viewport/);
   assert.match(html, /paper only/i);
   assert.doesNotMatch(html, /Shadow test|SHADOW ONLY|shadowCutoffComparison|triggerPriceShadow/i);
-  assert.match(html, /upcomingUpLast/);
-  assert.match(html, /upcomingDownLast/);
-  assert.ok(html.indexOf('Upcoming market · live lead-in prices') < html.indexOf('Single entry and exits'));
+  assert.match(html, /btcSpot/);
+  assert.match(html, /beatPrice/);
+  assert.ok(html.indexOf('Current BTC market') < html.indexOf('Orders in this window'));
 });
 
 test('unknown dashboard paths still return 404', async t => {
