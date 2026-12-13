@@ -1,16 +1,16 @@
-# BTC 5-minute all-day candle-color paper bot
+# BTC 5-minute reverse candle-color paper bot
 
 The service runs a paper-only BTC 5-minute strategy. It does not sign or submit live Polymarket orders.
 
 ## Active strategy
 
 - The same rules run every day; there is no separate weekend mode or weekday time window.
-- At the start of each 5-minute window, immediately buy 200 shares in the direction of the previous closed 5-minute candle: green means UP and red means DOWN.
-- On minutes 2–4, keep the inverse 1-minute rule: green buys DOWN and red buys UP. Size those entries at 200 shares on the side matching the previous 5-minute candle, and 100 shares on the other side. A 1-minute doji inherits the previous effective 1-minute color.
+- At the start of each 5-minute window, immediately buy 200 shares opposite the previous closed 5-minute candle: green means DOWN and red means UP.
+- On minutes 2–4, reverse the previous 1-minute mapping: green buys UP and red buys DOWN. Size those entries at 200 shares on the side matching the previous 5-minute candle, and 100 shares on the other side. A 1-minute doji inherits the previous effective 1-minute color.
 - Minutes 2–4 require the selected side's best ask to be at or below $0.50. If it is higher at signal time, wait up to 60 seconds for it to fall to $0.50 or lower; skip that stage if it does not.
 - All entries use fresh visible ask depth, available paper cash, and the market's variable taker fees. Minute 1 has no $0.50 price gate.
 - Open shares have no take-profit or stop-loss and settle using the official market outcome.
-- The prior ledger is archived, then this requested strategy starts with a fresh **$5,000** paper account.
+- The previous ledger is archived, then this reverse strategy starts with a fresh **$5,000** paper account.
 
 The mobile-first dashboard shows the previous 5-minute candle, all five 1-minute candles, the immediate minute-1 entry and gated minute-2–4 entries, positions, history, and an equity chart.
 

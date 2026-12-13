@@ -198,7 +198,7 @@ test('history export requires a bearer token and returns paginated no-cache data
   assert.deepEqual(calls, [{ offset: 100, limit: 10 }]);
 });
 
-test('root and paired routes serve the all-day prior-5m and gated 1m dashboard', async t => {
+test('root and paired routes serve the all-day reversed-candle dashboard', async t => {
   const server = startServer({ snapshot: () => ({}) }, 0);
   await new Promise(resolve => server.once('listening', resolve));
   t.after(() => new Promise(resolve => server.close(resolve)));
@@ -211,12 +211,12 @@ test('root and paired routes serve the all-day prior-5m and gated 1m dashboard',
   assert.match(html, /BTC 5-minute · 1m Pattern/i);
   assert.match(html, /every day, including weekends/i);
   assert.match(html, /Minute 1 at open; minutes 2–4 after candle close/i);
-  assert.match(html, /green buys DOWN; red buys UP/i);
-  assert.match(html, /buy 200 UP after a green 5m candle or 200 DOWN after a red 5m candle/i);
+  assert.match(html, /green buys UP; red buys DOWN/i);
+  assert.match(html, /buy 200 DOWN after a green 5m candle or 200 UP after a red 5m candle/i);
   assert.match(html, /wait up to 60 seconds/i);
   assert.match(html, /\bBid\b/i);
   assert.match(html, /\bAsk\b/i);
-  assert.match(html, /200-share side from previous 5m/i);
+  assert.match(html, /200-share sizing side for minutes 2–4/i);
   assert.match(html, /fresh visible asks/i);
   assert.match(html, /PAPER ONLY/i);
   assert.doesNotMatch(html, /Buzzer Underdog Ladder|final 60 seconds|0\.85 limit sell/i);

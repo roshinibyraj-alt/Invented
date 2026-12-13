@@ -23,10 +23,11 @@ function makeStubBot() {
   };
 }
 
-test('paper startup banner describes immediate prior-5m entry and later price-gated 1m entries', () => {
+test('paper startup banner describes reversed prior-5m and price-gated 1m entries', () => {
   const source = fs.readFileSync(require.resolve('../index'), 'utf8');
-  assert.match(source, /At each 5m window open, immediately buy 200 shares/i);
+  assert.match(source, /At each 5m window open, buy 200 shares opposite the previous 5m candle direction/i);
   assert.match(source, /minutes 2-4/i);
+  assert.match(source, /green 1m closes buy UP and red closes buy DOWN/i);
   assert.match(source, /best ask <= \$0\.50 within 60 seconds or skip/i);
   assert.match(source, /market taker fees/i);
   assert.match(source, /No live orders are submitted/i);

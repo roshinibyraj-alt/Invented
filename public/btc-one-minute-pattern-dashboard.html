@@ -79,7 +79,7 @@
     <div class="detailsBody">
       <div class="signal">
         <div class="tile"><label>Closed candle color</label><strong id="candleColor" class="largeSignal">—</strong></div>
-        <div class="tile"><label>200-share side from previous 5m</label><strong id="allowedSide" class="largeSignal">Waiting</strong></div>
+        <div class="tile"><label>200-share sizing side for minutes 2–4</label><strong id="allowedSide" class="largeSignal">Waiting</strong></div>
         <div class="tile"><label>Open → close</label><strong id="candlePrices">—</strong></div>
         <div class="tile"><label>Candle closed</label><strong id="candleClosedAt">—</strong></div>
       </div>
@@ -92,7 +92,7 @@
     <div class="detailsBody">
       <div class="head"><div><h3>Entry plan</h3><div class="sub">Minute 1 at open; minutes 2–4 after candle close</div></div><span id="stageSide" class="badge">—</span></div>
       <div id="stages" class="list"><div class="empty">Waiting for the first minute to close</div></div>
-      <div class="head sectionGap"><div><h3>Window entries</h3><div class="sub">Minute 1 follows prior 5m; later entries follow 1m closes</div></div></div>
+      <div class="head sectionGap"><div><h3>Window entries</h3><div class="sub">Minute 1 reverses prior 5m; later entries reverse 1m colors</div></div></div>
       <div id="minuteEntries" class="list"><div class="empty">No entries in this window</div></div>
     </div>
   </section>
@@ -126,8 +126,8 @@
         <summary><b>Strategy rules</b></summary>
         <div class="detailsBody">
           <div class="list">
-            <div class="row"><div class="rowMain"><b>Minute 1 follows the previous 5-minute candle</b><small>At window open, buy 200 UP after a green 5m candle or 200 DOWN after a red 5m candle. No $0.50 gate applies to this entry.</small></div><span class="badge">200</span></div>
-            <div class="row"><div class="rowMain"><b>Minutes 2–4 keep the inverse 1-minute signal</b><small>Green buys DOWN; red buys UP; a doji inherits the previous effective 1m color. The previous 5m candle assigns 200 shares to its matching side and 100 to the other.</small></div><span class="badge">100 / 200</span></div>
+            <div class="row"><div class="rowMain"><b>Minute 1 reverses the previous 5-minute candle</b><small>At window open, buy 200 DOWN after a green 5m candle or 200 UP after a red 5m candle. No $0.50 gate applies to this entry.</small></div><span class="badge">200</span></div>
+            <div class="row"><div class="rowMain"><b>Minutes 2–4 reverse the prior 1-minute mapping</b><small>Green buys UP; red buys DOWN; a doji inherits the previous effective 1m color. The previous 5m candle still assigns 200 shares to its matching side and 100 to the other.</small></div><span class="badge">100 / 200</span></div>
             <div class="row"><div class="rowMain"><b>Minutes 2–4 require a price at or below $0.50</b><small>If the selected side's best ask is higher, wait up to 60 seconds for it to fall to $0.50 or below; otherwise skip that stage. Use fresh visible asks and variable taker fees every day, including weekends.</small></div><span class="badge good">PAPER</span></div>
             <div class="row"><div class="rowMain"><b>Hold to official resolution</b><small>No take-profit, stop-loss, flip or recovery buy. Winning shares settle at $1; losing shares at $0.</small></div><span class="badge warn">NO TP / SL</span></div>
           </div>
@@ -140,7 +140,7 @@
       </details>
     </div>
   </div>
-  <footer class="foot">PAPER ONLY · No real Polymarket orders are sent · 200 shares follow the previous 5m direction at window open; minutes 2–4 use inverse 1m signals with the $0.50 gate.</footer>
+  <footer class="foot">PAPER ONLY · No real Polymarket orders are sent · Minute 1 reverses the previous 5m direction; minutes 2–4 reverse the prior 1m mapping and keep the $0.50 gate.</footer>
 </main>
 <script>
   const $ = id => document.getElementById(id);
@@ -187,7 +187,7 @@
       const expected=(s.expectedColors||[]).join(' + ');
       const actual=(s.actualColors||[]).join(' + ');
       const status=s.status||'WAITING';
-      const result=attempt.reason||(s.minute===1?(s.ready?'Following the previous 5-minute direction at window open.':'Waiting for the previous 5-minute direction.'):(s.ready?(s.matches?'Inverse 1-minute signal matched; apply the $0.50 ask gate.':'Pattern did not match.'):'Waiting for the required candle close.'));
+      const result=attempt.reason||(s.minute===1?(s.ready?'Reverse the previous 5-minute direction at window open.':'Waiting for the previous 5-minute direction.'):(s.ready?(s.matches?'Reversed 1-minute color mapping matched; apply the $0.50 ask gate.':'Pattern did not match.'):'Waiting for the required candle close.'));
       const good=['FILLED','PARTIAL','ORDER_RESTING'].includes(status);
       return `<div class="row"><div class="rowMain"><b>Minute ${s.minute} · ${Number(s.shares)} shares</b><small>Expected ${esc(expected)}${actual?` · observed ${esc(actual)}`:''}<br>${esc(result)}</small></div><span class="badge ${good?'good':status==='NO_SIGNAL'?'warn':status==='MISSED'||status==='EXPIRED'||status==='CANCELLED'?'bad':''}">${esc(status)}</span></div>`;
     }).join(''):'<div class="empty">Waiting for a directional previous candle</div>';
@@ -234,7 +234,7 @@
     $('minuteFeedStatus').textContent=state.minuteFeed?.historyStatus||state.minuteFeed?.status||'WAITING';
     $('minuteFeedStatus').className=`badge ${state.minuteFeed?.status==='CONNECTED'?'good':'warn'}`;
     renderMinutes(win.minuteCandles);renderStages(win.stages);
-    $('modelNotice').textContent='The same rules run every day. Minute 1 immediately follows the previous 5m candle for 200 shares. Minutes 2–4 keep the inverse 1m signal, dojis inherit the prior effective 1m color, and the previous 5m candle assigns 200/100 sizing. Later entries wait up to 60 seconds for the selected side’s best ask to reach $0.50 or lower. Buys use current asks and taker fees; no live orders are sent.';
+    $('modelNotice').textContent='The same rules run every day. Minute 1 buys 200 shares opposite the previous 5m candle. Minutes 2–4 reverse the former 1m mapping (green buys UP, red buys DOWN); dojis inherit the prior effective 1m color. The previous 5m candle assigns 200/100 sizing for these later entries. They wait up to 60 seconds for the selected side’s best ask to reach $0.50 or lower. Buys use current asks and taker fees; no live orders are sent.';
     const minuteEntries=win.entries||[];
     $('entryCount').textContent=`${minuteEntries.length} buys`;
     $('minuteEntries').innerHTML=minuteEntries.length?minuteEntries.map(entry=>

@@ -15,7 +15,7 @@ function candle(minute, color, status = 'CLOSED') {
   };
 }
 
-test('green previous 5m candle opens UP for 200; minutes 2-4 use inverse 1m side and prior-candle sizing', () => {
+test('green previous 5m candle opens DOWN for 200; minutes 2-4 reverse the prior 1m mapping', () => {
   const pattern = patternForPriorColor('GREEN');
   assert.equal(pattern.largeShareSide, 'UP');
   assert.equal(pattern.smallShareSide, 'DOWN');
@@ -25,20 +25,20 @@ test('green previous 5m candle opens UP for 200; minutes 2-4 use inverse 1m side
   ]);
   assert.deepEqual(result.stages.map(stage => stage.matches), [true, true, true, true]);
   assert.equal(result.stages.length, 4);
-  assert.deepEqual(result.stages.map(stage => stage.side), ['UP', 'UP', 'DOWN', 'UP']);
-  assert.deepEqual(result.stages.map(stage => stage.shares), [200, 200, 100, 200]);
-  assert.equal(result.stages[0].signalSource, 'PREVIOUS_5M');
+  assert.deepEqual(result.stages.map(stage => stage.side), ['DOWN', 'DOWN', 'UP', 'DOWN']);
+  assert.deepEqual(result.stages.map(stage => stage.shares), [200, 100, 200, 100]);
+  assert.equal(result.stages[0].signalSource, 'REVERSED_PREVIOUS_5M');
 });
 
-test('red previous 5m candle opens DOWN for 200; later stages use inverse 1m side and prior-candle sizing', () => {
+test('red previous 5m candle opens UP for 200; later stages reverse the prior 1m mapping', () => {
   const pattern = patternForPriorColor('RED');
   assert.equal(pattern.largeShareSide, 'DOWN');
   assert.equal(pattern.smallShareSide, 'UP');
   const result = evaluateStages('RED', [
     candle(1, 'GREEN'), candle(2, 'RED'), candle(3, 'GREEN'), candle(4, 'RED'),
   ]);
-  assert.deepEqual(result.stages.map(stage => stage.side), ['DOWN', 'UP', 'DOWN', 'UP']);
-  assert.deepEqual(result.stages.map(stage => stage.shares), [200, 100, 200, 100]);
+  assert.deepEqual(result.stages.map(stage => stage.side), ['UP', 'DOWN', 'UP', 'DOWN']);
+  assert.deepEqual(result.stages.map(stage => stage.shares), [200, 200, 100, 200]);
 });
 
 test('minute dojis inherit the previous effective 1m candle color', () => {
@@ -46,8 +46,8 @@ test('minute dojis inherit the previous effective 1m candle color', () => {
     candle(1, 'RED'), candle(2, 'DOJI'), candle(3, 'GREEN'), candle(4, 'DOJI'),
   ]);
   assert.deepEqual(result.minutes.slice(0, 4).map(item => item.effectiveColor), ['RED', 'RED', 'GREEN', 'GREEN']);
-  assert.deepEqual(result.stages.map(stage => stage.side), ['UP', 'UP', 'DOWN', 'DOWN']);
-  assert.deepEqual(result.stages.map(stage => stage.shares), [200, 200, 100, 100]);
+  assert.deepEqual(result.stages.map(stage => stage.side), ['DOWN', 'DOWN', 'UP', 'UP']);
+  assert.deepEqual(result.stages.map(stage => stage.shares), [200, 100, 200, 200]);
 });
 
 test('first-minute doji inherits the previous 5m candle color', () => {
@@ -55,7 +55,7 @@ test('first-minute doji inherits the previous 5m candle color', () => {
     candle(1, 'DOJI'), candle(2, 'RED'), candle(3, 'GREEN'), candle(4, 'RED'),
   ]);
   assert.deepEqual(result.minutes.slice(0, 4).map(item => item.effectiveColor), ['GREEN', 'RED', 'GREEN', 'RED']);
-  assert.equal(result.stages[0].side, 'UP');
+  assert.equal(result.stages[0].side, 'DOWN');
   assert.equal(result.stages[0].shares, 200);
 });
 
