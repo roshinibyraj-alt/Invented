@@ -12,24 +12,26 @@
     h1{font-size:clamp(22px,5vw,31px);line-height:1.1;margin:0;font-weight:900;letter-spacing:-.03em}h2{font-size:17px;margin:0;font-weight:850}h3{font-size:15px;margin:0}
     .muted,.sub{color:var(--muted)}.sub{font-size:12px}.badge{display:inline-flex;align-items:center;border:1px solid var(--line);border-radius:99px;padding:5px 9px;font-size:10px;font-weight:900;letter-spacing:.06em;background:#101a2b;color:var(--muted);white-space:nowrap}
     .badge.good{color:var(--green);border-color:#247a61}.badge.warn{color:var(--amber);border-color:#80672e}.badge.bad{color:var(--red);border-color:#843949}
-    .grid{display:grid;gap:10px}.metrics{grid-template-columns:repeat(2,minmax(0,1fr));margin-bottom:10px}.cols{grid-template-columns:1fr;align-items:start}
+    .grid{display:grid;gap:8px}.metrics{grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin-bottom:8px}.cols{grid-template-columns:1fr;align-items:start}
     .positionCandleGrid{display:grid;grid-template-columns:1fr;gap:10px;align-items:start}.positionCandleGrid .card{margin-bottom:0}
-    .card{background:linear-gradient(150deg,var(--panel2),var(--panel));border:1px solid var(--line);border-radius:16px;padding:14px;box-shadow:0 12px 34px #0002;margin-bottom:10px}
+    .card{background:linear-gradient(150deg,var(--panel2),var(--panel));border:1px solid var(--line);border-radius:16px;padding:11px;box-shadow:0 12px 34px #0002;margin-bottom:8px}
+    .compactDetails{padding:0;overflow:hidden}.compactDetails>summary{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:11px;cursor:pointer;list-style:none}.compactDetails>summary::-webkit-details-marker{display:none}.compactDetails>summary::after{content:"+";color:var(--muted);font-size:18px;font-weight:800}.compactDetails[open]>summary::after{content:"−"}.compactDetails[open]>summary{border-bottom:1px solid var(--line)}.detailsBody{padding:10px 11px}
     .metric label,.tile label{display:block;color:var(--muted);font-size:10px;font-weight:850;text-transform:uppercase;letter-spacing:.07em}
-    .metric strong{display:block;font-size:clamp(20px,5vw,27px);font-weight:900;margin-top:4px;letter-spacing:-.03em;overflow-wrap:anywhere}
+    .metric strong{display:block;font-size:clamp(15px,4vw,22px);font-weight:900;margin-top:3px;letter-spacing:-.03em;overflow-wrap:anywhere}
     .green{color:var(--green)}.red{color:var(--red)}.amber{color:var(--amber)}.blue{color:var(--blue)}.violet{color:var(--violet)}
     .head{display:flex;align-items:flex-start;justify-content:space-between;gap:10px;margin-bottom:10px}.signal{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
     .tile{background:#0c1628;border:1px solid var(--line);border-radius:12px;padding:10px;min-width:0}.tile strong{display:block;font-size:15px;font-weight:900;margin-top:3px;overflow-wrap:anywhere}
     .notice{border-radius:11px;background:#0e1a2c;border:1px solid var(--line);padding:10px 11px;color:#d8e3f4;font-size:13px}.notice.warn{border-color:#80672e;background:#261f13}.notice.good{border-color:#247a61;background:#10251f}.notice.bad{border-color:#843949;background:#29151c}
     .book{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.bookSide{border:1px solid var(--line);border-radius:12px;padding:10px;background:#0c1628}.bookSide b{font-size:14px}.prices{display:flex;justify-content:space-between;gap:6px;margin-top:8px;font-variant-numeric:tabular-nums;font-size:13px}
-    .minuteGrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.minute{background:#0c1628;border:1px solid var(--line);border-radius:12px;padding:10px;min-width:0}.minute.closed{border-color:#38516f}.minute.waiting{opacity:.72}.minuteTop{display:flex;justify-content:space-between;gap:5px;align-items:center}.minuteTop b{font-size:12px}.minuteColor{font-size:16px;font-weight:950;margin:5px 0 3px}.ohlc{font-size:11px;color:var(--muted);font-variant-numeric:tabular-nums;line-height:1.5;overflow-wrap:anywhere}
+    .minuteGrid{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:4px}.minute{background:#0c1628;border:1px solid var(--line);border-radius:9px;padding:6px 4px;min-width:0}.minute.closed{border-color:#38516f}.minute.waiting{opacity:.72}.minuteTop{display:flex;justify-content:space-between;gap:2px;align-items:center}.minuteTop b{font-size:10px}.minuteTop .badge{padding:2px 4px;font-size:8px;letter-spacing:0}.minuteColor{font-size:12px;font-weight:950;margin:4px 0 2px}.candleOhlc{font-size:9px}.candleOhlc summary{cursor:pointer;color:var(--muted);font-weight:750}.ohlc{font-size:9px;color:var(--muted);font-variant-numeric:tabular-nums;line-height:1.35;overflow-wrap:anywhere}
     .list{display:grid;gap:4px}.row{display:flex;justify-content:space-between;align-items:flex-start;gap:10px;padding:9px 0;border-bottom:1px solid #ffffff12}.row:last-child{border:0}.rowMain{min-width:0}.rowMain b{display:block;font-weight:850}.rowMain small{display:block;color:var(--muted);font-size:12px;overflow-wrap:anywhere}.value{font-variant-numeric:tabular-nums;font-weight:850;text-align:right;white-space:nowrap}
     .positionMetrics{font-variant-numeric:tabular-nums;text-align:right;white-space:nowrap;min-width:84px}.positionMetrics strong,.positionMetrics small{display:block}.positionMetrics strong{font-size:15px;font-weight:900}.positionMetrics small{font-size:10px}
+    .morePositions{padding:7px 0 2px}.morePositions>summary{cursor:pointer;color:var(--blue);font-size:12px;font-weight:800}.morePositions .list{margin-top:4px}
     .empty{padding:16px;text-align:center;color:var(--muted);border:1px dashed var(--line);border-radius:12px}
     .curveStats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px;margin-bottom:8px}.curveStat{background:#0c1628;border:1px solid var(--line);border-radius:10px;padding:8px}.curveStat label{display:block;color:var(--muted);font-size:9px;font-weight:850;text-transform:uppercase}.curveStat strong{display:block;font-size:14px;font-weight:900;margin-top:3px}
     .chartWrap{height:155px;min-width:0}.chartWrap svg{width:100%;height:100%;display:block}.axisLabels{display:flex;justify-content:space-between;gap:8px;color:var(--muted);font-size:10px;margin-top:2px}.foot{color:var(--muted);font-size:11px;text-align:center;margin:14px 0}
     .sectionGap{margin-top:10px}.largeSignal{font-size:20px!important}.pillrow{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
-    @media(min-width:760px){main{padding:20px 16px 42px}.metrics{grid-template-columns:repeat(4,minmax(0,1fr))}.cols{grid-template-columns:1.1fr .9fr}.positionCandleGrid{grid-template-columns:minmax(0,1fr) minmax(0,1.35fr)}.card{padding:16px}.chartWrap{height:190px}.minuteGrid{grid-template-columns:repeat(5,minmax(0,1fr))}}
+    @media(min-width:760px){main{padding:20px 16px 42px}.metrics{grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}.cols{grid-template-columns:1.1fr .9fr}.positionCandleGrid{grid-template-columns:minmax(0,1fr) minmax(0,1.35fr)}.card{padding:14px}.chartWrap{height:190px}.minuteGrid{gap:7px}.minute{padding:8px}}
   </style>
 </head>
 <body>
@@ -41,34 +43,15 @@
 
   <div class="positionCandleGrid">
     <section class="card">
-      <div class="head"><div><h2>Open positions</h2><div class="sub">Paper positions currently held to official market resolution</div></div></div>
+      <div class="head"><div><h2>Open positions</h2><div class="sub">Latest positions · net floating P&amp;L</div></div><span id="positionCountBadge" class="badge">0 open</span></div>
       <div id="positions" class="list"><div class="empty">No open positions</div></div>
     </section>
 
     <section class="card">
-      <div class="head"><div><h2>All five 1-minute candles</h2><div class="sub">Each of the first four closes triggers a buy; minute five is visible only</div></div><span id="minuteFeedStatus" class="badge warn">WAITING</span></div>
+      <div class="head"><div><h2>1-minute candles</h2><div class="sub">First four closes trigger buys</div></div><span id="minuteFeedStatus" class="badge warn">WAITING</span></div>
       <div id="minuteCandles" class="minuteGrid"><div class="empty">Waiting for this window’s candle data</div></div>
-      <div class="sub sectionGap">Doji candles inherit the previous effective candle color. Open/high/low/close values update while a candle forms.</div>
     </section>
   </div>
-
-  <section class="card">
-      <div class="head"><div><h2>Previous 5-minute candle</h2><div class="sub">Its color sets the 200-share 1-minute direction</div></div><span id="feedStatus" class="badge warn">WAITING</span></div>
-    <div class="signal">
-      <div class="tile"><label>Closed candle color</label><strong id="candleColor" class="largeSignal">—</strong></div>
-      <div class="tile"><label>200-share same-color side</label><strong id="allowedSide" class="largeSignal">Waiting</strong></div>
-      <div class="tile"><label>Open → close</label><strong id="candlePrices">—</strong></div>
-      <div class="tile"><label>Candle closed</label><strong id="candleClosedAt">—</strong></div>
-    </div>
-    <div id="directionReason" class="notice warn sectionGap">Waiting for the previous completed 5-minute candle.</div>
-  </section>
-
-  <section class="grid metrics">
-    <article class="card metric"><label>Paper equity</label><strong id="equity">—</strong></article>
-    <article class="card metric"><label>Available cash</label><strong id="cash">—</strong></article>
-    <article class="card metric"><label>Realized P&amp;L</label><strong id="realized">—</strong></article>
-    <article class="card metric"><label>Open positions</label><strong id="positionCount">0</strong></article>
-  </section>
 
   <section class="card">
     <div class="head"><div><h2>Current BTC 5-minute window</h2><div id="windowTitle" class="sub">Waiting for market</div></div><span id="countdown" class="badge warn">—</span></div>
@@ -85,53 +68,76 @@
     <div id="windowNotice" class="notice sectionGap">Waiting for the current market and candle data.</div>
   </section>
 
-  <section class="card">
-    <div class="head"><div><h2>Minute-entry plan</h2><div class="sub">Each of the first four closes triggers one paper buy</div></div><span id="stageSide" class="badge">—</span></div>
-    <div id="stages" class="list"><div class="empty">Waiting for the first minute to close</div></div>
+  <section class="grid metrics">
+    <article class="card metric"><label>Paper equity</label><strong id="equity">—</strong></article>
+    <article class="card metric"><label>Available cash</label><strong id="cash">—</strong></article>
+    <article class="card metric"><label>Realized P&amp;L</label><strong id="realized">—</strong></article>
   </section>
 
-  <section class="card">
-      <div class="head"><div><h2>Minute entries</h2><div class="sub">Buys triggered by closed 1-minute candles</div></div><span id="entryCount" class="badge">0 buys</span></div>
-    <div id="minuteEntries" class="list"><div class="empty">No entries in this window</div></div>
-  </section>
-
-  <section class="card">
-    <div class="head"><div><h2>Paper equity curve</h2><div class="sub">Saved settled and marked account values</div></div><span id="curveSamples" class="badge">0 points</span></div>
-    <div class="curveStats">
-      <div class="curveStat"><label>Current equity</label><strong id="curveCurrent">—</strong></div>
-      <div class="curveStat"><label>Maximum drawdown</label><strong id="maxDrawdown">—</strong></div>
-      <div class="curveStat"><label>Below peak</label><strong id="currentDrawdown">—</strong></div>
+  <details class="card compactDetails">
+    <summary><b>Previous 5-minute candle</b><span id="candleSummary" class="badge">—</span><span id="feedStatus" class="badge warn">WAITING</span></summary>
+    <div class="detailsBody">
+      <div class="signal">
+        <div class="tile"><label>Closed candle color</label><strong id="candleColor" class="largeSignal">—</strong></div>
+        <div class="tile"><label>200-share same-color side</label><strong id="allowedSide" class="largeSignal">Waiting</strong></div>
+        <div class="tile"><label>Open → close</label><strong id="candlePrices">—</strong></div>
+        <div class="tile"><label>Candle closed</label><strong id="candleClosedAt">—</strong></div>
+      </div>
+      <div id="directionReason" class="notice warn sectionGap">Waiting for the previous completed 5-minute candle.</div>
     </div>
-    <div class="chartWrap"><svg id="equityChart" viewBox="0 0 1000 230" role="img" aria-label="Paper equity curve">
-      <path id="equityArea" fill="#8CCEDE" fill-opacity=".16"></path>
-      <path id="equityLine" fill="none" stroke="#61A9BD" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"></path>
-      <circle id="equityDot" r="7" fill="#61A9BD"></circle>
-    </svg></div>
-    <div class="axisLabels"><span><span id="equityLow">—</span> to <span id="equityHigh">—</span></span><span id="equityTimeRange">—</span></div>
+  </details>
+
+  <details class="card compactDetails">
+    <summary><b>Entry details</b><span id="entryCount" class="badge">0 buys</span></summary>
+    <div class="detailsBody">
+      <div class="head"><div><h3>Minute-entry plan</h3><div class="sub">Each of the first four closes triggers one paper buy</div></div><span id="stageSide" class="badge">—</span></div>
+      <div id="stages" class="list"><div class="empty">Waiting for the first minute to close</div></div>
+      <div class="head sectionGap"><div><h3>Minute entries</h3><div class="sub">Buys triggered by closed 1-minute candles</div></div></div>
+      <div id="minuteEntries" class="list"><div class="empty">No entries in this window</div></div>
+    </div>
   </section>
+
+  <details class="card compactDetails">
+    <summary><b>Equity chart and drawdown</b><span id="curveSamples" class="badge">0 points</span></summary>
+    <div class="detailsBody">
+      <div class="curveStats">
+        <div class="curveStat"><label>Current equity</label><strong id="curveCurrent">—</strong></div>
+        <div class="curveStat"><label>Maximum drawdown</label><strong id="maxDrawdown">—</strong></div>
+        <div class="curveStat"><label>Below peak</label><strong id="currentDrawdown">—</strong></div>
+      </div>
+      <div class="chartWrap"><svg id="equityChart" viewBox="0 0 1000 230" role="img" aria-label="Paper equity curve">
+        <path id="equityArea" fill="#8CCEDE" fill-opacity=".16"></path>
+        <path id="equityLine" fill="none" stroke="#61A9BD" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"></path>
+        <circle id="equityDot" r="7" fill="#61A9BD"></circle>
+      </svg></div>
+      <div class="axisLabels"><span><span id="equityLow">—</span> to <span id="equityHigh">—</span></span><span id="equityTimeRange">—</span></div>
+    </div>
+  </details>
 
   <div class="grid cols">
     <div>
-      <section class="card">
-        <div class="head"><div><h2>Recent outcomes</h2><div class="sub">Closed paper trades, newest first</div></div></div>
-        <div id="history" class="list"><div class="empty">No closed trades yet</div></div>
-      </section>
+      <details class="card compactDetails">
+        <summary><b>Recent outcomes</b></summary>
+        <div class="detailsBody"><div id="history" class="list"><div class="empty">No closed trades yet</div></div></div>
+      </details>
     </div>
     <div>
-      <section class="card">
-        <div class="head"><div><h2>Strategy rules</h2><div class="sub">Candle pattern, stage sizing and resolution</div></div></div>
-        <div class="list">
-          <div class="row"><div class="rowMain"><b>Previous 5-minute candle</b><small>A green candle makes green 1-minute closes buy UP for 200 shares; red 1-minute closes buy DOWN for 100. A red candle reverses those sizes and sides.</small></div><span class="badge">5M BTC</span></div>
-          <div class="row"><div class="rowMain"><b>First four 1-minute closes</b><small>Each close triggers its own buy: same color as the previous 5m candle gets 200 shares; opposite color gets 100. Green means UP; red means DOWN.</small></div><span class="badge">100 / 200</span></div>
-          <div class="row"><div class="rowMain"><b>Daily schedule and execution</b><small>These rules run every day, including weekends. Buys use fresh visible asks and include the market's taker fees. No price or model gate applies.</small></div><span class="badge good">PAPER</span></div>
-          <div class="row"><div class="rowMain"><b>Hold to official resolution</b><small>No take-profit, stop-loss, flip or recovery buy. Winning shares settle at $1; losing shares at $0.</small></div><span class="badge warn">NO TP / SL</span></div>
+      <details class="card compactDetails">
+        <summary><b>Strategy rules</b></summary>
+        <div class="detailsBody">
+          <div class="list">
+            <div class="row"><div class="rowMain"><b>Previous 5-minute candle</b><small>A green candle makes green 1-minute closes buy UP for 200 shares; red 1-minute closes buy DOWN for 100. A red candle reverses those sizes and sides.</small></div><span class="badge">5M BTC</span></div>
+            <div class="row"><div class="rowMain"><b>First four 1-minute closes</b><small>Each close triggers its own buy: same color as the previous 5m candle gets 200 shares; opposite color gets 100. Green means UP; red means DOWN.</small></div><span class="badge">100 / 200</span></div>
+            <div class="row"><div class="rowMain"><b>Daily schedule and execution</b><small>These rules run every day, including weekends. Buys use fresh visible asks and include the market's taker fees. No price or model gate applies.</small></div><span class="badge good">PAPER</span></div>
+            <div class="row"><div class="rowMain"><b>Hold to official resolution</b><small>No take-profit, stop-loss, flip or recovery buy. Winning shares settle at $1; losing shares at $0.</small></div><span class="badge warn">NO TP / SL</span></div>
+          </div>
+          <div id="modelNotice" class="notice warn sectionGap">Paper simulation only. No live Polymarket orders are sent.</div>
         </div>
-        <div id="modelNotice" class="notice warn sectionGap">Paper simulation only. No live Polymarket orders are sent.</div>
-      </section>
-      <section class="card">
-        <div class="head"><div><h2>Recent decisions</h2><div class="sub">Candle signals, paper fills and resolution events</div></div></div>
-        <div id="events" class="list"><div class="empty">Waiting for the first decision</div></div>
-      </section>
+      </details>
+      <details class="card compactDetails">
+        <summary><b>Recent decisions</b></summary>
+        <div class="detailsBody"><div id="events" class="list"><div class="empty">Waiting for the first decision</div></div></div>
+      </details>
     </div>
   </div>
   <footer class="foot">PAPER ONLY · No real Polymarket orders are sent · First four 1m closes trade daily at 100 or 200 shares per candle.</footer>
@@ -167,10 +173,11 @@
     $('minuteCandles').innerHTML=rows.length?rows.map(c=>{
       const color=c.effectiveColor||c.color||'—';
       const status=c.status==='CLOSED'?'CLOSED':c.status==='FORMING'?'FORMING':c.status==='WAITING_FOR_FEED'?'NO DATA':'WAITING';
+      const shortStatus=status==='CLOSED'?'C':status==='FORMING'?'LIVE':status==='NO DATA'?'—':'WAIT';
       const colorClass=color==='GREEN'?'green':color==='RED'?'red':color==='DOJI'?'amber':'muted';
       const ohlc=c.open==null?'Waiting for candle':`O ${price(c.open)} · H ${price(c.high)}<br>L ${price(c.low)} · C ${price(c.close)}`;
       const inherited=c.rawColor==='DOJI'&&c.effectiveColor?`<br>Doji → ${esc(c.effectiveColor)}`:'';
-      return `<article class="minute ${status==='CLOSED'?'closed':'waiting'}"><div class="minuteTop"><b>MIN ${Number(c.minute)}</b><span class="badge">${status}</span></div><div class="minuteColor ${colorClass}">${esc(color)}</div><div class="ohlc">${ohlc}${inherited}</div></article>`;
+      return `<article class="minute ${status==='CLOSED'?'closed':'waiting'}"><div class="minuteTop"><b>M${Number(c.minute)}</b><span class="badge" title="${status}">${shortStatus}</span></div><div class="minuteColor ${colorClass}">${esc(color)}</div><details class="candleOhlc"><summary>OHLC</summary><div class="ohlc">${ohlc}${inherited}</div></details></article>`;
     }).join(''):'<div class="empty">Waiting for this window’s candle data</div>';
   }
   function renderStages(stages){
@@ -197,6 +204,7 @@
     $('feedStatus').className=`badge ${side?'good':'warn'}`;
     $('candleColor').textContent=color;$('candleColor').className=`largeSignal ${color==='GREEN'?'green':color==='RED'?'red':'amber'}`;
     const sameColorSide=win.sameColorSide||'';
+    $('candleSummary').textContent=sameColorSide?`${color} · ${sameColorSide}`:color;
     $('allowedSide').textContent=sameColorSide?`${sameColorSide} · 200`:'Waiting';
     $('allowedSide').className=`largeSignal ${sameColorSide==='UP'?'green':sameColorSide==='DOWN'?'violet':'amber'}`;
     $('candlePrices').textContent=candle.open&&candle.close?`${money(candle.open)} → ${money(candle.close)}`:'—';
@@ -205,7 +213,9 @@
     $('directionReason').className=`notice ${side?'good':'warn'}`;
     $('equity').textContent=money(account.equity);$('cash').textContent=money(state.risk?.availableCash??account.cash);
     $('realized').textContent=money(account.realizedPnl);$('realized').className=`${Number(account.realizedPnl)>=0?'green':'red'}`;
-    $('positionCount').textContent=String((account.positions||[]).length);renderEquity(account,state.now);
+    const openPositions=account.positions||[];
+    $('positionCountBadge').textContent=`${openPositions.length} open`;
+    renderEquity(account,state.now);
     $('windowTitle').textContent=win.title||'Waiting for the next BTC 5-minute market';
     $('countdown').textContent=win.secondsRemaining==null?'—':`${win.secondsRemaining}s left`;
     $('countdown').className=`badge ${Number(win.secondsRemaining)<30?'warn':'good'}`;
@@ -230,15 +240,19 @@
     $('minuteEntries').innerHTML=minuteEntries.length?minuteEntries.map(entry=>
       `<div class="row"><div class="rowMain"><b class="${entry.side==='UP'?'green':'violet'}">${esc(entry.side)} · minute ${Number(String(entry.stage||'').replace('minute-',''))||'—'}</b><small>${Number(entry.shares||0).toFixed(2)} shares · ${esc(entry.reason||'Minute candle buy')}</small></div><div class="value">${price(entry.ask)}<small class="muted"><br>average entry</small></div></div>`
     ).join(''):'<div class="empty">No entries in this window</div>';
-    $('positions').innerHTML=(account.positions||[]).length?(account.positions||[]).map(p=>{
+    const renderPosition=p=>{
       const floating=num(p.unrealizedPnl);
       const floatingClass=floating==null?'muted':floating>=0?'green':'red';
       const floatingValue=floating==null?'—':money(floating);
       const floatingCaption=floating==null
         ? (p.status==='AWAITING_RESOLUTION'?'Awaiting resolution · no fresh mark':'No fresh mark')
         : 'Net floating P&amp;L';
-      return `<div class="row"><div class="rowMain"><b class="${p.side==='UP'?'green':'violet'}">${esc(p.side)} · ${Number(p.shares||0).toFixed(2)} shares</b><small>Minute ${Number(p.signalMinute||0)} · Entry ${time(p.openedAt)} · ${esc(p.entryReason||'Candle pattern')} · Hold to resolution</small></div><div class="positionMetrics"><strong class="${floatingClass}">${floatingValue}</strong><small class="${floatingClass}">${floatingCaption}</small><small class="muted">Avg entry ${price(p.entryPrice)}</small></div></div>`;
-    }).join(''):'<div class="empty">No open positions</div>';
+      return `<div class="row"><div class="rowMain"><b class="${p.side==='UP'?'green':'violet'}">${esc(p.side)} · ${Number(p.shares||0).toFixed(2)} shares</b><small>Minute ${Number(p.signalMinute||0)} · Entry ${time(p.openedAt)}</small></div><div class="positionMetrics"><strong class="${floatingClass}">${floatingValue}</strong><small class="${floatingClass}">${floatingCaption}</small><small class="muted">Avg ${price(p.entryPrice)}</small></div></div>`;
+    };
+    const olderPositions=openPositions.slice(2);
+    $('positions').innerHTML=openPositions.length
+      ? `${openPositions.slice(0,2).map(renderPosition).join('')}${olderPositions.length?`<details class="morePositions"><summary>Show ${olderPositions.length} older positions</summary><div class="list">${olderPositions.map(renderPosition).join('')}</div></details>`:''}`
+      : '<div class="empty">No open positions</div>';
     $('history').innerHTML=(account.history||[]).length?(account.history||[]).slice(0,12).map(p=>{
       const pnl=Number(p.pnl||0),winner=p.winner||p.settlementWinner||'';
       return `<div class="row"><div class="rowMain"><b class="${p.side==='UP'?'green':'violet'}">${esc(p.side)} · ${esc(p.status||'CLOSED')}</b><small>Minute ${Number(p.signalMinute||0)} · ${Number(p.initialShares||p.shares||0).toFixed(2)} shares · entered ${time(p.openedAt)} · ${winner?`settled ${esc(winner)}`:time(p.closedAt)}</small></div><div class="value ${pnl>=0?'green':'red'}">${money(pnl)}</div></div>`;

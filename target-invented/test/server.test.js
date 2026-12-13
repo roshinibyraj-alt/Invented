@@ -224,11 +224,16 @@ test('root and paired routes serve the all-day candle-color dashboard', async t 
   assert.doesNotMatch(html, /Shadow test|SHADOW ONLY|shadowCutoffComparison|triggerPriceShadow/i);
   assert.match(html, /tradingSchedule/);
   assert.match(html, /minuteEntries/);
+  assert.ok(html.indexOf('id="positions"') < html.indexOf('Current BTC 5-minute window'));
   assert.ok(html.indexOf('id="positions"') < html.indexOf('Previous 5-minute candle'));
   assert.match(html, /class="positionCandleGrid"/);
   assert.ok(html.indexOf('id="positions"') < html.indexOf('id="minuteCandles"'));
   assert.match(html, /floating P&amp;L/);
   assert.match(html, /No fresh mark/);
+  assert.match(html, /<summary><b>Entry details/);
+  assert.match(html, /older positions/);
+  assert.match(html, /Net floating P&amp;L/);
+  assert.match(html, /grid-template-columns:repeat\(5,minmax\(0,1fr\)\)/);
   assert.ok(html.indexOf('Current BTC 5-minute window') < html.indexOf('Minute entries'));
 });
 
