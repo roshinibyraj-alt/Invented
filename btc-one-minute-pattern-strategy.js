@@ -8,18 +8,18 @@ const STAGES = Object.freeze([
 ]);
 
 const STRATEGY = Object.freeze({
-  id: 'invented-btc5m-1m-color-sizing-everyday-v4',
-  name: 'BTC 5m · 1-minute candle color sizing',
-  version: 4,
+  id: 'invented-btc5m-1m-inverse-color-sizing-everyday-v5',
+  name: 'BTC 5m · inverse 1-minute candle sizing',
+  version: 5,
   mode: 'PAPER',
   liveTradingEnabled: false,
   timeframes: ['5m'],
   signalTimeframe: 'previous 5m candle + first four 1m closes',
   signalSource: 'Completed Binance BTCUSDT spot candles',
-  signalRule: 'On each of the first four 1-minute closes, buy UP for a green close or DOWN for a red close. A 1-minute doji inherits the previous effective candle color.',
+  signalRule: 'On each of the first four 1-minute closes, buy DOWN for a green close or UP for a red close. A 1-minute doji inherits the previous effective candle color.',
   schedule: 'The same paper strategy runs every day, including weekends.',
-  entryRule: 'For each of the first four closed 1-minute candles: if its color matches the previous 5-minute candle, buy 200 shares on the matching UP/DOWN side; otherwise buy 100 shares on the 1-minute candle side. No price or model gate.',
-  stageShares: '100 or 200 per candle color',
+  entryRule: 'The 1-minute close selects the opposite side: green buys DOWN, red buys UP. The previous 5-minute candle selects size: green assigns UP 200 and DOWN 100; red assigns DOWN 200 and UP 100. No price or model gate.',
+  stageShares: '200 on the side matching the previous 5m color; 100 on the other side',
   maxBuysPerWindow: 4,
   maxSharesPerWindow: 800,
   buyExecution: 'All entries use a fresh visible ask book, variable market fees, available depth, and available paper cash. No day schedule or price cap applies.',
@@ -28,16 +28,17 @@ const STRATEGY = Object.freeze({
   warning: 'Paper-only experiment; no live orders or wallet signing. Ask-depth fills are estimates and do not guarantee real execution. Candle-color patterns are not evidence of a predictive edge.',
 });
 
-function oppositeColor(color) {
-  return color === 'GREEN' ? 'RED' : color === 'RED' ? 'GREEN' : null;
+function oppositeSide(side) {
+  return side === 'UP' ? 'DOWN' : side === 'DOWN' ? 'UP' : null;
 }
 
 function patternForPriorColor(previousColor) {
   if (previousColor !== 'GREEN' && previousColor !== 'RED') return null;
+  const largeShareSide = previousColor === 'GREEN' ? 'UP' : 'DOWN';
   return {
     previousColor,
-    sameColorSide: previousColor === 'GREEN' ? 'UP' : 'DOWN',
-    oppositeColor: oppositeColor(previousColor),
+    largeShareSide,
+    smallShareSide: oppositeSide(largeShareSide),
     stages: STAGES.map(stage => ({ ...stage })),
   };
 }
@@ -64,8 +65,8 @@ function evaluateStages(previousColor, candles) {
     const effectiveColor = candle?.effectiveColor;
     const ready = candle?.status === 'CLOSED';
     const matches = ready && (effectiveColor === 'GREEN' || effectiveColor === 'RED');
-    const side = effectiveColor === 'GREEN' ? 'UP' : effectiveColor === 'RED' ? 'DOWN' : null;
-    const shares = !matches ? null : effectiveColor === previousColor ? 200 : 100;
+    const side = effectiveColor === 'GREEN' ? 'DOWN' : effectiveColor === 'RED' ? 'UP' : null;
+    const shares = !matches ? null : side === pattern.largeShareSide ? 200 : 100;
     return {
       id: stage.id,
       minute: stage.minute,
@@ -79,11 +80,11 @@ function evaluateStages(previousColor, candles) {
   });
   return {
     previousColor,
-    sameColorSide: pattern.sameColorSide,
-    oppositeColor: pattern.oppositeColor,
+    largeShareSide: pattern.largeShareSide,
+    smallShareSide: pattern.smallShareSide,
     minutes,
     stages,
   };
 }
 
-module.exports = { STRATEGY, STAGES, oppositeColor, patternForPriorColor, resolveMinuteColors, evaluateStages };
+module.exports = { STRATEGY, STAGES, oppositeSide, patternForPriorColor, resolveMinuteColors, evaluateStages };

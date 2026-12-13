@@ -134,8 +134,8 @@ function compactDashboardState(state) {
       end: sourceWindow.end,
       tradingMode: sourceWindow.tradingMode,
       previousCandleColor: sourceWindow.previousCandleColor,
-      sameColorSide: sourceWindow.sameColorSide,
-      oppositeColorSide: sourceWindow.oppositeColorSide,
+      largeShareSide: sourceWindow.largeShareSide,
+      smallShareSide: sourceWindow.smallShareSide,
       previousCandle: sourceWindow.previousCandle,
       directionReason: sourceWindow.directionReason,
       entries: (sourceWindow.entries || []).map(entry => pick(entry, [

@@ -58,10 +58,10 @@ test('compact dashboard state keeps chart extrema and avoids returning the full 
       secondsRemaining: 10,
       tradingMode: { mode: 'WEEKDAY_PATTERN', label: 'Pattern rules · every day' },
       previousCandleColor: 'GREEN',
-      sameColorSide: 'UP',
-      oppositeColorSide: 'DOWN',
+      largeShareSide: 'UP',
+      smallShareSide: 'DOWN',
       directionReason: 'The previous 5m candle sets the size.',
-      entries: [{ positionId: 'p1', side: 'UP', shares: 200, ask: 0.55, openedAt: 1900, stage: 'minute-1', reason: 'green close' }],
+      entries: [{ positionId: 'p1', side: 'UP', shares: 200, ask: 0.55, openedAt: 1900, stage: 'minute-1', reason: 'red close' }],
       buzzer: { status: 'ORDERS_RESTING', trigger: { side: 'UP', price: 0.25, at: 1999 } },
       quotes: { UP: { bestBid: 0.2, bestAsk: 0.3, lastTrade: { price: 0.25, at: 1999 } } },
       orders: [
@@ -96,7 +96,7 @@ test('compact dashboard state keeps chart extrema and avoids returning the full 
   assert.equal(result.currentWindow.orders[1].type, 'LIMIT_SELL');
   assert.equal(result.currentWindow.orders[1].limitPrice, 0.85);
   assert.equal(result.currentWindow.buzzer.trigger.side, 'UP');
-  assert.equal(result.currentWindow.sameColorSide, 'UP');
+  assert.equal(result.currentWindow.largeShareSide, 'UP');
   assert.equal(result.currentWindow.entries[0].shares, 200);
   assert.equal(result.strategy.entryRule, '100 or 200 by candle color');
   assert.equal(result.strategy.maxBuysPerWindow, 4);
@@ -211,10 +211,11 @@ test('root and paired routes serve the all-day candle-color dashboard', async t 
   assert.match(html, /BTC 5-minute · 1m Pattern/i);
   assert.match(html, /These rules run every day, including weekends/i);
   assert.match(html, /first four closes/i);
-  assert.match(html, /200 shares; opposite color gets 100/i);
+  assert.match(html, /green buys DOWN; red buys UP/i);
+  assert.match(html, /If the previous candle is green, UP gets 200 shares and DOWN 100/i);
   assert.match(html, /\bBid\b/i);
   assert.match(html, /\bAsk\b/i);
-  assert.match(html, /200-share same-color side/i);
+  assert.match(html, /200-share side from previous 5m/i);
   assert.match(html, /fresh visible asks/i);
   assert.match(html, /PAPER ONLY/i);
   assert.doesNotMatch(html, /Buzzer Underdog Ladder|final 60 seconds|0\.85 limit sell/i);

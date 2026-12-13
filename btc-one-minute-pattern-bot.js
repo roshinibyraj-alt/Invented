@@ -8,7 +8,7 @@ const { STRATEGY, STAGES, evaluateStages } = require('./btc-one-minute-pattern-s
 const { tradingModeForWindow } = require('./btc-one-minute-pattern-schedule');
 
 const STARTING_CAPITAL = 5000;
-const RESET_REQUEST_ID = 'btc5m-everyday-1m-color-sizing-fresh-ledger-20261213-v6';
+const RESET_REQUEST_ID = 'btc5m-everyday-inverse-1m-color-sizing-fresh-ledger-20261213-v7';
 const SIDES = ['UP', 'DOWN'];
 const CANDLE_MS = 60_000;
 const ACTIVE_ORDER_STATUSES = new Set(['RESTING', 'PARTIAL']);
@@ -620,8 +620,7 @@ class BtcOneMinutePatternBot extends CalibratedBot {
       }
 
       const candleColor = evaluation.actualColors[0];
-      const relation = candleColor === previous.color ? 'matched' : 'opposed';
-      const entryReason = `Previous 5m candle ${previous.color}; minute ${stage.minute} closed ${candleColor} (${relation}); bought ${shares} ${side} shares at available asks.`;
+      const entryReason = `Minute ${stage.minute} closed ${candleColor}; bought the opposite side ${side} for ${shares} shares. Previous ${previous.color} 5m assigns ${pattern.largeShareSide} 200 and ${pattern.smallShareSide} 100.`;
       const position = {
         id: `one-minute-pattern-${market.start}-${++this.tradeSequence}`,
         strategyId: STRATEGY.id,
@@ -851,8 +850,8 @@ class BtcOneMinutePatternBot extends CalibratedBot {
     const nextEvaluation = nextStage
       ? pattern.stages.find(stage => stage.id === nextStage.id)
       : null;
-    const sameColorSide = previous.color === 'GREEN' ? 'UP' : previous.color === 'RED' ? 'DOWN' : null;
-    const oppositeColorSide = sameColorSide === 'UP' ? 'DOWN' : sameColorSide === 'DOWN' ? 'UP' : null;
+    const largeShareSide = previous.color === 'GREEN' ? 'UP' : previous.color === 'RED' ? 'DOWN' : null;
+    const smallShareSide = largeShareSide === 'UP' ? 'DOWN' : largeShareSide === 'DOWN' ? 'UP' : null;
     const tradingMode = market ? tradingModeForWindow(market.start) : null;
     const currentWindow = {
       title: market?.title || 'Waiting for the current BTC 5-minute window',
@@ -893,8 +892,8 @@ class BtcOneMinutePatternBot extends CalibratedBot {
       } : null,
       previousCandleColor: previous.color,
       previousCandleUsedFallback: previous.usedFallback,
-      sameColorSide,
-      oppositeColorSide,
+      largeShareSide,
+      smallShareSide,
       side: nextEvaluation?.ready ? nextEvaluation.side : null,
       minuteCandles: pattern.minutes,
       stages: pattern.stages.map(stage => ({
@@ -904,7 +903,7 @@ class BtcOneMinutePatternBot extends CalibratedBot {
         attempt: schedule?.stageAttempts?.[STAGES[stage.minute - 1]?.id] || null,
       })),
       directionReason: previous.color
-        ? `${previous.color} previous 5m candle: a matching 1m close buys ${sameColorSide} for 200 shares; an opposite 1m close buys ${oppositeColorSide} for 100 shares. Apply on minutes 1–4, every day.`
+        ? `${previous.color} previous 5m candle assigns ${largeShareSide} 200 shares and ${smallShareSide} 100 shares. Each green 1m close buys DOWN; each red 1m close buys UP. Apply on minutes 1–4, every day.`
         : 'Waiting for the previous closed 5-minute candle.',
       edges: record.edges || {},
     };

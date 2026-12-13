@@ -79,7 +79,7 @@
     <div class="detailsBody">
       <div class="signal">
         <div class="tile"><label>Closed candle color</label><strong id="candleColor" class="largeSignal">—</strong></div>
-        <div class="tile"><label>200-share same-color side</label><strong id="allowedSide" class="largeSignal">Waiting</strong></div>
+        <div class="tile"><label>200-share side from previous 5m</label><strong id="allowedSide" class="largeSignal">Waiting</strong></div>
         <div class="tile"><label>Open → close</label><strong id="candlePrices">—</strong></div>
         <div class="tile"><label>Candle closed</label><strong id="candleClosedAt">—</strong></div>
       </div>
@@ -126,8 +126,8 @@
         <summary><b>Strategy rules</b></summary>
         <div class="detailsBody">
           <div class="list">
-            <div class="row"><div class="rowMain"><b>Previous 5-minute candle</b><small>A green candle makes green 1-minute closes buy UP for 200 shares; red 1-minute closes buy DOWN for 100. A red candle reverses those sizes and sides.</small></div><span class="badge">5M BTC</span></div>
-            <div class="row"><div class="rowMain"><b>First four 1-minute closes</b><small>Each close triggers its own buy: same color as the previous 5m candle gets 200 shares; opposite color gets 100. Green means UP; red means DOWN.</small></div><span class="badge">100 / 200</span></div>
+            <div class="row"><div class="rowMain"><b>Previous 5-minute candle sets size</b><small>If the previous candle is green, UP gets 200 shares and DOWN 100. If red, DOWN gets 200 and UP 100.</small></div><span class="badge">100 / 200</span></div>
+            <div class="row"><div class="rowMain"><b>First four 1-minute closes set side</b><small>Green buys DOWN; red buys UP. A doji inherits the previous effective 1m color. The previous 5m candle still decides which side gets 200 shares.</small></div><span class="badge">OPPOSITE</span></div>
             <div class="row"><div class="rowMain"><b>Daily schedule and execution</b><small>These rules run every day, including weekends. Buys use fresh visible asks and include the market's taker fees. No price or model gate applies.</small></div><span class="badge good">PAPER</span></div>
             <div class="row"><div class="rowMain"><b>Hold to official resolution</b><small>No take-profit, stop-loss, flip or recovery buy. Winning shares settle at $1; losing shares at $0.</small></div><span class="badge warn">NO TP / SL</span></div>
           </div>
@@ -203,10 +203,10 @@
     $('feedStatus').textContent=state.candleFeed?.historyStatus||state.candleFeed?.status||signal.status||'WAITING';
     $('feedStatus').className=`badge ${side?'good':'warn'}`;
     $('candleColor').textContent=color;$('candleColor').className=`largeSignal ${color==='GREEN'?'green':color==='RED'?'red':'amber'}`;
-    const sameColorSide=win.sameColorSide||'';
-    $('candleSummary').textContent=sameColorSide?`${color} · ${sameColorSide}`:color;
-    $('allowedSide').textContent=sameColorSide?`${sameColorSide} · 200`:'Waiting';
-    $('allowedSide').className=`largeSignal ${sameColorSide==='UP'?'green':sameColorSide==='DOWN'?'violet':'amber'}`;
+    const largeShareSide=win.largeShareSide||'';
+    $('candleSummary').textContent=largeShareSide?`${color} · ${largeShareSide}`:color;
+    $('allowedSide').textContent=largeShareSide?`${largeShareSide} · 200`:'Waiting';
+    $('allowedSide').className=`largeSignal ${largeShareSide==='UP'?'green':largeShareSide==='DOWN'?'violet':'amber'}`;
     $('candlePrices').textContent=candle.open&&candle.close?`${money(candle.open)} → ${money(candle.close)}`:'—';
     $('candleClosedAt').textContent=time(candle.end||candle.closeAt);
     $('directionReason').textContent=win.directionReason||signal.reason||'Waiting for a completed 5-minute candle.';
@@ -234,7 +234,7 @@
     $('minuteFeedStatus').textContent=state.minuteFeed?.historyStatus||state.minuteFeed?.status||'WAITING';
     $('minuteFeedStatus').className=`badge ${state.minuteFeed?.status==='CONNECTED'?'good':'warn'}`;
     renderMinutes(win.minuteCandles);renderStages(win.stages);
-    $('modelNotice').textContent='The same rules run every day. Each of the first four 1-minute closes triggers a paper buy: 200 shares when candle color matches the previous 5m candle, otherwise 100. Buys use current asks and taker fees; no live orders are sent.';
+    $('modelNotice').textContent='The same rules run every day. Green 1-minute closes buy DOWN and red closes buy UP; dojis inherit the prior effective 1-minute color. The previous 5m candle assigns 200 shares to its matching outcome side and 100 to the other. Buys use current asks and taker fees; no live orders are sent.';
     const minuteEntries=win.entries||[];
     $('entryCount').textContent=`${minuteEntries.length} buys`;
     $('minuteEntries').innerHTML=minuteEntries.length?minuteEntries.map(entry=>

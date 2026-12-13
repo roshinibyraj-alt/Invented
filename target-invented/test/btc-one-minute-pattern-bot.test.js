@@ -102,13 +102,13 @@ function makeBot({ previousColor = 'GREEN', askUp = 0.62, askDown = 0.39, window
   };
 }
 
-test('green previous 5m candle buys each of the first four 1m closes at its color size', () => {
+test('green previous 5m candle buys the opposite 1m side with UP 200 and DOWN 100 sizing', () => {
   const f = makeBot({ previousColor: 'GREEN', askUp: 0.62, askDown: 0.39 });
   const sequence = [
-    { colors: ['GREEN'], side: 'UP', shares: 200 },
-    { colors: ['GREEN', 'RED'], side: 'DOWN', shares: 100 },
-    { colors: ['GREEN', 'RED', 'GREEN'], side: 'UP', shares: 200 },
-    { colors: ['GREEN', 'RED', 'GREEN', 'RED'], side: 'DOWN', shares: 100 },
+    { colors: ['GREEN'], side: 'DOWN', shares: 100 },
+    { colors: ['GREEN', 'RED'], side: 'UP', shares: 200 },
+    { colors: ['GREEN', 'RED', 'GREEN'], side: 'DOWN', shares: 100 },
+    { colors: ['GREEN', 'RED', 'GREEN', 'RED'], side: 'UP', shares: 200 },
   ];
   for (let index = 0; index < sequence.length; index += 1) {
     const minute = index + 1;
@@ -126,18 +126,20 @@ test('green previous 5m candle buys each of the first four 1m closes at its colo
   assert.equal(f.bot.snapshot().strategy.maxSharesPerWindow, 800);
 });
 
-test('red previous 5m candle mirrors same-color 200 and opposite-color 100 buys', () => {
+test('red previous 5m candle buys green minutes DOWN 200 and red minutes UP 100', () => {
   const f = makeBot({ previousColor: 'RED', askUp: 0.39, askDown: 0.62 });
   f.setCandles([candle(1, 'RED')]);
   f.bot.consider('5m', start + 61_000);
-  assert.equal(f.bot.accounts['5m'].positions[0].side, 'DOWN');
-  assert.equal(f.bot.accounts['5m'].positions[0].initialShares, 200);
+  assert.equal(f.bot.accounts['5m'].positions[0].side, 'UP');
+  assert.equal(f.bot.accounts['5m'].positions[0].initialShares, 100);
 
   f.setNow(start + 121_000);
   f.setCandles([candle(1, 'RED'), candle(2, 'GREEN')]);
   f.bot.consider('5m', start + 121_000);
-  assert.equal(f.bot.accounts['5m'].positions[0].side, 'UP');
-  assert.equal(f.bot.accounts['5m'].positions[0].initialShares, 100);
+  assert.equal(f.bot.accounts['5m'].positions[0].side, 'DOWN');
+  assert.equal(f.bot.accounts['5m'].positions[0].initialShares, 200);
+  assert.equal(f.bot.accounts['5m'].positions[1].side, 'UP');
+  assert.equal(f.bot.accounts['5m'].positions[1].initialShares, 100);
 });
 
 test('doji inherits previous effective color and applies that candle size', () => {
@@ -148,14 +150,14 @@ test('doji inherits previous effective color and applies that candle size', () =
   f.setCandles([candle(1, 'RED'), candle(2, 'DOJI')]);
   f.bot.consider('5m', start + 121_000);
   assert.equal(f.bot.accounts['5m'].positions.length, 2);
-  assert.equal(f.bot.accounts['5m'].positions[0].side, 'DOWN');
-  assert.equal(f.bot.accounts['5m'].positions[0].initialShares, 100);
+  assert.equal(f.bot.accounts['5m'].positions[0].side, 'UP');
+  assert.equal(f.bot.accounts['5m'].positions[0].initialShares, 200);
   assert.deepEqual(f.bot.accounts['5m'].positions[0].minutePattern, ['RED']);
 });
 
 test('insufficient depth waits and a later fresh book fills the full stage once', () => {
   const f = makeBot({ previousColor: 'GREEN' });
-  f.setCandles([candle(1, 'GREEN')]);
+  f.setCandles([candle(1, 'RED')]);
   f.bot.records['5m'].quotes.UP.asks[0].size = 100;
   f.bot.consider('5m', start + 61_000);
   assert.equal(f.bot.accounts['5m'].positions.length, 0);
@@ -184,12 +186,12 @@ test('a previous 5m doji inherits the last earlier directional candle', () => {
 });
 
 test('the same strategy and all four entry stages remain active on a Sunday window', () => {
-  const f = makeBot({ windowStart: sundayStart, previousColor: 'GREEN', askUp: 0.60 });
+  const f = makeBot({ windowStart: sundayStart, previousColor: 'GREEN', askDown: 0.60 });
   f.setCandles([candle(1, 'GREEN', sundayStart)]);
   f.setNow(sundayStart + 61_000);
   f.bot.consider('5m', sundayStart + 61_000);
-  assert.equal(f.bot.accounts['5m'].positions[0].side, 'UP');
-  assert.equal(f.bot.accounts['5m'].positions[0].initialShares, 200);
+  assert.equal(f.bot.accounts['5m'].positions[0].side, 'DOWN');
+  assert.equal(f.bot.accounts['5m'].positions[0].initialShares, 100);
   assert.equal(f.bot.snapshot().currentWindow.tradingMode.mode, 'WEEKDAY_PATTERN');
 });
 

@@ -5,7 +5,7 @@ The service runs a paper-only BTC 5-minute strategy. It does not sign or submit 
 ## Active strategy
 
 - The same rules run every day; there is no separate weekend mode or weekday time window.
-- On each of the first four closed 1-minute candles, buy UP for green or DOWN for red. If the 1-minute color matches the previous closed 5-minute candle, buy 200 shares; otherwise buy 100 shares.
+- Each of the first four closed 1-minute candles chooses the opposite side: green buys DOWN and red buys UP. The previous closed 5-minute candle sets size: green assigns UP 200 shares and DOWN 100; red assigns DOWN 200 and UP 100.
 - A 1-minute doji inherits the previous effective 1-minute color. The first 1-minute doji inherits the previous 5-minute candle's color.
 - All entries use fresh visible ask depth, available paper cash, and the market's variable taker fees.
 - Open shares have no take-profit or stop-loss and settle using the official market outcome.
