@@ -1,0 +1,268 @@
+'use strict';
+
+const http = require('node:http');
+const crypto = require('node:crypto');
+const fs = require('node:fs');
+const path = require('node:path');
+
+const PAIRED_HTML = fs.readFileSync(path.join(__dirname, 'public', 'btc-one-minute-pattern-dashboard.html'));
+function hasValidBearerToken(req, expectedToken) {
+  const header = req.headers.authorization || '';
+  const match = /^Bearer ([^\s]+)$/i.exec(header);
+  if (!expectedToken || !match) return false;
+  const supplied = Buffer.from(match[1], 'utf8');
+  const expected = Buffer.from(expectedToken, 'utf8');
+  return supplied.length === expected.length && crypto.timingSafeEqual(supplied, expected);
+}
+
+function compactEquityCurve(points, maxPoints = 400) {
+  const valid = (Array.isArray(points) ? points : [])
+    .filter(point => point && Number.isFinite(Number(point.at))
+      && (point.equity == null || Number.isFinite(Number(point.equity))))
+    .map(point => ({ at: Number(point.at), equity: point.equity == null ? null : Number(point.equity) }))
+    .filter((point, index, normalized) => point.equity !== null
+      || index === 0 || normalized[index - 1].equity !== null);
+  if (valid.length <= maxPoints) return valid;
+
+  const gapIndices = valid.map((point, index) => point.equity === null ? index : -1).filter(index => index >= 0);
+  const gapBudget = Math.min(gapIndices.length, Math.floor(maxPoints / 2));
+  const selected = new Set();
+  if (gapBudget === gapIndices.length) {
+    gapIndices.forEach(index => selected.add(index));
+  } else if (gapBudget > 0) {
+    for (let index = 0; index < gapBudget; index += 1) {
+      selected.add(gapIndices[Math.round(index * (gapIndices.length - 1) / (gapBudget - 1))]);
+    }
+  }
+
+  const numericIndices = valid.map((point, index) => point.equity === null ? -1 : index)
+    .filter(index => index >= 0);
+  const numericBudget = Math.max(2, maxPoints - selected.size);
+  if (numericIndices.length <= numericBudget) {
+    numericIndices.forEach(index => selected.add(index));
+  } else {
+    selected.add(numericIndices[0]);
+    selected.add(numericIndices[numericIndices.length - 1]);
+    const bucketCount = Math.max(1, Math.floor((numericBudget - 2) / 2));
+    const bucketSize = numericIndices.length / bucketCount;
+    for (let bucket = 0; bucket < bucketCount; bucket += 1) {
+      const start = Math.floor(bucket * bucketSize);
+      const end = Math.max(start + 1, Math.min(numericIndices.length, Math.floor((bucket + 1) * bucketSize)));
+      let minimumIndex = numericIndices[start];
+      let maximumIndex = minimumIndex;
+      for (let offset = start + 1; offset < end; offset += 1) {
+        const index = numericIndices[offset];
+        if (valid[index].equity < valid[minimumIndex].equity) minimumIndex = index;
+        if (valid[index].equity > valid[maximumIndex].equity) maximumIndex = index;
+      }
+      selected.add(minimumIndex);
+      selected.add(maximumIndex);
+    }
+  }
+  selected.add(0);
+  selected.add(valid.length - 1);
+  return [...selected].sort((left, right) => left - right).slice(0, maxPoints).map(index => valid[index]);
+}
+
+function pick(source, fields) {
+  const selected = {};
+  if (!source || typeof source !== 'object') return selected;
+  for (const field of fields) {
+    if (source[field] !== undefined) selected[field] = source[field];
+  }
+  return selected;
+}
+
+function compactDashboardState(state) {
+  const sourceAccount = state.accounts?.['5m'] || state.account || {};
+  const compactAccount = {
+    ...pick(sourceAccount, [
+      'initialCapital', 'cash', 'settledBalance', 'realizedPnl', 'equity',
+      'knownPositionValue', 'valuationComplete', 'unrealizedPnl', 'fees',
+      'wins', 'losses', 'totalClosed', 'reservedCash', 'availableCash',
+      'activeOrders',
+    ]),
+    positions: (sourceAccount.positions || []).map(position => pick(position, [
+      'id', 'side', 'rungId', 'shares', 'entryPrice', 'cost', 'unrealizedPnl',
+      'status', 'windowStart', 'takeProfitOrderId', 'takeProfitPrice',
+      'signalMinute', 'signalStage', 'signalSide', 'entryReason',
+    ])),
+    history: (sourceAccount.history || []).slice(0, 12).map(trade => pick(trade, [
+      'id', 'side', 'rungId', 'status', 'pnl', 'initialShares', 'shares',
+      'entryPrice', 'winner', 'closedAt', 'signalMinute', 'signalStage',
+    ])),
+    equityCurve: compactEquityCurve(sourceAccount.equityCurve),
+  };
+
+  const sourceWindow = state.currentWindow || {};
+  const sourceBuzzer = sourceWindow.buzzer || {};
+  const compactBuzzer = {
+    ...pick(sourceBuzzer, [
+      'status', 'reason', 'activatedAt', 'entryWindowStart',
+      'triggerPriceMin', 'triggerPriceMax',
+    ]),
+    trigger: pick(sourceBuzzer.trigger, ['side', 'price', 'at', 'source']),
+  };
+  const compactQuotes = {};
+  for (const side of ['UP', 'DOWN']) {
+    const quote = sourceWindow.quotes?.[side];
+    if (!quote) continue;
+    compactQuotes[side] = {
+      ...pick(quote, ['bestBid', 'bestAsk']),
+      lastTrade: pick(quote.lastTrade, ['price', 'at']),
+    };
+  }
+  const compactOrders = (sourceWindow.orders || []).map(order => pick(order, [
+    'id', 'type', 'side', 'rungId', 'status', 'requestedShares', 'filledShares',
+    'remainingShares', 'limitPrice', 'averageFillPrice', 'fees', 'reason',
+  ]));
+
+  return {
+    now: state.now,
+    mode: state.mode,
+    strategy: pick(state.strategy, [
+      'id', 'name', 'warning', 'schedule', 'entryRule', 'stageShares',
+      'maxBuysPerWindow', 'maxSharesPerWindow',
+    ]),
+    status: state.status,
+    lastError: state.lastError || null,
+    accounts: { '5m': compactAccount },
+    currentWindow: {
+      title: sourceWindow.title,
+      secondsRemaining: sourceWindow.secondsRemaining,
+      start: sourceWindow.start,
+      end: sourceWindow.end,
+      tradingMode: sourceWindow.tradingMode,
+      previousCandleColor: sourceWindow.previousCandleColor,
+      sameColorSide: sourceWindow.sameColorSide,
+      oppositeColorSide: sourceWindow.oppositeColorSide,
+      previousCandle: sourceWindow.previousCandle,
+      directionReason: sourceWindow.directionReason,
+      entries: (sourceWindow.entries || []).map(entry => pick(entry, [
+        'positionId', 'side', 'shares', 'ask', 'openedAt', 'stage', 'reason',
+      ])),
+      minuteCandles: sourceWindow.minuteCandles,
+      stages: sourceWindow.stages,
+      side: sourceWindow.side,
+      entryCount: sourceWindow.entryCount,
+      sharesEntered: sourceWindow.sharesEntered,
+      nextStage: sourceWindow.nextStage,
+      reservedCash: sourceWindow.reservedCash,
+      restingOrders: (sourceWindow.restingOrders || []).map(order => pick(order, [
+        'id', 'type', 'side', 'signalSide', 'minute', 'stageId', 'status',
+        'requestedShares', 'filledShares', 'remainingShares', 'limitPrice',
+        'averageFillPrice', 'fees', 'reservedCash', 'reason',
+      ])),
+      activeOrders: (sourceWindow.activeOrders || []).map(order => pick(order, [
+        'id', 'side', 'signalSide', 'minute', 'status', 'requestedShares',
+        'filledShares', 'remainingShares', 'limitPrice', 'averageFillPrice',
+        'reservedCash',
+      ])),
+      entryStatus: sourceWindow.entryStatus,
+      status: sourceWindow.status,
+      scheduleStatus: sourceWindow.scheduleStatus,
+      decision: pick(sourceWindow.decision, ['reason']),
+      buzzer: compactBuzzer,
+      quotes: compactQuotes,
+      orders: compactOrders,
+    },
+    events: (state.events || []).slice(0, 8).map(event => pick(event, ['at', 'message', 'type'])),
+    persistence: pick(state.persistence, ['enabled', 'lastSavedAt', 'error']),
+    orderSummary: pick(state.orderSummary, ['active', 'reservedCash']),
+    marketStream: pick(state.marketStream, ['status']),
+  };
+}
+
+function startServer(bot, port, options = {}) {
+  const historyExportToken = options.historyExportToken ?? process.env.PAPER_HISTORY_EXPORT_TOKEN ?? '';
+  const server = http.createServer((req, res) => {
+    const url = new URL(req.url, 'http://localhost');
+    const pathname = url.pathname;
+    if (pathname === '/api/admin/history-export') {
+      if (req.method !== 'GET') {
+        res.writeHead(405, { Allow: 'GET', 'Cache-Control': 'no-store' });
+        res.end('method not allowed');
+        return;
+      }
+      if (!historyExportToken) {
+        res.writeHead(503, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+        res.end(JSON.stringify({ ok: false, error: 'history_export_disabled' }));
+        return;
+      }
+      if (!hasValidBearerToken(req, historyExportToken)) {
+        res.writeHead(401, {
+          'Content-Type': 'application/json',
+          'Cache-Control': 'no-store',
+          'WWW-Authenticate': 'Bearer',
+        });
+        res.end(JSON.stringify({ ok: false, error: 'unauthorized' }));
+        return;
+      }
+
+      const offsetText = url.searchParams.get('offset') ?? '0';
+      const limitText = url.searchParams.get('limit') ?? '500';
+      if (!/^\d+$/.test(offsetText) || !/^\d+$/.test(limitText)) {
+        res.writeHead(400, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+        res.end(JSON.stringify({ ok: false, error: 'invalid_pagination' }));
+        return;
+      }
+      const offset = Number(offsetText);
+      const limit = Number(limitText);
+      if (!Number.isSafeInteger(offset) || !Number.isSafeInteger(limit) || limit < 1 || limit > 1000) {
+        res.writeHead(400, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+        res.end(JSON.stringify({ ok: false, error: 'invalid_pagination' }));
+        return;
+      }
+
+      const exportData = bot.exportPaperHistory({ offset, limit });
+      res.writeHead(200, {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Cache-Control': 'no-store, max-age=0',
+        'Content-Disposition': `attachment; filename="paper-history-${offset}.json"`,
+        'Pragma': 'no-cache',
+        'X-Content-Type-Options': 'nosniff',
+      });
+      res.end(JSON.stringify(exportData));
+      return;
+    }
+    if (pathname === '/api/healthz') {
+      const state = bot.snapshot();
+      const healthy = state.status !== 'blocked_or_error' && state.status !== 'ERROR';
+      res.writeHead(healthy ? 200 : 503, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+      res.end(JSON.stringify({ ok: healthy, mode: state.mode, status: state.status,
+        modelStatus: state.model?.status, now: state.now }));
+      return;
+    }
+    if (pathname === '/api/dashboard-state') {
+      const body = JSON.stringify(compactDashboardState(bot.snapshot()));
+      res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+      res.end(body);
+      return;
+    }
+    if (pathname === '/api/state' || pathname === '/api/strategy/state') {
+      const body = JSON.stringify(bot.snapshot());
+      res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+      res.end(body);
+      return;
+    }
+    if (pathname === '/' || pathname === '/index.html') {
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
+      res.end(PAIRED_HTML);
+      return;
+    }
+    if (pathname === '/paired' || pathname === '/paired-dashboard') {
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
+      res.end(PAIRED_HTML);
+      return;
+    }
+    res.writeHead(404, { 'Content-Type': 'text/plain' });
+    res.end('not found');
+  });
+  server.listen(port, () => {
+    console.log(`[dashboard] listening on :${port}`);
+  });
+  return server;
+}
+
+module.exports = startServer;
+module.exports.compactDashboardState = compactDashboardState;

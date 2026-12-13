@@ -1,0 +1,236 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const startServer = require('../server');
+
+test('state endpoint returns the current strategy with no cache', async t => {
+  const expected = { mode: 'DEMO ONLY', strategy: { id: 'btc-5m-combined-orderflow-accumulation' } };
+  const server = startServer({ snapshot: () => expected }, 0);
+  await new Promise(resolve => server.once('listening', resolve));
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  const response = await fetch(`http://127.0.0.1:${server.address().port}/api/state?ts=123`);
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), expected);
+  assert.equal(response.headers.get('cache-control'), 'no-store');
+});
+
+test('dashboard state route serves the same live strategy snapshot', async t => {
+  const expected = { mode: 'DEMO ONLY', strategy: { id: 'btc-5m-combined-orderflow-accumulation' } };
+  const server = startServer({ snapshot: () => expected }, 0);
+  await new Promise(resolve => server.once('listening', resolve));
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  const response = await fetch(`http://127.0.0.1:${server.address().port}/api/strategy/state`);
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), expected);
+  assert.equal(response.headers.get('cache-control'), 'no-store');
+});
+
+test('compact dashboard state keeps chart extrema and avoids returning the full paper ledger', async t => {
+  const equityCurve = Array.from({ length: 1500 }, (_, index) => ({
+    at: 1000 + index * 1000,
+    equity: 5000 + Math.sin(index / 20) * 10,
+  }));
+  equityCurve[321].equity = 4400;
+  equityCurve[977].equity = 5600;
+  for (let index = 700; index <= 730; index += 1) equityCurve[index].equity = null;
+  const snapshot = {
+    now: 2000,
+    mode: 'PAPER',
+    status: 'RUNNING',
+    strategy: {
+      id: 'buzzer', warning: 'Paper only', schedule: 'Every day',
+      entryRule: '100 or 200 by candle color', maxBuysPerWindow: 4,
+      maxSharesPerWindow: 800, privateDetail: 'not for dashboard',
+    },
+    accounts: { '5m': {
+      initialCapital: 5000,
+      cash: 4200,
+      equity: 5000,
+      positions: [],
+      history: Array.from({ length: 80 }, (_, index) => ({ id: `trade-${index}`, pnl: index })),
+      totalClosed: 80,
+      equityCurve,
+    } },
+    orders: Array.from({ length: 300 }, (_, index) => ({ id: `order-${index}`, fills: Array(10).fill({ price: 0.3 }) })),
+    currentWindow: {
+      title: 'BTC window',
+      secondsRemaining: 10,
+      tradingMode: { mode: 'WEEKDAY_PATTERN', label: 'Pattern rules · every day' },
+      previousCandleColor: 'GREEN',
+      sameColorSide: 'UP',
+      oppositeColorSide: 'DOWN',
+      directionReason: 'The previous 5m candle sets the size.',
+      entries: [{ positionId: 'p1', side: 'UP', shares: 200, ask: 0.55, openedAt: 1900, stage: 'minute-1', reason: 'green close' }],
+      buzzer: { status: 'ORDERS_RESTING', trigger: { side: 'UP', price: 0.25, at: 1999 } },
+      quotes: { UP: { bestBid: 0.2, bestAsk: 0.3, lastTrade: { price: 0.25, at: 1999 } } },
+      orders: [
+        { id: 'current', type: 'LIMIT_BUY', side: 'UP', rungId: 'rung-030', status: 'RESTING', fills: Array(30).fill({ price: 0.3 }) },
+        { id: 'tp', type: 'LIMIT_SELL', side: 'UP', rungId: 'take-profit-085', status: 'RESTING', requestedShares: 200, filledShares: 0, remainingShares: 200, limitPrice: 0.85 },
+      ],
+    },
+    events: Array.from({ length: 100 }, (_, index) => ({ at: index, message: `event-${index}` })),
+    persistence: { enabled: true, error: null },
+    orderSummary: { active: 3, reservedCash: 120 },
+    marketStream: { status: 'CONNECTED', debugFrames: Array(500).fill('unused') },
+  };
+  const server = startServer({ snapshot: () => snapshot }, 0);
+  await new Promise(resolve => server.once('listening', resolve));
+  t.after(() => new Promise(resolve => server.close(resolve)));
+
+  const response = await fetch(`http://127.0.0.1:${server.address().port}/api/dashboard-state`);
+  const result = await response.json();
+  const account = result.accounts['5m'];
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get('cache-control'), 'no-store');
+  assert.equal(account.equityCurve[0].at, equityCurve[0].at);
+  assert.equal(account.equityCurve.at(-1).at, equityCurve.at(-1).at);
+  assert.ok(account.equityCurve.some(point => point.equity === 4400));
+  assert.ok(account.equityCurve.some(point => point.equity === 5600));
+  assert.ok(account.equityCurve.some(point => point.equity === null));
+  assert.ok(!account.equityCurve.some(point => point.equity === 0));
+  assert.ok(account.equityCurve.length <= 400);
+  assert.equal(account.history.length, 12);
+  assert.equal(account.totalClosed, 80);
+  assert.equal(result.currentWindow.orders.length, 2);
+  assert.equal(result.currentWindow.orders[1].type, 'LIMIT_SELL');
+  assert.equal(result.currentWindow.orders[1].limitPrice, 0.85);
+  assert.equal(result.currentWindow.buzzer.trigger.side, 'UP');
+  assert.equal(result.currentWindow.sameColorSide, 'UP');
+  assert.equal(result.currentWindow.entries[0].shares, 200);
+  assert.equal(result.strategy.entryRule, '100 or 200 by candle color');
+  assert.equal(result.strategy.maxBuysPerWindow, 4);
+  assert.equal(result.events.length, 8);
+  assert.equal(result.orders, undefined);
+  assert.equal(result.strategy.privateDetail, undefined);
+  assert.ok(Buffer.byteLength(JSON.stringify(result)) < 50000);
+  assert.equal(snapshot.accounts['5m'].equityCurve.length, 1500, 'the durable ledger must not be changed');
+});
+
+test('health endpoint reports the demo service without secrets', async t => {
+  const server = startServer({ snapshot: () => ({ mode: 'DEMO ONLY', status: 'scanning', now: 123 }) }, 0);
+  await new Promise(resolve => server.once('listening', resolve));
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  const response = await fetch(`http://127.0.0.1:${server.address().port}/api/healthz`);
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), { ok: true, mode: 'DEMO ONLY', status: 'scanning', now: 123 });
+});
+
+test('health endpoint reports strategy errors as unhealthy', async t => {
+  const server = startServer({ snapshot: () => ({ status: 'ERROR', now: 123 }) }, 0);
+  await new Promise(resolve => server.once('listening', resolve));
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  const response = await fetch(`http://127.0.0.1:${server.address().port}/api/healthz`);
+  assert.equal(response.status, 503);
+  assert.deepEqual(await response.json(), { ok: false, status: 'ERROR', now: 123 });
+});
+
+test('history export stays disabled unless configured with a secret', async t => {
+  let exportCalls = 0;
+  const server = startServer({ exportPaperHistory: () => { exportCalls += 1; return {}; } }, 0, {
+    historyExportToken: '',
+  });
+  await new Promise(resolve => server.once('listening', resolve));
+  t.after(() => new Promise(resolve => server.close(resolve)));
+
+  const response = await fetch(`http://127.0.0.1:${server.address().port}/api/admin/history-export`);
+  assert.equal(response.status, 503);
+  assert.deepEqual(await response.json(), { ok: false, error: 'history_export_disabled' });
+  assert.equal(response.headers.get('cache-control'), 'no-store');
+  assert.equal(exportCalls, 0);
+});
+
+test('history export requires a bearer token and returns paginated no-cache data', async t => {
+  const token = 'test-only-history-export-token';
+  const all = Array.from({ length: 101 }, (_, index) => ({ id: `trade-${index}` }));
+  const calls = [];
+  const server = startServer({
+    exportPaperHistory: ({ offset, limit }) => {
+      calls.push({ offset, limit });
+      const history = all.slice(offset, offset + limit);
+      const nextOffset = offset + history.length < all.length ? offset + history.length : null;
+      return {
+        offset,
+        limit,
+        totalClosed: all.length,
+        returnedClosed: history.length,
+        hasMore: nextOffset != null,
+        nextOffset,
+        history,
+      };
+    },
+  }, 0, { historyExportToken: token });
+  await new Promise(resolve => server.once('listening', resolve));
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  const url = `http://127.0.0.1:${server.address().port}/api/admin/history-export`;
+
+  const missing = await fetch(url);
+  assert.equal(missing.status, 401);
+  assert.equal((await missing.json()).error, 'unauthorized');
+  assert.equal(calls.length, 0);
+
+  const queryToken = await fetch(`${url}?offset=100&limit=10&token=${encodeURIComponent(token)}`);
+  assert.equal(queryToken.status, 401);
+  assert.equal(calls.length, 0);
+
+  const invalidPage = await fetch(`${url}?offset=-1`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  assert.equal(invalidPage.status, 400);
+  assert.equal(calls.length, 0);
+
+  const response = await fetch(`${url}?offset=100&limit=10`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get('cache-control'), 'no-store, max-age=0');
+  assert.equal(response.headers.get('x-content-type-options'), 'nosniff');
+  assert.match(response.headers.get('content-disposition'), /attachment/);
+  assert.deepEqual(await response.json(), {
+    offset: 100,
+    limit: 10,
+    totalClosed: 101,
+    returnedClosed: 1,
+    hasMore: false,
+    nextOffset: null,
+    history: [{ id: 'trade-100' }],
+  });
+  assert.deepEqual(calls, [{ offset: 100, limit: 10 }]);
+});
+
+test('root and paired routes serve the all-day candle-color dashboard', async t => {
+  const server = startServer({ snapshot: () => ({}) }, 0);
+  await new Promise(resolve => server.once('listening', resolve));
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const response = await fetch(base);
+  const html = await response.text();
+  const paired = await (await fetch(`${base}/paired`)).text();
+  assert.equal(response.status, 200);
+  assert.equal(html, paired);
+  assert.match(html, /BTC 5-minute · 1m Pattern/i);
+  assert.match(html, /These rules run every day, including weekends/i);
+  assert.match(html, /first four closes/i);
+  assert.match(html, /200 shares; opposite color gets 100/i);
+  assert.match(html, /\bBid\b/i);
+  assert.match(html, /\bAsk\b/i);
+  assert.match(html, /200-share same-color side/i);
+  assert.match(html, /fresh visible asks/i);
+  assert.match(html, /PAPER ONLY/i);
+  assert.doesNotMatch(html, /Buzzer Underdog Ladder|final 60 seconds|0\.85 limit sell/i);
+  assert.match(html, /color-scheme:\s*dark/i);
+  assert.match(html, /viewport/);
+  assert.match(html, /paper only/i);
+  assert.doesNotMatch(html, /Shadow test|SHADOW ONLY|shadowCutoffComparison|triggerPriceShadow/i);
+  assert.match(html, /tradingSchedule/);
+  assert.match(html, /minuteEntries/);
+  assert.ok(html.indexOf('Current BTC 5-minute window') < html.indexOf('Minute entries'));
+});
+
+test('unknown dashboard paths still return 404', async t => {
+  const server = startServer({ snapshot: () => ({}) }, 0);
+  await new Promise(resolve => server.once('listening', resolve));
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  const response = await fetch(`http://127.0.0.1:${server.address().port}/not-a-route`);
+  assert.equal(response.status, 404);
+});
