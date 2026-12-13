@@ -93,6 +93,10 @@ test('dashboard shows the CLOB activation trigger, market prices, and rung execu
         id: 'up-030', side: 'UP', rungId: 'rung-030', status: 'FILLED',
         requestedShares: 200, filledShares: 200, limitPrice: 0.3,
         averageFillPrice: 0.1, fees: 0.9, reason: 'Filled at the activation price.',
+      }, {
+        id: 'tp-up', type: 'LIMIT_SELL', side: 'UP', rungId: 'take-profit-085',
+        status: 'RESTING', requestedShares: 200, filledShares: 0,
+        limitPrice: 0.85, fees: 0,
       }],
     },
   });
@@ -104,6 +108,9 @@ test('dashboard shows the CLOB activation trigger, market prices, and rung execu
   assert.ok(elements.get('triggerTime').textContent);
   assert.match(elements.get('orders').innerHTML, /Limit \$0\.30 · fill \$0\.10/);
   assert.match(elements.get('orders').innerHTML, /fees \$0\.90/);
+  assert.match(elements.get('orders').innerHTML, /UP · TAKE PROFIT · 200 shares/);
+  assert.match(elements.get('orders').innerHTML, /Limit \$0\.85/);
+  assert.match(elements.get('gateClock').textContent, /trigger last 60s/);
   assert.equal(elements.get('modeText').textContent, 'PAPER · RUNNING');
   assert.deepEqual(elements.requestedUrls, ['/api/dashboard-state']);
   const chart = elements.get('equityChart');
@@ -121,7 +128,9 @@ test('dashboard is mobile-first and documents the CLOB-only ladder and paper-fil
   assert.match(html, /No BTC spot, volatility, volume, or opening-reference gate applies/i);
   assert.match(html, /\$0\.30, \$0\.20, and \$0\.10/i);
   assert.match(html, /200 shares per rung/i);
-  assert.match(html, /A fill cancels only the opposite rung at the same price/i);
+  assert.match(html, /leaves every opposite-side rung active/i);
+  assert.match(html, /resting \$0\.85 limit sell for all filled shares/i);
+  assert.match(html, /fresh best bid stays at\/above \$0\.85 for 250 ms/i);
   assert.match(html, /settle at resolution/i);
   assert.match(html, /taker fees/i);
   assert.match(html, /queue position/);

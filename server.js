@@ -84,7 +84,7 @@ function compactDashboardState(state) {
     ]),
     positions: (sourceAccount.positions || []).map(position => pick(position, [
       'id', 'side', 'rungId', 'shares', 'entryPrice', 'cost', 'unrealizedPnl',
-      'status', 'windowStart',
+      'status', 'windowStart', 'takeProfitOrderId', 'takeProfitPrice',
     ])),
     history: (sourceAccount.history || []).slice(0, 12).map(trade => pick(trade, [
       'id', 'side', 'rungId', 'status', 'pnl', 'initialShares', 'shares',
@@ -112,8 +112,8 @@ function compactDashboardState(state) {
     };
   }
   const compactOrders = (sourceWindow.orders || []).map(order => pick(order, [
-    'id', 'side', 'rungId', 'status', 'requestedShares', 'filledShares',
-    'limitPrice', 'averageFillPrice', 'fees', 'reason',
+    'id', 'type', 'side', 'rungId', 'status', 'requestedShares', 'filledShares',
+    'remainingShares', 'limitPrice', 'averageFillPrice', 'fees', 'reason',
   ]));
 
   return {

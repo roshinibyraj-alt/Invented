@@ -54,7 +54,10 @@ test('compact dashboard state keeps chart extrema and avoids returning the full 
       secondsRemaining: 10,
       buzzer: { status: 'ORDERS_RESTING', trigger: { side: 'UP', price: 0.25, at: 1999 } },
       quotes: { UP: { bestBid: 0.2, bestAsk: 0.3, lastTrade: { price: 0.25, at: 1999 } } },
-      orders: [{ id: 'current', side: 'UP', rungId: 'rung-030', status: 'RESTING', fills: Array(30).fill({ price: 0.3 }) }],
+      orders: [
+        { id: 'current', type: 'LIMIT_BUY', side: 'UP', rungId: 'rung-030', status: 'RESTING', fills: Array(30).fill({ price: 0.3 }) },
+        { id: 'tp', type: 'LIMIT_SELL', side: 'UP', rungId: 'take-profit-085', status: 'RESTING', requestedShares: 200, filledShares: 0, remainingShares: 200, limitPrice: 0.85 },
+      ],
     },
     events: Array.from({ length: 100 }, (_, index) => ({ at: index, message: `event-${index}` })),
     persistence: { enabled: true, error: null },
@@ -79,7 +82,9 @@ test('compact dashboard state keeps chart extrema and avoids returning the full 
   assert.ok(account.equityCurve.length <= 400);
   assert.equal(account.history.length, 12);
   assert.equal(account.totalClosed, 80);
-  assert.equal(result.currentWindow.orders.length, 1);
+  assert.equal(result.currentWindow.orders.length, 2);
+  assert.equal(result.currentWindow.orders[1].type, 'LIMIT_SELL');
+  assert.equal(result.currentWindow.orders[1].limitPrice, 0.85);
   assert.equal(result.currentWindow.buzzer.trigger.side, 'UP');
   assert.equal(result.events.length, 8);
   assert.equal(result.orders, undefined);
@@ -197,7 +202,8 @@ test('root and paired routes serve the buzzer ladder dashboard', async t => {
   assert.match(html, /Best bid/i);
   assert.match(html, /Best ask/i);
   assert.match(html, /No BTC spot, volatility, volume, or opening-reference gate applies/i);
-  assert.match(html, /Filled positions settle at resolution/i);
+  assert.match(html, /resting \$0\.85 limit sell/i);
+  assert.match(html, /unsold shares settle at resolution/i);
   assert.match(html, /PAPER ONLY/i);
   assert.doesNotMatch(html, /Two-Stop Shadow Gate|recovery flip|0\.70–0\.73|1m Pattern/i);
   assert.match(html, /color-scheme:\s*dark/i);

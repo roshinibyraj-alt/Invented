@@ -113,14 +113,14 @@
 
   <section class="card">
     <div class="sectionhead"><div><div class="label">Orders in this window</div><h2 style="margin:4px 0 0">Buzzer limit ladder</h2></div><div id="orderCount" class="tag">0 active</div></div>
-    <div class="notice">During the final 60 seconds, any UP or DOWN CLOB last-trade price from $0.10 through $0.91 inclusive activates six 200-share limit orders: both sides at $0.30, $0.20, and $0.10. No BTC spot, volatility, volume, or opening-reference gate applies. A fill cancels only the opposite rung at the same price. Filled positions settle at resolution.</div>
+    <div class="notice">During the final 60 seconds, any UP or DOWN CLOB last-trade price from $0.10 through $0.91 inclusive activates six 200-share limit orders: both sides at $0.30, $0.20, and $0.10. No BTC spot, volatility, volume, or opening-reference gate applies. A buy fill leaves every opposite-side rung active and places a resting $0.85 limit sell for all filled shares on that side. The sell is simulated after the fresh best bid stays at/above $0.85 for 250 ms; unsold shares settle at resolution.</div>
     <div id="orders" class="rows"><div class="empty">No entry order yet.</div></div>
   </section>
 
   <section class="card">
     <div class="sectionhead"><div><div class="label">Paper performance</div><h2 style="margin:4px 0 0">Equity history</h2></div><div id="closedCount" class="tag">0 settled</div></div>
     <div class="chartwrap"><svg id="equityChart" class="chart" viewBox="0 0 800 220" role="img" aria-label="Paper equity chart"></svg></div>
-    <div class="fineprint">The paper ledger starts at $5,000. Marketable-at-activation fills use variable taker fees; resting fills have no taker fee. Rebates are not assumed. The chart preserves gaps when positions lack valid marks; it does not count unknown values as zero.</div>
+    <div class="fineprint">The paper ledger starts at $5,000. Marketable-at-activation fills use variable taker fees; resting buy and sell limits have no taker fee. Rebates are not assumed. The chart preserves gaps when positions lack valid marks; it does not count unknown values as zero.</div>
     <div class="fineprint">The price-touch simulation does not validate book depth or queue position.</div>
   </section>
 
@@ -227,7 +227,7 @@
     const buzzer=win.buzzer||{},trigger=buzzer.trigger||{};
     const gateStatus=String(buzzer.status||win.entryStatus||'WAITING').replaceAll('_',' ');
     setText('gateStatus',gateStatus);$('gateStatus').className=`signal ${/ORDERS RESTING|LADDER COMPLETE/.test(gateStatus)?'green':/UNAVAILABLE|ERROR/.test(gateStatus)?'red':'amber'}`;
-    setText('gateClock',win.secondsRemaining==null?'Waiting for market':`${win.secondsRemaining}s left · trigger last 20s`);
+    setText('gateClock',win.secondsRemaining==null?'Waiting for market':`${win.secondsRemaining}s left · trigger last 60s`);
     setText('windowStatus',buzzer.reason||win.decision?.reason||win.status||'Waiting for market data.');
     $('windowStatus').className=`notice ${buzzer.activatedAt?'good':buzzer.status==='MARKET_NOT_ACCEPTING_ORDERS'?'warn':''}`;
     setText('equity',money(account.equity));setText('cash',money(account.cash));
@@ -246,13 +246,16 @@
     $('orders').innerHTML=orders.length?orders.map(o=>{
       const statusClass=o.status==='FILLED'?'green':o.status==='PARTIAL'?'amber':o.status==='RESTING'?'cyan':'muted';
       const fillPrice=o.averageFillPrice??o.fills?.[0]?.price;
-      return `<div class="row"><div class="rowmain"><b class="${sideClass(o.side)}">${esc(o.side)} · ${esc(o.rungId)} · ${Number(o.requestedShares)} shares</b><small>Filled ${Number(o.filledShares||0).toFixed(2)} / ${Number(o.requestedShares)} · ${esc(o.reason||'')}</small></div><div class="right"><span class="orderstate ${statusClass}">${esc(o.status.replaceAll('_',' '))}</span><small>Limit ${price(o.limitPrice)} · fill ${price(fillPrice)} · fees ${money(o.fees||0)}</small></div></div>`;
+      const isSell=o.type==='LIMIT_SELL';
+      const label=isSell?`${esc(o.side)} · TAKE PROFIT · ${Number(o.requestedShares)} shares`:`${esc(o.side)} · ${esc(o.rungId)} · ${Number(o.requestedShares)} shares`;
+      const progress=isSell?`Sold ${Number(o.filledShares||0).toFixed(2)} / ${Number(o.requestedShares)}`:`Filled ${Number(o.filledShares||0).toFixed(2)} / ${Number(o.requestedShares)}`;
+      return `<div class="row"><div class="rowmain"><b class="${sideClass(o.side)}">${label}</b><small>${progress} · ${esc(o.reason||'')}</small></div><div class="right"><span class="orderstate ${statusClass}">${esc(o.status.replaceAll('_',' '))}</span><small>Limit ${price(o.limitPrice)} · fill ${price(fillPrice)} · fees ${money(o.fees||0)}</small></div></div>`;
     }).join(''):'<div class="empty">No ladder orders in this window.</div>';
     setText('closedCount',`${Number(account.totalClosed||0)} settled`);
     setText('positionCount',`${(account.positions||[]).length} open`);
     renderChart(account.equityCurve||[]);
     $('positions').innerHTML=(account.positions||[]).length?account.positions.map(p=>
-      `<div class="row"><div class="rowmain"><b class="${sideClass(p.side)}">${esc(p.side)} · ${esc(p.rungId||'single entry')} · ${Number(p.shares||0).toFixed(2)} shares</b><small>Entry ${price(p.entryPrice)} · cost ${money(p.cost)} · ${esc(p.status||'OPEN')} · held to resolution</small></div><div class="right">${money(p.unrealizedPnl)}<small>floating P&amp;L</small></div></div>`
+      `<div class="row"><div class="rowmain"><b class="${sideClass(p.side)}">${esc(p.side)} · ${esc(p.rungId||'single entry')} · ${Number(p.shares||0).toFixed(2)} shares</b><small>Entry ${price(p.entryPrice)} · cost ${money(p.cost)} · ${esc(p.status||'OPEN')} · ${p.takeProfitOrderId?`$${Number(p.takeProfitPrice||0.85).toFixed(2)} sell limit resting`:'held to resolution'}</small></div><div class="right">${money(p.unrealizedPnl)}<small>floating P&amp;L</small></div></div>`
     ).join(''):'<div class="empty">No open positions.</div>';
     $('history').innerHTML=(account.history||[]).length?account.history.slice(0,12).map(p=>{
       const pnl=Number(p.pnl||0);

@@ -1,8 +1,8 @@
 {
   "name": "invented-btc5m-buzzer-ladder-paper-bot",
-  "version": "7.0.0",
+  "version": "8.0.0",
   "private": true,
-  "description": "Paper-only BTC 5m buzzer bot with a CLOB price-band trigger and a two-sided limit ladder.",
+  "description": "Paper-only BTC 5m buzzer bot with a CLOB price-band trigger, two-sided limit ladder, and resting take-profit sells.",
   "main": "index.js",
   "scripts": {
     "start": "node index.js",

@@ -8,6 +8,7 @@ const {
   WINDOW_MS,
   PREWINDOW_MS,
   ENTRY_WINDOW_MS,
+  TAKE_PROFIT_PRICE,
 } = require('../btc-prewindow-ladder-strategy');
 const { restoreOrResetLedger } = require('../index');
 
@@ -163,12 +164,15 @@ test('either CLOB side triggers inclusively at $0.10 and $0.91 without BTC filte
     const schedule = f.bot.scheduleFor(f.market);
     assert.equal(schedule.buzzer.trigger.side, side);
     assert.equal(schedule.buzzer.trigger.price, price);
-    assert.equal(schedule.buzzer.status, price === 0.10 ? 'LADDER_COMPLETE' : 'ORDERS_RESTING');
-    assert.equal(f.bot.orders.length, 6);
+    assert.equal(schedule.buzzer.status, 'ORDERS_RESTING');
+    assert.equal(f.bot.orders.length, price === 0.10 ? 7 : 6);
     if (price === 0.10) {
       assert.equal(f.bot.orders.filter(order => order.side === 'UP' && order.status === 'FILLED').length, 3);
       assert.equal(f.bot.orders.filter(order => order.side === 'DOWN'
-        && order.status === 'CANCELLED_BY_OPPOSITE_FILL').length, 3);
+        && order.status === 'RESTING').length, 3);
+      const takeProfit = f.bot.orders.find(order => order.type === 'LIMIT_SELL');
+      assert.equal(takeProfit.limitPrice, TAKE_PROFIT_PRICE);
+      assert.equal(takeProfit.requestedShares, 600);
     }
   }
 });
@@ -185,7 +189,7 @@ test('prices outside the inclusive CLOB activation band do not place orders', ()
   assert.equal(f.bot.orders.length, 0);
 });
 
-test('later rung fills need a 250ms confirmed price touch and cancel only the matching opposite rung', async () => {
+test('later rung fills need a 250ms confirmed price touch and keep the opposite ladder active', () => {
   const f = fixture();
   const schedule = f.bot.scheduleFor(f.market);
   f.setTime(f.market.end - ENTRY_WINDOW_MS);
@@ -208,11 +212,93 @@ test('later rung fills need a 250ms confirmed price touch and cancel only the ma
   f.bot.processBuzzerOrders(f.market, schedule, f.now);
   const filled = f.bot.orders.find(order => order.side === 'UP' && order.rungId === 'rung-030');
   const opposite = f.bot.orders.find(order => order.side === 'DOWN' && order.rungId === 'rung-030');
+  const takeProfit = f.bot.orders.find(order => order.type === 'LIMIT_SELL' && order.side === 'UP');
   assert.equal(filled.status, 'FILLED');
   assert.equal(filled.averageFillPrice, 0.28);
   assert.equal(filled.fees, 0);
-  assert.equal(opposite.status, 'CANCELLED_BY_OPPOSITE_FILL');
-  assert.equal(f.bot.orders.filter(order => order.status === 'RESTING').length, 4);
+  assert.equal(opposite.status, 'RESTING');
+  assert.equal(f.bot.orders.filter(order => order.type === 'LIMIT_BUY'
+    && order.side === 'DOWN' && order.status === 'RESTING').length, 3);
+  assert.equal(takeProfit.status, 'RESTING');
+  assert.equal(takeProfit.requestedShares, 200);
+  assert.equal(takeProfit.limitPrice, TAKE_PROFIT_PRICE);
+  assert.equal(f.bot.orders.filter(order => order.status === 'RESTING').length, 6);
+});
+
+test('the $0.85 sell limit aggregates filled same-side shares and closes them after a confirmed bid touch', () => {
+  const f = fixture();
+  const schedule = f.bot.scheduleFor(f.market);
+  f.setTime(f.market.end - ENTRY_WINDOW_MS);
+  f.emit('UP', 0.35, 12, 'BUY', f.now);
+
+  const buy030 = f.bot.orders.find(order => order.type === 'LIMIT_BUY'
+    && order.side === 'UP' && order.rungId === 'rung-030');
+  f.setTime(f.now + 100);
+  f.bot.lastTradePrices.UP = { price: 0.28, at: f.now, action: 'SELL' };
+  f.bot.processBuzzerOrders(f.market, schedule, f.now);
+  f.setTime(f.now + 260);
+  f.bot.lastTradePrices.UP = { price: 0.28, at: f.now, action: 'SELL' };
+  f.bot.processBuzzerOrders(f.market, schedule, f.now);
+
+  const buy020 = f.bot.orders.find(order => order.type === 'LIMIT_BUY'
+    && order.side === 'UP' && order.rungId === 'rung-020');
+  f.setTime(f.now + 100);
+  f.bot.lastTradePrices.UP = { price: 0.18, at: f.now, action: 'SELL' };
+  f.bot.processBuzzerOrders(f.market, schedule, f.now);
+  f.setTime(f.now + 260);
+  f.bot.lastTradePrices.UP = { price: 0.18, at: f.now, action: 'SELL' };
+  f.bot.processBuzzerOrders(f.market, schedule, f.now);
+
+  const takeProfit = f.bot.orders.find(order => order.type === 'LIMIT_SELL' && order.side === 'UP');
+  assert.equal(buy030.status, 'FILLED');
+  assert.equal(buy020.status, 'FILLED');
+  assert.equal(takeProfit.requestedShares, 400);
+  assert.equal(takeProfit.remainingShares, 400);
+  assert.equal(f.bot.orders.find(order => order.type === 'LIMIT_BUY'
+    && order.side === 'DOWN' && order.rungId === 'rung-030').status, 'RESTING');
+
+  f.record.quotes.UP = f.quoteFor('UP', {
+    bestBid: 0.85,
+    bids: [{ price: 0.85, size: 1000 }],
+  });
+  f.setTime(f.now + 10);
+  f.bot.processBuzzerOrders(f.market, schedule, f.now);
+  assert.equal(takeProfit.status, 'RESTING');
+  f.setTime(f.now + 260);
+  f.bot.processBuzzerOrders(f.market, schedule, f.now);
+
+  assert.equal(takeProfit.status, 'FILLED');
+  assert.equal(takeProfit.filledShares, 400);
+  assert.equal(takeProfit.averageFillPrice, 0.85);
+  assert.equal(takeProfit.fees, 0);
+  assert.equal(f.bot.accounts['5m'].positions.some(position => position.side === 'UP'), false);
+  assert.equal(f.bot.accounts['5m'].history.filter(position => position.status === 'TAKE_PROFIT').length, 2);
+  assert.equal(f.bot.accounts['5m'].cash, 5000 - (200 * 0.28 + 200 * 0.18) + 340);
+});
+
+test('an active take-profit and unfilled opposite-side buys survive a paper-ledger restart', async () => {
+  const f = fixture();
+  const schedule = f.bot.scheduleFor(f.market);
+  let saved = null;
+  f.bot.ledgerStore = { async save(ledger) { saved = structuredClone(ledger); } };
+  f.bot.historyResetRequestId = Bot.RESET_REQUEST_ID;
+  f.setTime(f.market.end - ENTRY_WINDOW_MS);
+  f.emit('UP', 0.35, 12, 'BUY', f.now);
+  f.setTime(f.now + 100);
+  f.bot.lastTradePrices.UP = { price: 0.28, at: f.now, action: 'SELL' };
+  f.bot.processBuzzerOrders(f.market, schedule, f.now);
+  f.setTime(f.now + 260);
+  f.bot.lastTradePrices.UP = { price: 0.28, at: f.now, action: 'SELL' };
+  f.bot.processBuzzerOrders(f.market, schedule, f.now);
+  await f.bot.flushLedger();
+
+  const restarted = new Bot({ now: () => f.now + 500 });
+  restarted.restoreLedger(saved);
+  assert.equal(restarted.accounts['5m'].positions.length, 1);
+  assert.equal(restarted.orders.find(order => order.type === 'LIMIT_SELL').limitPrice, 0.85);
+  assert.equal(restarted.orders.filter(order => order.type === 'LIMIT_BUY'
+    && order.side === 'DOWN' && order.status === 'RESTING').length, 3);
+  assert.equal(restarted.reservedCash(), 180);
 });
 
 test('pre-window monitor stores the target market prices and sends its signal to that market', () => {

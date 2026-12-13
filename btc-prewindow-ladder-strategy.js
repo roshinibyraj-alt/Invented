@@ -6,6 +6,7 @@ const ENTRY_POLL_MS = 50;
 const FILL_CONFIRM_MS = 250;
 const SIGNAL_MIN_PRICE = 0.10;
 const SIGNAL_MAX_PRICE = 0.91;
+const TAKE_PROFIT_PRICE = 0.85;
 const LEGACY_SIGNAL_PRICE = 0.55;
 const PREWINDOW_MS = 10 * 1000;
 const ENTRY_CUTOFF_MS = 1 * 1000;
@@ -34,7 +35,7 @@ const RUNGS = Object.freeze([
 const STRATEGY = Object.freeze({
   id: 'invented-btc5m-buzzer-ladder-v6',
   name: 'BTC 5m · Buzzer Underdog Ladder',
-  version: 7,
+  version: 8,
   mode: 'PAPER',
   liveTradingEnabled: false,
   timeframes: ['5m'],
@@ -42,12 +43,12 @@ const STRATEGY = Object.freeze({
   priceDisplayRule: 'Use only fresh UP/DOWN Polymarket CLOB last-trade prices for ladder activation; BTC spot is not an entry filter.',
   signalSource: 'Polymarket CLOB UP/DOWN last_trade_price events.',
   signalRule: 'During the final 60 seconds, the first UP or DOWN CLOB last-trade price between $0.10 and $0.91 inclusive activates the ladder.',
-  entryRule: 'When the condition first qualifies, post UP and DOWN resting limit buys at $0.30, $0.20, and $0.10, 200 shares per rung. At activation, each rung at or above its side’s observed price fills at that observed price.',
+  entryRule: 'When the condition first qualifies, post UP and DOWN resting limit buys at $0.30, $0.20, and $0.10, 200 shares per rung. At activation, each rung at or above its side’s observed price fills at that observed price. A fill does not cancel any opposite-side rung.',
   targetShares: RUNGS.reduce((sum, rung) => sum + rung.shares, 0),
   entryLeadMs: ENTRY_WINDOW_MS,
   buyExecution: 'Price-touch paper model: when last-traded token price is at/below a rung at activation, fill its full 200 shares at the observed price. For later crossings, require the price to remain at/below the limit for 250 ms. This assumes sufficient size and does not model queue position or book depth.',
   fees: 'Immediately marketable fills pay the market’s variable taker fee. Resting maker fills pay no taker fee; rebates are not assumed.',
-  exits: 'Hold filled shares through the 5-minute market and settle at official resolution. No stop-loss, take-profit, or signal-based sale is used.',
+  exits: 'After any buy fill, place or update a resting $0.85 limit sell covering all open shares on that side. The opposite-side buy ladder remains active. Unsold shares settle at official resolution.',
   warning: 'Paper-only price-touch simulation. Full-size fills are assumed and do not model order-book depth, queue position, or live execution.',
 });
 
@@ -116,6 +117,7 @@ module.exports = {
   SIGNAL_PRICE,
   SIGNAL_MIN_PRICE,
   SIGNAL_MAX_PRICE,
+  TAKE_PROFIT_PRICE,
   TARGET_SHARES,
   ENTRY_WINDOW_MS,
   ENTRY_POLL_MS,

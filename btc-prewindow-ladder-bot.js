@@ -8,6 +8,7 @@ const {
   SIGNAL_PRICE,
   SIGNAL_MIN_PRICE,
   SIGNAL_MAX_PRICE,
+  TAKE_PROFIT_PRICE,
   TARGET_SHARES,
   ENTRY_WINDOW_MS,
   ENTRY_POLL_MS,
@@ -795,6 +796,7 @@ class BtcPrewindowLadderBot extends CalibratedBot {
   processBuzzerOrders(market, schedule, now = this.now(), activationPass = false) {
     const account = this.accounts['5m'];
     const active = this.orders.filter(order => activeOrder(order)
+      && order.type === 'LIMIT_BUY'
       && Number(order.windowStart) === Number(market.start)
       && order.strategyId === STRATEGY.id)
       .sort((a, b) => {
@@ -894,41 +896,185 @@ class BtcPrewindowLadderBot extends CalibratedBot {
         proceeds: 0,
         sales: [],
         fills: [fill],
+        takeProfitOrderId: null,
+        takeProfitPrice: TAKE_PROFIT_PRICE,
         openedAt: now,
         mark: null,
         status: 'OPEN',
       };
       account.positions.unshift(position);
-      const opposite = this.orders.find(candidate => activeOrder(candidate)
-        && candidate.strategyId === STRATEGY.id
-        && Number(candidate.windowStart) === Number(order.windowStart)
-        && candidate.side !== order.side
-        && candidate.rungId === order.rungId);
-      if (opposite) {
-        opposite.status = 'CANCELLED_BY_OPPOSITE_FILL';
-        opposite.cancelledAt = now;
-        opposite.cancelledShares = Number(opposite.remainingShares || 0);
-        opposite.remainingShares = 0;
-        opposite.reservedCash = 0;
-        opposite.reason = `Cancelled because the ${order.side} ${order.rungId} rung filled.`;
-      }
-      this.log(`${order.side} ${order.rungId} filled ${shares} shares at $${fillPrice.toFixed(2)}${fillFee ? ` plus $${fillFee.toFixed(4)} taker fee` : ' with no taker fee'}; matching opposite rung cancelled.`);
+      this.upsertTakeProfitOrder(market, position, now);
+      this.log(`${order.side} ${order.rungId} filled ${shares} shares at $${fillPrice.toFixed(2)}${fillFee ? ` plus $${fillFee.toFixed(4)} taker fee` : ' with no taker fee'}; opposite-side ladder remains active and a $${TAKE_PROFIT_PRICE.toFixed(2)} limit sell is resting.`);
       changed = true;
     }
+    if (this.processBuzzerTakeProfitOrders(market, now)) changed = true;
     if (changed) {
       const activeCount = this.orders.filter(order => activeOrder(order)
         && Number(order.windowStart) === Number(market.start)
         && order.strategyId === STRATEGY.id).length;
+      const activeRungCount = this.orders.filter(order => activeOrder(order)
+        && order.type === 'LIMIT_BUY'
+        && Number(order.windowStart) === Number(market.start)
+        && order.strategyId === STRATEGY.id).length;
       const filledCount = this.orders.filter(order => order.strategyId === STRATEGY.id
+        && order.type === 'LIMIT_BUY'
         && Number(order.windowStart) === Number(market.start)
         && Number(order.filledShares) > 0).length;
       schedule.buzzer.status = activeCount ? 'ORDERS_RESTING' : 'LADDER_COMPLETE';
-      schedule.buzzer.activeRungs = activeCount;
+      schedule.buzzer.activeRungs = activeRungCount;
+      schedule.buzzer.activeOrders = activeCount;
       schedule.buzzer.filledRungs = filledCount;
       schedule.entryStatus = schedule.buzzer.status;
       schedule.entryReason = schedule.buzzer.reason;
       this.dirty = true;
     }
+  }
+
+  upsertTakeProfitOrder(market, position, now) {
+    const active = this.orders.find(order => activeOrder(order)
+      && order.type === 'LIMIT_SELL'
+      && order.strategyId === STRATEGY.id
+      && Number(order.windowStart) === Number(position.windowStart)
+      && order.side === position.side);
+    if (active) {
+      active.positionIds ||= [];
+      if (!active.positionIds.includes(position.id)) active.positionIds.push(position.id);
+      active.requestedShares = Number(active.requestedShares || 0) + Number(position.shares);
+      active.remainingShares = Number(active.remainingShares || 0) + Number(position.shares);
+      active.crossedAt = null;
+      position.takeProfitOrderId = active.id;
+      active.reason = `Resting $${TAKE_PROFIT_PRICE.toFixed(2)} limit sell now covers ${active.remainingShares} filled shares on ${position.side}.`;
+      return active;
+    }
+
+    const id = `buzzer-tp-${market.start}-${position.side}-${++this.orderSequence}`;
+    const order = {
+      id,
+      strategyId: STRATEGY.id,
+      type: 'LIMIT_SELL',
+      execution: 'POST_ONLY_MAKER',
+      marketId: String(market.id || market.slug),
+      marketSlug: market.slug,
+      marketTitle: market.title,
+      tokenId: String(market.tokens[position.side]),
+      side: position.side,
+      rungId: 'take-profit-085',
+      windowStart: Number(market.start),
+      windowEnd: Number(market.end),
+      requestedShares: Number(position.shares),
+      filledShares: 0,
+      remainingShares: Number(position.shares),
+      limitPrice: TAKE_PROFIT_PRICE,
+      placedAt: now,
+      status: 'RESTING',
+      reservedCash: 0,
+      fees: 0,
+      positionIds: [position.id],
+      crossedAt: null,
+      reason: `Resting $${TAKE_PROFIT_PRICE.toFixed(2)} limit sell for ${position.shares} filled ${position.side} shares; the opposite-side ladder remains active.`,
+    };
+    position.takeProfitOrderId = id;
+    this.orders.unshift(order);
+    this.dirty = true;
+    return order;
+  }
+
+  processBuzzerTakeProfitOrders(market, now = this.now()) {
+    const active = this.orders.filter(order => activeOrder(order)
+      && order.type === 'LIMIT_SELL'
+      && order.strategyId === STRATEGY.id
+      && Number(order.windowStart) === Number(market.start));
+    let changed = false;
+    const account = this.accounts['5m'];
+    for (const order of active) {
+      const quote = this.records['5m']?.quotes?.[order.side];
+      if (!this.fresh(quote, market, order.side, now, MAX_TRADE_AGE_MS)
+        || quote.bestBid == null || Number(quote.bestBid) < TAKE_PROFIT_PRICE) {
+        if (order.crossedAt != null) {
+          order.crossedAt = null;
+          changed = true;
+        }
+        continue;
+      }
+      if (order.crossedAt == null || !Number.isFinite(Number(order.crossedAt))) {
+        order.crossedAt = now;
+        changed = true;
+        continue;
+      }
+      if (now - Number(order.crossedAt) < FILL_CONFIRM_MS) continue;
+
+      const latestQuote = this.records['5m']?.quotes?.[order.side];
+      if (!this.fresh(latestQuote, market, order.side, now, MAX_TRADE_AGE_MS)
+        || latestQuote.bestBid == null || Number(latestQuote.bestBid) < TAKE_PROFIT_PRICE) {
+        order.crossedAt = null;
+        changed = true;
+        continue;
+      }
+      const positionIds = new Set(order.positionIds || []);
+      const positions = account.positions.filter(position => positionIds.has(position.id)
+        && position.side === order.side
+        && Number(position.windowStart) === Number(order.windowStart));
+      const sharesToSell = Math.min(Number(order.remainingShares || 0),
+        positions.reduce((sum, position) => sum + Number(position.shares || 0), 0));
+      if (!(sharesToSell > 1e-8)) {
+        order.status = 'CANCELLED_NO_OPEN_SHARES';
+        order.cancelledAt = now;
+        order.remainingShares = 0;
+        order.reason = 'Cancelled because no open shares remain for this take-profit order.';
+        changed = true;
+        continue;
+      }
+
+      let remaining = sharesToSell;
+      let proceeds = 0;
+      const closed = [];
+      for (const position of positions) {
+        if (remaining <= 1e-8) break;
+        const sold = Math.min(remaining, Number(position.shares || 0));
+        if (!(sold > 1e-8)) continue;
+        const saleProceeds = sold * TAKE_PROFIT_PRICE;
+        position.shares = Number(position.shares) - sold;
+        position.proceeds = Number(position.proceeds || 0) + saleProceeds;
+        position.exitFees = Number(position.exitFees || 0);
+        position.sales ||= [];
+        position.sales.push({
+          price: TAKE_PROFIT_PRICE,
+          shares: sold,
+          fee: 0,
+          at: now,
+          orderId: order.id,
+          type: 'LIMIT_SELL',
+        });
+        proceeds += saleProceeds;
+        remaining -= sold;
+        if (position.shares <= 1e-8) {
+          position.shares = Number(position.initialShares || sold);
+          position.closedAt = now;
+          position.exitPrice = (Number(position.proceeds) + position.exitFees)
+            / (Number(position.initialShares) || sold);
+          position.payout = Number(position.proceeds);
+          position.pnl = Number(position.proceeds) - Number(position.cost)
+            - Number(position.entryFees ?? position.fees ?? 0);
+          position.status = 'TAKE_PROFIT';
+          position.mark = null;
+          closed.push(position);
+        }
+      }
+      account.cash += proceeds;
+      account.positions = account.positions.filter(position => !closed.includes(position));
+      account.history.unshift(...closed);
+      order.filledShares = Number(order.filledShares || 0) + sharesToSell;
+      order.remainingShares = Math.max(0, Number(order.requestedShares) - order.filledShares);
+      order.averageFillPrice = TAKE_PROFIT_PRICE;
+      order.fees = 0;
+      order.filledAt = now;
+      order.status = order.remainingShares <= 1e-8 ? 'FILLED' : 'PARTIAL';
+      order.reason = `Sold ${sharesToSell} shares at the $${TAKE_PROFIT_PRICE.toFixed(2)} limit after the fresh best bid stayed at/above the limit for ${FILL_CONFIRM_MS} ms; no maker fee was applied.`;
+      changed = true;
+      this.log(`${order.side} take-profit limit sold ${sharesToSell} shares at $${TAKE_PROFIT_PRICE.toFixed(2)} with no maker fee.`);
+    }
+    if (changed) this.dirty = true;
+    return changed;
   }
 
   evaluatePreOpenEntry(now = this.now()) {
@@ -1140,7 +1286,7 @@ class BtcPrewindowLadderBot extends CalibratedBot {
     const action = positions.length ? 'POSITION_OPEN'
       : activeOrders.length ? 'ORDERS_RESTING' : schedule.buzzer.status;
     const reason = positions.length
-      ? `Holding ${positions.length} rung position(s) to market resolution.`
+      ? `Holding ${positions.length} rung position(s); resting $${TAKE_PROFIT_PRICE.toFixed(2)} take-profit sell(s) are active where applicable.`
       : schedule.buzzer.reason || schedule.buzzer.status.replaceAll('_', ' ').toLowerCase();
     this.decide(record, action, reason, {
       entryStatus: schedule.buzzer.status,
@@ -1269,7 +1415,11 @@ class BtcPrewindowLadderBot extends CalibratedBot {
       const buzzerOrder = order.strategyId === STRATEGY.id
         && RUNGS.some(rung => rung.id === order.rungId)
         && order.execution === 'POST_ONLY_MAKER';
-      if ((!legacyOrder && !singleEntry && !buzzerOrder)
+      const takeProfitOrder = order.strategyId === STRATEGY.id
+        && order.type === 'LIMIT_SELL'
+        && order.rungId === 'take-profit-085'
+        && order.execution === 'POST_ONLY_MAKER';
+      if ((!legacyOrder && !singleEntry && !buzzerOrder && !takeProfitOrder)
         || !SIDES.includes(order.side)
         || (order.limitPrice != null && !Number.isFinite(Number(order.limitPrice)))
         || !Number.isFinite(Number(order.requestedShares))
@@ -1671,6 +1821,7 @@ BtcPrewindowLadderBot.WINDOW_MS = WINDOW_MS;
 BtcPrewindowLadderBot.PREWINDOW_MS = PREWINDOW_MS;
 BtcPrewindowLadderBot.ENTRY_CUTOFF_MS = ENTRY_CUTOFF_MS;
 BtcPrewindowLadderBot.TARGET_SHARES = TARGET_SHARES;
+BtcPrewindowLadderBot.TAKE_PROFIT_PRICE = TAKE_PROFIT_PRICE;
 BtcPrewindowLadderBot.activeOrder = activeOrder;
 
 module.exports = BtcPrewindowLadderBot;
