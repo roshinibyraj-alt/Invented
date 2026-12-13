@@ -195,14 +195,14 @@ test('root and paired routes serve the weekday/weekend candle-pattern dashboard'
   assert.equal(response.status, 200);
   assert.equal(html, paired);
   assert.match(html, /BTC 5-minute · 1m Pattern/i);
-  assert.match(html, /Weekend resting buy limits/i);
+  assert.match(html, /Weekend immediate buys/i);
   assert.match(html, /Monday 10:00 to Friday 15:00 Brisbane time/i);
-  assert.match(html, /\$0\.40 limit buy/i);
+  assert.match(html, /no price cap/i);
   assert.match(html, /100\/100\/300/i);
   assert.match(html, /\bBid\b/i);
   assert.match(html, /\bAsk\b/i);
   assert.match(html, /opposite the signal/i);
-  assert.match(html, /observed ask/i);
+  assert.match(html, /available asks/i);
   assert.match(html, /PAPER ONLY/i);
   assert.doesNotMatch(html, /Buzzer Underdog Ladder|final 60 seconds|0\.85 limit sell/i);
   assert.match(html, /color-scheme:\s*dark/i);
@@ -211,7 +211,7 @@ test('root and paired routes serve the weekday/weekend candle-pattern dashboard'
   assert.doesNotMatch(html, /Shadow test|SHADOW ONLY|shadowCutoffComparison|triggerPriceShadow/i);
   assert.match(html, /tradingSchedule/);
   assert.match(html, /weekendOrders/);
-  assert.ok(html.indexOf('Current BTC 5-minute window') < html.indexOf('Weekend resting buy limits'));
+  assert.ok(html.indexOf('Current BTC 5-minute window') < html.indexOf('Weekend immediate buys'));
 });
 
 test('unknown dashboard paths still return 404', async t => {

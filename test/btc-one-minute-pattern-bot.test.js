@@ -186,7 +186,7 @@ test('a previous 5m doji inherits the last earlier directional candle', () => {
   assert.equal(f.bot.snapshot().currentWindow.previousCandleUsedFallback, true);
 });
 
-test('weekend pattern signal places an opposite-side $0.40 limit and prices an immediate fill at the observed ask', () => {
+test('weekend pattern signal immediately buys the opposite side at the observed ask', () => {
   const f = makeBot({ windowStart: weekendStart, previousColor: 'GREEN', askDown: 0.35 });
   f.bot.records['5m'].market.feesEnabled = true;
   f.bot.records['5m'].market.feeSchedule = { rate: 0.05, exponent: 1 };
@@ -194,50 +194,38 @@ test('weekend pattern signal places an opposite-side $0.40 limit and prices an i
   f.setNow(weekendStart + 61_000);
   f.bot.consider('5m', weekendStart + 61_000);
 
-  const order = f.bot.orders[0];
   const position = f.bot.accounts['5m'].positions[0];
-  assert.equal(order.side, 'DOWN');
-  assert.equal(order.signalSide, 'UP');
-  assert.equal(order.limitPrice, 0.40);
-  assert.equal(order.status, 'FILLED');
-  assert.equal(order.averageFillPrice, 0.35);
+  assert.equal(f.bot.orders.length, 0);
   assert.equal(position.side, 'DOWN');
   assert.equal(position.entryPrice, 0.35);
   assert.equal(position.initialShares, 100);
   assert.ok(position.entryFees > 1);
-  assert.equal(order.fills[0].liquidity, 'TAKER');
+  assert.match(position.entryReason, /immediately bought the opposite DOWN side/i);
 });
 
-test('weekend resting order stays open above the limit and later fills at the observed price below $0.40', () => {
+test('weekend immediate buy has no price cap and executes at a higher ask', () => {
   const f = makeBot({ windowStart: weekendStart, previousColor: 'GREEN', askDown: 0.55 });
+  f.bot.records['5m'].market.feesEnabled = true;
+  f.bot.records['5m'].market.feeSchedule = { rate: 0.05, exponent: 1 };
   f.setCandles([candle(1, 'RED', weekendStart)]);
   f.setNow(weekendStart + 61_000);
   f.bot.consider('5m', weekendStart + 61_000);
-  assert.equal(f.bot.orders[0].status, 'RESTING');
-  assert.equal(f.bot.accounts['5m'].positions.length, 0);
-
-  f.setNow(weekendStart + 75_000);
-  f.setAsk('DOWN', 0.37);
-  f.bot.consider('5m', weekendStart + 75_000);
-  assert.equal(f.bot.orders[0].status, 'FILLED');
-  assert.equal(f.bot.orders[0].averageFillPrice, 0.37);
-  assert.equal(f.bot.accounts['5m'].positions[0].entryPrice, 0.37);
-  assert.equal(f.bot.orders[0].fills[0].liquidity, 'MAKER');
-  assert.equal(f.bot.orders[0].fees, 0);
+  assert.equal(f.bot.orders.length, 0);
+  assert.equal(f.bot.accounts['5m'].positions.length, 1);
+  assert.equal(f.bot.accounts['5m'].positions[0].entryPrice, 0.55);
+  assert.ok(f.bot.accounts['5m'].positions[0].entryFees > 0);
+  assert.equal(f.bot.snapshot().currentWindow.stages[0].status, 'FILLED');
 });
 
-test('unfilled weekend limit expires at the 5-minute window end and releases its reserve', () => {
-  const f = makeBot({ windowStart: weekendStart, previousColor: 'GREEN', askDown: 0.55 });
+test('weekend immediate buy fills at a much cheaper ask without waiting for a limit touch', () => {
+  const f = makeBot({ windowStart: weekendStart, previousColor: 'GREEN', askDown: 0.19 });
   f.setCandles([candle(1, 'RED', weekendStart)]);
   f.setNow(weekendStart + 61_000);
   f.bot.consider('5m', weekendStart + 61_000);
-  assert.ok(f.bot.reservedCash() > 0);
-
-  f.setNow(weekendStart + WINDOW_MS);
-  f.bot.consider('5m', weekendStart + WINDOW_MS);
-  assert.equal(f.bot.orders[0].status, 'EXPIRED');
-  assert.equal(f.bot.orders[0].reservedCash, 0);
-  assert.equal(f.bot.reservedCash(), 0);
+  assert.equal(f.bot.accounts['5m'].positions.length, 1);
+  assert.equal(f.bot.accounts['5m'].positions[0].entryPrice, 0.19);
+  assert.equal(f.bot.accounts['5m'].positions[0].initialShares, 100);
+  assert.equal(f.bot.snapshot().currentWindow.stages[0].status, 'FILLED');
 });
 
 test('new account history resets cleanly and its reset marker survives restoration', async () => {

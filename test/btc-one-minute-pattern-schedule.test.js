@@ -18,7 +18,7 @@ test('weekend mode covers the schedule boundaries and all out-of-hours windows',
   const mondayBeforeOpen = tradingModeForWindow(Date.parse('2027-01-17T23:55:00Z'));
   const fridayClose = tradingModeForWindow(Date.parse('2027-01-15T05:00:00Z'));
   const saturday = tradingModeForWindow(Date.parse('2027-01-16T00:00:00Z'));
-  assert.equal(mondayBeforeOpen.mode, 'WEEKEND_LIMIT');
-  assert.equal(fridayClose.mode, 'WEEKEND_LIMIT');
-  assert.equal(saturday.mode, 'WEEKEND_LIMIT');
+  assert.equal(mondayBeforeOpen.mode, 'WEEKEND_TAKER');
+  assert.equal(fridayClose.mode, 'WEEKEND_TAKER');
+  assert.equal(saturday.mode, 'WEEKEND_TAKER');
 });

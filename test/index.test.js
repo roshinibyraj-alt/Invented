@@ -23,13 +23,12 @@ function makeStubBot() {
   };
 }
 
-test('paper startup banner describes the weekday pattern and weekend resting limits', () => {
+test('paper startup banner describes the weekday pattern and weekend immediate buys', () => {
   const source = fs.readFileSync(require.resolve('../index'), 'utf8');
   assert.match(source, /Monday 10:00 through Friday 15:00 Australia\/Brisbane/i);
   assert.match(source, /first three 1-minute candle-pattern stages \(100\/100\/300 shares\)/i);
-  assert.match(source, /opposite-side \$0\.40 resting limit buy/i);
-  assert.match(source, /observed ask price/i);
-  assert.match(source, /Unfilled orders expire at window end/i);
+  assert.match(source, /immediately buys the opposite signal side at available asks with no price cap/i);
+  assert.match(source, /market taker fees/i);
   assert.match(source, /No live orders are submitted/i);
   assert.doesNotMatch(source, /first 280 seconds/i);
 });

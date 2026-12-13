@@ -24,8 +24,8 @@ function tradingModeForWindow(windowStart) {
     && afterMondayOpen && beforeFridayClose;
 
   return {
-    mode: weekdayMode ? 'WEEKDAY_PATTERN' : 'WEEKEND_LIMIT',
-    label: weekdayMode ? 'Weekday pattern' : 'Weekend resting limits',
+    mode: weekdayMode ? 'WEEKDAY_PATTERN' : 'WEEKEND_TAKER',
+    label: weekdayMode ? 'Weekday pattern' : 'Weekend immediate buys',
     timeZone: TIME_ZONE,
     localWeekday: weekday,
     localTime: `${parts.hour}:${parts.minute}`,

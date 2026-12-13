@@ -82,8 +82,8 @@
   </section>
 
   <section class="card">
-    <div class="head"><div><h2>Weekend resting buy limits</h2><div class="sub">Opposite the signal side · $0.40 limit · expires at window end</div></div><span id="orderCount" class="badge">0 active</span></div>
-    <div id="weekendOrders" class="list"><div class="empty">No weekend limit orders in this window</div></div>
+    <div class="head"><div><h2>Weekend immediate buys</h2><div class="sub">Opposite the signal side · no price cap · available asks</div></div><span id="orderCount" class="badge">0 fills</span></div>
+    <div id="weekendOrders" class="list"><div class="empty">No weekend entries in this window</div></div>
   </section>
 
   <section class="card">
@@ -119,7 +119,7 @@
           <div class="row"><div class="rowMain"><b>Previous 5-minute direction</b><small>Green selects UP; red selects DOWN. A 5-minute doji inherits the nearest earlier directional candle.</small></div><span class="badge">5M BTC</span></div>
           <div class="row"><div class="rowMain"><b>First two 1-minute closes</b><small>For UP: red buys 100, then red-red buys another 100. For DOWN, use green then green-green.</small></div><span class="badge">100 + 100</span></div>
           <div class="row"><div class="rowMain"><b>Third 1-minute close</b><small>UP adds 300 on red-red-green; DOWN adds 300 on green-green-red. Dojis inherit the previous effective candle.</small></div><span class="badge">+300</span></div>
-          <div class="row"><div class="rowMain"><b>Weekday and weekend execution</b><small>Weekdays run Monday 10:00 to Friday 15:00 Brisbane time: taker buys on the signal side. Outside that window, a matched stage places the same-sized $0.40 limit buy on the opposite side. Visible asks at or below $0.40 fill at the observed ask; an immediate marketable fill pays taker fees, later resting fills assume no taker fee. Partial fills are supported.</small></div><span class="badge good">PAPER</span></div>
+          <div class="row"><div class="rowMain"><b>Weekday and weekend execution</b><small>Weekdays run Monday 10:00 to Friday 15:00 Brisbane time: taker buys on the signal side. Outside that window, each matched stage immediately buys the same-sized position on the opposite side. There is no price cap; fills use available asks and taker fees.</small></div><span class="badge good">PAPER</span></div>
           <div class="row"><div class="rowMain"><b>Hold to official resolution</b><small>No take-profit, stop-loss, flip or recovery buy. Winning shares settle at $1; losing shares at $0.</small></div><span class="badge warn">NO TP / SL</span></div>
         </div>
         <div id="modelNotice" class="notice warn sectionGap">Paper simulation only. No live Polymarket orders are sent.</div>
@@ -130,7 +130,7 @@
       </section>
     </div>
   </div>
-  <footer class="foot">PAPER ONLY · No real Polymarket orders are sent · Weekday 100/100/300 signal-side buys; off-hours opposite-side $0.40 limit orders.</footer>
+  <footer class="foot">PAPER ONLY · No real Polymarket orders are sent · Weekday 100/100/300 signal-side buys; off-hours opposite-side immediate buys with no price cap.</footer>
 </main>
 <script>
   const $ = id => document.getElementById(id);
@@ -220,14 +220,13 @@
     renderMinutes(win.minuteCandles);renderStages(win.stages);
     $('modelNotice').textContent=tradingMode.mode==='WEEKDAY_PATTERN'
       ?'Weekday mode: matching stages sweep fresh visible asks on the signal side and include the market fee schedule. No real Polymarket orders are submitted.'
-      :'Weekend/off-hours mode: matching stages place resting $0.40 limit buys opposite the signal. A fresh visible ask at/below $0.40 fills at that observed ask price; immediate marketable fills pay the market taker fee, later resting fills assume no taker fee. No real orders are submitted.';
-    const windowOrders=win.restingOrders||[];
-    const activeOrders=windowOrders.filter(o=>['RESTING','PARTIAL'].includes(o.status));
-    $('orderCount').textContent=`${activeOrders.length} active`;
-    $('weekendOrders').innerHTML=windowOrders.length?windowOrders.map(o=>{
-      const status=o.status||'RESTING';
-      return `<div class="row"><div class="rowMain"><b class="${o.side==='UP'?'green':'violet'}">${esc(o.side)} limit · minute ${Number(o.minute)}</b><small>Opposite ${esc(o.signalSide)} signal · ${Number(o.filledShares||0).toFixed(2)} / ${Number(o.requestedShares||0).toFixed(2)} shares filled · ${Number(o.remainingShares||0).toFixed(2)} remaining · ${esc(o.reason||'')}</small></div><div class="value">${price(o.averageFillPrice||o.limitPrice)}<small class="muted"><br>${esc(status)}</small></div></div>`;
-    }).join(''):'<div class="empty">No weekend limit orders in this window</div>';
+      :'Weekend/off-hours mode: matching stages immediately buy the opposite signal side at the available asks, with no price cap and taker fees. No real orders are submitted.';
+    const weekendEntries=tradingMode.mode==='WEEKEND_TAKER'
+      ?(win.entries||[]):[];
+    $('orderCount').textContent=`${weekendEntries.length} fills`;
+    $('weekendOrders').innerHTML=weekendEntries.length?weekendEntries.map(entry=>
+      `<div class="row"><div class="rowMain"><b class="${entry.side==='UP'?'green':'violet'}">${esc(entry.side)} · minute ${Number(String(entry.stage||'').replace('minute-',''))||'—'}</b><small>${Number(entry.shares||0).toFixed(2)} shares · ${esc(entry.reason||'Immediate paper buy')}</small></div><div class="value">${price(entry.ask)}<small class="muted"><br>average entry</small></div></div>`
+    ).join(''):'<div class="empty">No weekend entries in this window</div>';
     $('positions').innerHTML=(account.positions||[]).length?(account.positions||[]).map(p=>{
       const floating=p.unrealizedPnl;
       return `<div class="row"><div class="rowMain"><b class="${p.side==='UP'?'green':'violet'}">${esc(p.side)} · ${Number(p.shares||0).toFixed(2)} shares</b><small>Minute ${Number(p.signalMinute||0)} · Entry ${time(p.openedAt)} · ${esc(p.entryReason||'Candle pattern')} · Hold to resolution</small></div><div class="value">${price(p.entryPrice)}<small class="muted"><br>avg entry${floating==null?'':`<br><span class="${floating>=0?'green':'red'}">${money(floating)} floating</span>`}</small></div></div>`;

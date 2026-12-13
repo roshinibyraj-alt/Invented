@@ -8,11 +8,11 @@ const { STRATEGY, STAGES, evaluateStages } = require('./btc-one-minute-pattern-s
 const { tradingModeForWindow } = require('./btc-one-minute-pattern-schedule');
 
 const STARTING_CAPITAL = 5000;
-const RESET_REQUEST_ID = 'btc5m-weekday-weekend-pattern-fresh-ledger-20261213-v4';
+const RESET_REQUEST_ID = 'btc5m-weekday-weekend-taker-fresh-ledger-20261213-v5';
 const SIDES = ['UP', 'DOWN'];
 const CANDLE_MS = 60_000;
 const ACTIVE_ORDER_STATUSES = new Set(['RESTING', 'PARTIAL']);
-const LIMIT_PRICE = STRATEGY.weekendLimitPrice;
+const LIMIT_PRICE = 0.40; // Legacy ledger validation only; current weekend entries do not use a limit.
 const EPSILON = 1e-8;
 
 function emptyAccount() {
@@ -522,9 +522,6 @@ class BtcOneMinutePatternBot extends CalibratedBot {
         { entries: schedule.entries.length });
       return;
     }
-    if (schedule.tradingMode.mode === 'WEEKEND_LIMIT') {
-      this.processWeekendOrders(record, market, schedule, now);
-    }
     if (market.raw?.closed || market.raw?.acceptingOrders === false) {
       this.expireWeekendOrders(market, schedule, now,
         'Unfilled weekend limit remainder cancelled because the market stopped accepting orders.');
@@ -541,10 +538,12 @@ class BtcOneMinutePatternBot extends CalibratedBot {
       return;
     }
 
-    const side = pattern.side;
+    const side = schedule.tradingMode.mode === 'WEEKEND_TAKER'
+      ? (pattern.side === 'UP' ? 'DOWN' : 'UP')
+      : pattern.side;
+    const signalSide = pattern.side;
     const fees = feeSchedule(market);
     let lastBought = null;
-    let lastOrderPlaced = null;
     for (const stage of STAGES) {
       if (schedule.stageAttempts[stage.id]
         && ['FILLED', 'NO_SIGNAL', 'MISSED', 'ORDER_RESTING', 'PARTIAL', 'EXPIRED', 'CANCELLED']
@@ -566,23 +565,6 @@ class BtcOneMinutePatternBot extends CalibratedBot {
           signalAt,
           reason: `Minute ${stage.minute} pattern did not match; no buy for this stage.`,
         });
-        continue;
-      }
-      if (schedule.tradingMode.mode === 'WEEKEND_LIMIT') {
-        const order = this.placeWeekendLimitOrder(
-          record, market, schedule, stage, evaluation, side, now,
-        );
-        if (order) {
-          lastOrderPlaced = {
-            side: order.side,
-            signalSide: side,
-            stage: stage.id,
-            shares: order.requestedShares,
-            limitPrice: order.limitPrice,
-            status: order.status,
-          };
-        }
-        if (!order) break;
         continue;
       }
       if (now >= deadlineAt) {
@@ -639,7 +621,9 @@ class BtcOneMinutePatternBot extends CalibratedBot {
         break;
       }
 
-      const entryReason = `Previous 5m candle ${previous.color}; minute ${stage.minute} pattern ${evaluation.expectedColors.join('+')} matched; stage buys ${stage.shares} ${side} shares.`;
+      const entryReason = schedule.tradingMode.mode === 'WEEKEND_TAKER'
+        ? `Weekend mode: minute ${stage.minute} pattern signal selected ${signalSide}; immediately bought the opposite ${side} side at available asks with no price cap.`
+        : `Previous 5m candle ${previous.color}; minute ${stage.minute} pattern ${evaluation.expectedColors.join('+')} matched; stage buys ${stage.shares} ${side} shares.`;
       const position = {
         id: `one-minute-pattern-${market.start}-${++this.tradeSequence}`,
         strategyId: STRATEGY.id,
@@ -725,22 +709,13 @@ class BtcOneMinutePatternBot extends CalibratedBot {
     const nextStage = STAGES.find(stage => !schedule.stageAttempts[stage.id]
       || !['FILLED', 'NO_SIGNAL', 'MISSED', 'ORDER_RESTING', 'PARTIAL', 'EXPIRED', 'CANCELLED']
         .includes(schedule.stageAttempts[stage.id].status));
-    const windowOrders = this.ordersInWindow(market);
-    const activeWeekendOrders = windowOrders.filter(order => ACTIVE_ORDER_STATUSES.has(order.status));
-    const filledWeekendShares = windowOrders.reduce((sum, order) => sum + Number(order.filledShares || 0), 0);
-    schedule.status = schedule.tradingMode.mode === 'WEEKEND_LIMIT' && activeWeekendOrders.length
-      ? 'WEEKEND_LIMITS_RESTING'
-      : nextStage
-        ? (schedule.stageAttempts[nextStage.id]?.status === 'WAITING'
-          ? 'WAITING_FOR_EXECUTABLE_BOOK' : 'WAITING_FOR_MINUTE_CLOSE')
-        : 'PATTERN_STAGES_COMPLETE';
+    schedule.status = nextStage
+      ? (schedule.stageAttempts[nextStage.id]?.status === 'WAITING'
+        ? 'WAITING_FOR_EXECUTABLE_BOOK' : 'WAITING_FOR_MINUTE_CLOSE')
+      : 'PATTERN_STAGES_COMPLETE';
     const totalShares = schedule.entries.reduce((sum, entry) => sum + Number(entry.shares || 0), 0);
-    this.decide(record, lastBought ? 'BOUGHT' : lastOrderPlaced ? 'ORDER_PLACED'
-      : activeWeekendOrders.length ? 'ORDERS_RESTING' : 'WAIT',
-      lastBought ? lastBought.reason : lastOrderPlaced
-        ? `Placed a $${lastOrderPlaced.limitPrice.toFixed(2)} ${lastOrderPlaced.side} resting buy limit for ${lastOrderPlaced.shares} shares, opposite the ${lastOrderPlaced.signalSide} pattern signal.`
-        : activeWeekendOrders.length
-          ? `${activeWeekendOrders.length} weekend opposite-side limit order(s) remain resting at $${LIMIT_PRICE.toFixed(2)} until fill or window end.`
+    this.decide(record, lastBought ? 'BOUGHT' : 'WAIT',
+      lastBought ? lastBought.reason
         : nextStage
           ? schedule.stageAttempts[nextStage.id]?.reason
             || `Following the ${previous.color} previous 5m candle pattern; waiting for minute ${nextStage.minute} to close.`
@@ -751,12 +726,8 @@ class BtcOneMinutePatternBot extends CalibratedBot {
         entries: schedule.entries.length,
         maxEntries: STRATEGY.maxBuysPerWindow,
         sharesEntered: totalShares,
-        weekendOrders: windowOrders.length,
-        weekendFilledShares: filledWeekendShares,
-        weekendReservedCash: activeWeekendOrders.reduce((sum, order) => sum + Number(order.reservedCash || 0), 0),
         nextStage: nextStage?.id || null,
         lastBought,
-        lastOrderPlaced,
       });
   }
 
@@ -777,7 +748,7 @@ class BtcOneMinutePatternBot extends CalibratedBot {
       archivedClosed: previous?.history?.length || 0,
       archivedOpen: previous?.positions?.length || 0,
       previousCash: previous?.cash ?? null,
-      reason: 'User requested weekday candle-pattern entries, weekend opposite-side resting limits, and a clean $5,000 paper ledger.',
+      reason: 'User requested weekday pattern entries, weekend immediate opposite-side buys without a price cap, and a clean $5,000 paper ledger.',
     };
     this.historyResetRequestId = requestId;
     this.dirty = true;
@@ -879,8 +850,6 @@ class BtcOneMinutePatternBot extends CalibratedBot {
       || !['FILLED', 'NO_SIGNAL', 'MISSED', 'ORDER_RESTING', 'PARTIAL', 'EXPIRED', 'CANCELLED']
         .includes(schedule.stageAttempts[stage.id].status));
     const tradingMode = market ? tradingModeForWindow(market.start) : null;
-    const activeOrders = market
-      ? this.ordersInWindow(market).filter(order => ACTIVE_ORDER_STATUSES.has(order.status)) : [];
     const currentWindow = {
       title: market?.title || 'Waiting for the current BTC 5-minute window',
       marketId: market?.id || null,
@@ -899,9 +868,9 @@ class BtcOneMinutePatternBot extends CalibratedBot {
       plannedShares: nextStage?.shares ?? null,
       nextStage: nextStage ? { ...nextStage, status: schedule?.stageAttempts?.[nextStage.id]?.status || 'WAITING' } : null,
       tradingMode,
-      restingOrders: market ? this.ordersInWindow(market) : [],
-      activeOrders,
-      reservedCash: activeOrders.reduce((sum, order) => sum + Number(order.reservedCash || 0), 0),
+      restingOrders: [],
+      activeOrders: [],
+      reservedCash: 0,
       scheduleStatus: schedule?.status || 'WAITING_FOR_CANDLES',
       previousCandle: previous.candle ? {
         ...previous.candle,

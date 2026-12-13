@@ -2,7 +2,7 @@
   "name": "invented-btc5m-weekday-weekend-paper-bot",
   "version": "9.0.0",
   "private": true,
-  "description": "Paper-only BTC 5m candle-pattern bot with weekday market entries and weekend opposite-side resting limits.",
+  "description": "Paper-only BTC 5m candle-pattern bot with weekday pattern buys and weekend opposite-side immediate buys.",
   "main": "index.js",
   "scripts": {
     "start": "node index.js",
