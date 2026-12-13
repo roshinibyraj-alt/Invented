@@ -8,21 +8,21 @@ const STAGES = Object.freeze([
 ]);
 
 const STRATEGY = Object.freeze({
-  id: 'invented-btc5m-1m-inverse-color-sizing-everyday-v5',
-  name: 'BTC 5m · inverse 1-minute candle sizing',
-  version: 5,
+  id: 'invented-btc5m-open-prior-direction-1m-gated-v6',
+  name: 'BTC 5m · opening signal + gated 1m entries',
+  version: 6,
   mode: 'PAPER',
   liveTradingEnabled: false,
   timeframes: ['5m'],
-  signalTimeframe: 'previous 5m candle + first four 1m closes',
+  signalTimeframe: 'previous 5m candle at window open + minutes 2–4 closed 1m candles',
   signalSource: 'Completed Binance BTCUSDT spot candles',
-  signalRule: 'On each of the first four 1-minute closes, buy DOWN for a green close or UP for a red close. A 1-minute doji inherits the previous effective candle color.',
+  signalRule: 'At window open, buy 200 shares on the previous 5m candle direction. On minutes 2–4, buy DOWN after a green 1m close or UP after a red close; a 1m doji inherits the previous effective color.',
   schedule: 'The same paper strategy runs every day, including weekends.',
-  entryRule: 'The 1-minute close selects the opposite side: green buys DOWN, red buys UP. The previous 5-minute candle selects size: green assigns UP 200 and DOWN 100; red assigns DOWN 200 and UP 100. No price or model gate.',
-  stageShares: '200 on the side matching the previous 5m color; 100 on the other side',
+  entryRule: 'Minute 1 buys the previous 5m direction immediately at window open for 200 shares. On minutes 2–4, green 1m buys DOWN and red 1m buys UP. Prior-5m sizing remains: green assigns UP 200 and DOWN 100; red assigns DOWN 200 and UP 100. Those entries require a best ask at or below $0.50; if higher, wait up to 60 seconds or skip.',
+  stageShares: 'Minute 1: 200 shares; minutes 2–4: 200 on the prior 5m matching side, 100 on the other',
   maxBuysPerWindow: 4,
   maxSharesPerWindow: 800,
-  buyExecution: 'All entries use a fresh visible ask book, variable market fees, available depth, and available paper cash. No day schedule or price cap applies.',
+  buyExecution: 'All entries use fresh visible ask depth, variable market fees, and available paper cash. Minute 1 has no price gate; minutes 2–4 require the best ask at or below $0.50 within 60 seconds of signal.',
   exits: 'No take-profit, stop-loss, flip, or recovery entry. Hold filled shares to official Polymarket resolution.',
   resolution: 'At official resolution, each UP/DOWN position pays $1 per share if its side wins and $0 otherwise.',
   warning: 'Paper-only experiment; no live orders or wallet signing. Ask-depth fills are estimates and do not guarantee real execution. Candle-color patterns are not evidence of a predictive edge.',
@@ -61,6 +61,19 @@ function evaluateStages(previousColor, candles) {
   const minutes = resolveMinuteColors(previousColor, candles);
   if (!pattern) return { previousColor: null, minutes, stages: [] };
   const stages = pattern.stages.map(stage => {
+    if (stage.minute === 1) {
+      return {
+        id: stage.id,
+        minute: stage.minute,
+        shares: 200,
+        side: pattern.largeShareSide,
+        expectedColors: ['Previous 5m direction'],
+        actualColors: [previousColor],
+        ready: true,
+        matches: true,
+        signalSource: 'PREVIOUS_5M',
+      };
+    }
     const candle = minutes[stage.minute - 1];
     const effectiveColor = candle?.effectiveColor;
     const ready = candle?.status === 'CLOSED';

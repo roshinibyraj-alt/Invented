@@ -8,7 +8,7 @@ const { STRATEGY, STAGES, evaluateStages } = require('./btc-one-minute-pattern-s
 const { tradingModeForWindow } = require('./btc-one-minute-pattern-schedule');
 
 const STARTING_CAPITAL = 5000;
-const RESET_REQUEST_ID = 'btc5m-everyday-inverse-1m-color-sizing-fresh-ledger-20261213-v7';
+const RESET_REQUEST_ID = 'btc5m-open-prior-direction-1m-gated-fresh-ledger-20261213-v8';
 const SIDES = ['UP', 'DOWN'];
 const CANDLE_MS = 60_000;
 const ACTIVE_ORDER_STATUSES = new Set(['RESTING', 'PARTIAL']);
@@ -548,7 +548,9 @@ class BtcOneMinutePatternBot extends CalibratedBot {
       const evaluation = pattern.stages.find(item => item.id === stage.id);
       if (!evaluation?.ready) break;
 
-      const signalAt = Number(market.start) + stage.minute * CANDLE_MS;
+      const signalAt = stage.minute === 1
+        ? Number(market.start)
+        : Number(market.start) + stage.minute * CANDLE_MS;
       const deadlineAt = Math.min(signalAt + CANDLE_MS, Number(market.end));
       const side = evaluation.side;
       const shares = evaluation.shares;
@@ -565,7 +567,9 @@ class BtcOneMinutePatternBot extends CalibratedBot {
         });
         continue;
       }
-      if (now >= deadlineAt) {
+      if (now > deadlineAt) {
+        const wasWaitingForPrice = stage.minute >= 2
+          && /above \$0\.50/.test(schedule.stageAttempts[stage.id]?.reason || '');
         this.setStageAttempt(schedule, stage, {
           status: 'MISSED',
           side,
@@ -573,7 +577,9 @@ class BtcOneMinutePatternBot extends CalibratedBot {
           shares,
           signalAt,
           deadlineAt,
-          reason: 'The fresh-book, depth, fee, or cash checks did not pass within the one-minute stage window.',
+          reason: wasWaitingForPrice
+            ? `The ${side} ask did not reach $0.50 or below within 60 seconds; this entry was skipped.`
+            : 'The fresh-book, depth, fee, or cash checks did not pass within the one-minute stage window.',
         });
         continue;
       }
@@ -590,6 +596,35 @@ class BtcOneMinutePatternBot extends CalibratedBot {
           reason: `Waiting for a fresh ${side} ask after the minute ${stage.minute} signal.`,
         });
         break;
+      }
+      if (stage.minute >= 2 && Number(quote.bestAsk) > 0.50) {
+        const reason = `The ${side} best ask is $${Number(quote.bestAsk).toFixed(2)}, above $0.50. Waiting for it to reach $0.50 or below before the 60-second signal window expires.`;
+        if (now >= deadlineAt) {
+          this.setStageAttempt(schedule, stage, {
+            status: 'MISSED',
+            side,
+            minute: stage.minute,
+            shares,
+            signalAt,
+            deadlineAt,
+            lastAsk: Number(quote.bestAsk),
+            reason: `The ${side} ask did not reach $0.50 or below within 60 seconds; this entry was skipped.`,
+          });
+        } else {
+          this.setStageAttempt(schedule, stage, {
+            ...(schedule.stageAttempts[stage.id] || {}),
+            status: 'WAITING',
+            side,
+            minute: stage.minute,
+            shares,
+            signalAt,
+            deadlineAt,
+            lastAsk: Number(quote.bestAsk),
+            reason,
+          });
+        }
+        // A price-gated stage waits independently; later minute stages may still signal.
+        continue;
       }
       if (!fees) {
         this.setStageAttempt(schedule, stage, {
@@ -620,7 +655,9 @@ class BtcOneMinutePatternBot extends CalibratedBot {
       }
 
       const candleColor = evaluation.actualColors[0];
-      const entryReason = `Minute ${stage.minute} closed ${candleColor}; bought the opposite side ${side} for ${shares} shares. Previous ${previous.color} 5m assigns ${pattern.largeShareSide} 200 and ${pattern.smallShareSide} 100.`;
+      const entryReason = stage.minute === 1
+        ? `At the 5-minute window open, followed the previous ${previous.color} 5m candle and bought ${side} for 200 shares.`
+        : `Minute ${stage.minute} closed ${candleColor}; bought the opposite side ${side} for ${shares} shares after its ask reached $0.50 or below. Previous ${previous.color} 5m assigns ${pattern.largeShareSide} 200 and ${pattern.smallShareSide} 100.`;
       const position = {
         id: `one-minute-pattern-${market.start}-${++this.tradeSequence}`,
         strategyId: STRATEGY.id,
@@ -684,7 +721,9 @@ class BtcOneMinutePatternBot extends CalibratedBot {
       schedule.status = 'ACTIVE';
       this.dirty = true;
       this.decide(record, 'BOUGHT',
-        `Bought ${shares} ${side} shares after minute ${stage.minute} closed ${candleColor} at $${plan.entryPrice.toFixed(4)} VWAP.`,
+        stage.minute === 1
+          ? `At window open, bought ${shares} ${side} shares following the previous ${previous.color} 5m candle at $${plan.entryPrice.toFixed(4)} VWAP.`
+          : `Bought ${shares} ${side} shares after minute ${stage.minute} closed ${candleColor} at $${plan.entryPrice.toFixed(4)} VWAP.`,
         {
           side,
           shares: position.initialShares,
@@ -695,7 +734,9 @@ class BtcOneMinutePatternBot extends CalibratedBot {
           reason: entryReason,
         });
       lastBought = {
-        reason: `Bought ${shares} ${side} shares after minute ${stage.minute} closed ${candleColor} at $${plan.entryPrice.toFixed(4)} VWAP.`,
+        reason: stage.minute === 1
+          ? `At window open, bought ${shares} ${side} following the previous ${previous.color} 5m candle at $${plan.entryPrice.toFixed(4)} VWAP.`
+          : `Bought ${shares} ${side} shares after minute ${stage.minute} closed ${candleColor} at $${plan.entryPrice.toFixed(4)} VWAP.`,
         stage: stage.id,
         side,
         shares,
@@ -716,7 +757,9 @@ class BtcOneMinutePatternBot extends CalibratedBot {
       lastBought ? lastBought.reason
         : nextStage
           ? schedule.stageAttempts[nextStage.id]?.reason
-            || `Using the ${previous.color} previous 5m candle; waiting for minute ${nextStage.minute} to close.`
+          || (nextStage.minute === 1
+            ? `Following the ${previous.color} previous 5m candle at window open.`
+            : `Using the ${previous.color} previous 5m candle; waiting for minute ${nextStage.minute} to close.`)
           : 'All four 1-minute candle entries are complete for this 5-minute window.',
       {
         side: lastBought?.side || schedule.stageAttempts[nextStage?.id]?.side || null,
@@ -903,7 +946,7 @@ class BtcOneMinutePatternBot extends CalibratedBot {
         attempt: schedule?.stageAttempts?.[STAGES[stage.minute - 1]?.id] || null,
       })),
       directionReason: previous.color
-        ? `${previous.color} previous 5m candle assigns ${largeShareSide} 200 shares and ${smallShareSide} 100 shares. Each green 1m close buys DOWN; each red 1m close buys UP. Apply on minutes 1–4, every day.`
+        ? `Minute 1 buys ${largeShareSide} for 200 shares at window open from the ${previous.color} previous 5m candle. Minutes 2–4 follow inverse 1m closes and use ${largeShareSide} 200 / ${smallShareSide} 100 sizing; the selected side must have an ask at or below $0.50 within 60 seconds.`
         : 'Waiting for the previous closed 5-minute candle.',
       edges: record.edges || {},
     };

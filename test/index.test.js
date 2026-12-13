@@ -23,11 +23,11 @@ function makeStubBot() {
   };
 }
 
-test('paper startup banner describes daily 1m color-side sizing', () => {
+test('paper startup banner describes immediate prior-5m entry and later price-gated 1m entries', () => {
   const source = fs.readFileSync(require.resolve('../index'), 'utf8');
-  assert.match(source, /Every day, use the previous closed 5-minute candle/i);
-  assert.match(source, /first four 1-minute closes/i);
-  assert.match(source, /same-color 1m buys 200 shares, opposite-color 1m buys 100 shares/i);
+  assert.match(source, /At each 5m window open, immediately buy 200 shares/i);
+  assert.match(source, /minutes 2-4/i);
+  assert.match(source, /best ask <= \$0\.50 within 60 seconds or skip/i);
   assert.match(source, /market taker fees/i);
   assert.match(source, /No live orders are submitted/i);
   assert.doesNotMatch(source, /first 280 seconds/i);
