@@ -52,10 +52,7 @@ test('compact dashboard state keeps chart extrema and avoids returning the full 
     currentWindow: {
       title: 'BTC window',
       secondsRemaining: 10,
-      buzzer: { status: 'ORDERS_RESTING', metrics: {
-        measured: { range: 4, volume: 5 }, rangeThreshold: 20, volumeThreshold: 10,
-        baselineWindows: Array(20).fill({ range: 1, volume: 1 }),
-      } },
+      buzzer: { status: 'ORDERS_RESTING', trigger: { side: 'UP', price: 0.25, at: 1999 } },
       quotes: { UP: { bestBid: 0.2, bestAsk: 0.3, lastTrade: { price: 0.25, at: 1999 } } },
       orders: [{ id: 'current', side: 'UP', rungId: 'rung-030', status: 'RESTING', fills: Array(30).fill({ price: 0.3 }) }],
     },
@@ -63,7 +60,6 @@ test('compact dashboard state keeps chart extrema and avoids returning the full 
     persistence: { enabled: true, error: null },
     orderSummary: { active: 3, reservedCash: 120 },
     marketStream: { status: 'CONNECTED', debugFrames: Array(500).fill('unused') },
-    btcSpot: { status: 'LIVE', price: 100000, ageMs: 10 },
   };
   const server = startServer({ snapshot: () => snapshot }, 0);
   await new Promise(resolve => server.once('listening', resolve));
@@ -84,6 +80,7 @@ test('compact dashboard state keeps chart extrema and avoids returning the full 
   assert.equal(account.history.length, 12);
   assert.equal(account.totalClosed, 80);
   assert.equal(result.currentWindow.orders.length, 1);
+  assert.equal(result.currentWindow.buzzer.trigger.side, 'UP');
   assert.equal(result.events.length, 8);
   assert.equal(result.orders, undefined);
   assert.equal(result.strategy.privateDetail, undefined);
@@ -199,7 +196,7 @@ test('root and paired routes serve the buzzer ladder dashboard', async t => {
   assert.match(html, /200 shares per rung/i);
   assert.match(html, /Best bid/i);
   assert.match(html, /Best ask/i);
-  assert.match(html, /official opening reference/i);
+  assert.match(html, /No BTC spot, volatility, volume, or opening-reference gate applies/i);
   assert.match(html, /Filled positions settle at resolution/i);
   assert.match(html, /PAPER ONLY/i);
   assert.doesNotMatch(html, /Two-Stop Shadow Gate|recovery flip|0\.70–0\.73|1m Pattern/i);
@@ -207,8 +204,8 @@ test('root and paired routes serve the buzzer ladder dashboard', async t => {
   assert.match(html, /viewport/);
   assert.match(html, /paper only/i);
   assert.doesNotMatch(html, /Shadow test|SHADOW ONLY|shadowCutoffComparison|triggerPriceShadow/i);
-  assert.match(html, /btcSpot/);
-  assert.match(html, /beatPrice/);
+  assert.match(html, /triggerSide/);
+  assert.match(html, /triggerSide/);
   assert.ok(html.indexOf('Current BTC market') < html.indexOf('Orders in this window'));
 });
 

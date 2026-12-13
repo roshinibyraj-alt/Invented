@@ -82,16 +82,15 @@
     </div>
     <div class="signalbox">
       <div><div class="label">Buzzer gate</div><div id="gateStatus" class="signal amber">WAITING</div></div>
-      <div id="gateClock" class="tag">First 280 seconds</div>
+      <div id="gateClock" class="tag">Final 20 seconds</div>
     </div>
-    <div id="windowStatus" class="notice">Waiting for BTC and Polymarket market data.</div>
-    <div class="grid" style="margin-top:10px" aria-label="Buzzer measurements">
-      <div class="metric"><div class="label">BTCUSDT spot</div><div id="btcSpot" class="smallvalue">—</div><div id="spotAge" class="fineprint">Waiting for Binance</div></div>
-      <div class="metric"><div class="label">Official opening reference</div><div id="beatPrice" class="smallvalue">—</div><div class="fineprint">Chainlink market reference</div></div>
-      <div class="metric"><div class="label">First 280s BTC range</div><div id="btcRange" class="smallvalue">—</div><div id="rangeGate" class="fineprint">25th-percentile gate</div></div>
-      <div class="metric"><div class="label">First 280s BTC volume</div><div id="btcVolume" class="smallvalue">—</div><div id="volumeGate" class="fineprint">25th-percentile gate</div></div>
+    <div id="windowStatus" class="notice">Waiting for Polymarket CLOB prices.</div>
+    <div class="grid" style="margin-top:10px" aria-label="CLOB activation condition">
+      <div class="metric"><div class="label">Activation band</div><div class="smallvalue">$0.10–$0.91</div><div class="fineprint">Inclusive · either token</div></div>
+      <div class="metric"><div class="label">Trigger side</div><div id="triggerSide" class="smallvalue">Waiting</div><div class="fineprint">First qualifying CLOB trade</div></div>
+      <div class="metric"><div class="label">Trigger price</div><div id="triggerPrice" class="smallvalue">—</div><div class="fineprint">CLOB last trade</div></div>
+      <div class="metric"><div class="label">Trigger time</div><div id="triggerTime" class="smallvalue">—</div><div class="fineprint">Final 20 seconds</div></div>
     </div>
-    <div id="referenceGap" class="notice">Waiting for spot/reference alignment.</div>
     <div class="pricegrid" aria-label="Current market prices">
       <article class="pricecard">
         <div class="pricehead"><span class="side green">UP</span><span class="tag">Current CLOB</span></div>
@@ -114,7 +113,7 @@
 
   <section class="card">
     <div class="sectionhead"><div><div class="label">Orders in this window</div><h2 style="margin:4px 0 0">Buzzer limit ladder</h2></div><div id="orderCount" class="tag">0 active</div></div>
-    <div class="notice">During the final 20 seconds, the bot can place six 200-share limits: UP and DOWN at $0.30, $0.20, and $0.10. It checks first-280-second BTC range and volume against the prior 20-window 25th percentiles, and requires spot within $10 of the official opening reference. A fill cancels only the opposite rung at the same price. Filled positions settle at resolution.</div>
+    <div class="notice">During the final 20 seconds, any UP or DOWN CLOB last-trade price from $0.10 through $0.91 inclusive activates six 200-share limit orders: both sides at $0.30, $0.20, and $0.10. No BTC spot, volatility, volume, or opening-reference gate applies. A fill cancels only the opposite rung at the same price. Filled positions settle at resolution.</div>
     <div id="orders" class="rows"><div class="empty">No entry order yet.</div></div>
   </section>
 
@@ -225,12 +224,12 @@
     setText('modeText',state.mode==='PAPER'?`PAPER · ${status}`:status);
     setText('marketTitle',win.title||'Waiting for a BTC 5-minute market');
     setText('countdown',win.secondsRemaining==null?'—':`${win.secondsRemaining}s`);
-    const buzzer=win.buzzer||{},metrics=buzzer.metrics||{},measured=metrics.measured||{};
+    const buzzer=win.buzzer||{},trigger=buzzer.trigger||{};
     const gateStatus=String(buzzer.status||win.entryStatus||'WAITING').replaceAll('_',' ');
     setText('gateStatus',gateStatus);$('gateStatus').className=`signal ${/ORDERS RESTING|LADDER COMPLETE/.test(gateStatus)?'green':/UNAVAILABLE|ERROR/.test(gateStatus)?'red':'amber'}`;
     setText('gateClock',win.secondsRemaining==null?'Waiting for market':`${win.secondsRemaining}s left · trigger last 20s`);
     setText('windowStatus',buzzer.reason||win.decision?.reason||win.status||'Waiting for market data.');
-    $('windowStatus').className=`notice ${buzzer.activatedAt?'good':buzzer.status==='METRIC_DATA_UNAVAILABLE'?'warn':''}`;
+    $('windowStatus').className=`notice ${buzzer.activatedAt?'good':buzzer.status==='MARKET_NOT_ACCEPTING_ORDERS'?'warn':''}`;
     setText('equity',money(account.equity));setText('cash',money(account.cash));
     setText('reserved',money(account.reservedCash??state.orderSummary?.reservedCash));
     setText('realized',money(account.realizedPnl));
@@ -239,20 +238,9 @@
     setText('downLast',price(win.quotes?.DOWN?.lastTrade?.price));
     setText('upBid',price(win.quotes?.UP?.bestBid));setText('upAsk',price(win.quotes?.UP?.bestAsk));
     setText('downBid',price(win.quotes?.DOWN?.bestBid));setText('downAsk',price(win.quotes?.DOWN?.bestAsk));
-    const spot=state.btcSpot||buzzer.btcSpot||{};
-    const reference=Number(buzzer.spotReference?.price);
-    const gap=Number(buzzer.referenceDistanceUsd);
-    setText('btcSpot',spot.price==null?'—':money(spot.price));
-    setText('spotAge',spot.ageMs==null?'No current BTC spot':`${spot.status||'—'} · ${Math.max(0,Math.floor(spot.ageMs/1000))}s old · Binance proxy`);
-    setText('beatPrice',Number.isFinite(reference)?money(reference):'—');
-    setText('btcRange',Number.isFinite(Number(measured.range))?money(measured.range):'—');
-    setText('rangeGate',Number.isFinite(Number(metrics.rangeThreshold))?`Need < ${money(metrics.rangeThreshold)} · previous 20 windows`:'25th-percentile gate · loading');
-    setText('btcVolume',Number.isFinite(Number(measured.volume))?`${Number(measured.volume).toFixed(4)} BTC`:'—');
-    setText('volumeGate',Number.isFinite(Number(metrics.volumeThreshold))?`Need < ${Number(metrics.volumeThreshold).toFixed(4)} BTC · prior 20`:'25th-percentile gate · loading');
-    setText('referenceGap',Number.isFinite(gap)
-      ? `BTC spot is ${money(Math.abs(gap))} ${gap<0?'below':'above'} the official opening reference${Math.abs(gap)<=10?' · within the $10 gate':' · outside the $10 gate'}.`
-      : 'Waiting for fresh BTC spot and the official opening reference.');
-    $('referenceGap').className=`notice ${Number.isFinite(gap)&&Math.abs(gap)<=10?'good':'warn'}`;
+    setText('triggerSide',trigger.side||'Waiting');
+    setText('triggerPrice',trigger.price==null?'—':price(trigger.price));
+    setText('triggerTime',trigger.at==null?'—':new Date(Number(trigger.at)).toLocaleTimeString());
     const orders=win.orders||[];
     setText('orderCount',`${orders.filter(o=>['RESTING','PARTIAL'].includes(o.status)).length} active`);
     $('orders').innerHTML=orders.length?orders.map(o=>{
@@ -270,7 +258,7 @@
       const pnl=Number(p.pnl||0);
       return `<div class="row"><div class="rowmain"><b class="${sideClass(p.side)}">${esc(p.side)} · ${esc(p.rungId||'single entry')} · ${esc(p.status||'RESOLVED')}</b><small>${Number(p.initialShares||p.shares||0).toFixed(2)} shares · entry ${price(p.entryPrice)} · winner ${esc(p.winner||'—')} · ${clock(p.closedAt)}</small></div><div class="right ${pnl>=0?'green':'red'}">${money(pnl)}</div></div>`;
     }).join(''):'<div class="empty">No resolved trades yet.</div>';
-    const stream=state.marketStream||{};setText('streamStatus',`${spot.status||'BTC WAITING'} · CLOB ${stream.status||'WAITING'}`);
+    const stream=state.marketStream||{};setText('streamStatus',`CLOB ${stream.status||'WAITING'}`);
     setText('systemNotice',`${state.strategy?.warning||'Paper mode only.'} ${state.persistence?.error?`Ledger error: ${state.persistence.error}`:'Ledger persistence active.'}`);
     const events=(state.events||[]).slice(0,8);
     $('events').innerHTML=events.length?events.map(e=>`<div class="row"><div class="rowmain"><b>${esc(e.message||e.type||'Event')}</b><small>${clock(e.at)}</small></div></div>`).join(''):'<div class="empty">No recent events.</div>';

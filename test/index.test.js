@@ -23,16 +23,15 @@ function makeStubBot() {
   };
 }
 
-test('paper startup banner describes the quiet-market buzzer ladder held to resolution', () => {
+test('paper startup banner describes the CLOB-only buzzer ladder held to resolution', () => {
   const source = fs.readFileSync(require.resolve('../index'), 'utf8');
-  assert.match(source, /first 280 seconds/i);
   assert.match(source, /final 20 seconds/i);
-  assert.match(source, /prior-20-window 25th percentiles/i);
-  assert.match(source, /official Chainlink opening reference/i);
+  assert.match(source, /Polymarket CLOB last-trade price/i);
+  assert.match(source, /\$0\.10 through \$0\.91 inclusive/i);
   assert.match(source, /resting limits at \$0\.30, \$0\.20, and \$0\.10/i);
   assert.match(source, /200 shares per rung/i);
   assert.match(source, /No live orders are submitted/i);
-  assert.doesNotMatch(source, /final 10 seconds/i);
+  assert.doesNotMatch(source, /first 280 seconds/i);
 });
 
 test('one-minute pattern archives the old ledger, resets to $5,000 once, then restores', async () => {

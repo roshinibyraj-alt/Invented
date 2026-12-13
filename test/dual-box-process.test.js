@@ -55,7 +55,7 @@ test('real process migrates the prior BTC ledger, preserves history, and restore
     assert.equal(state.strategy.targetShares, 600);
     assert.equal(state.strategy.stopLossBid, undefined);
     assert.equal(state.strategy.liveTradingEnabled, false);
-    assert.match(state.strategy.signalRule, /prior 20 completed 5-minute windows/i);
+    assert.match(state.strategy.signalRule, /CLOB last-trade price between \$0\.10 and \$0\.91 inclusive/i);
     assert.match(state.strategy.entryRule, /\$0\.10/);
     assert.match(state.strategy.buyExecution, /price-touch paper model/i);
     assert.match(state.strategy.fees, /variable taker fee/i);

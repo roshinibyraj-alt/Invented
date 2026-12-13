@@ -290,7 +290,7 @@ async function main() {
   bot.start();
   const server = startServer(bot, process.env.PORT || 3000);
 
-  console.log('MODE: PAPER ONLY -- measure BTC range and volume over the first 280 seconds; during the final 20 seconds, require both measures below their prior-20-window 25th percentiles and Binance BTCUSDT spot within $10 of the official Chainlink opening reference. Then place UP and DOWN resting limits at $0.30, $0.20, and $0.10 for 200 shares per rung. Same-price opposite rung cancels after a fill. Filled shares settle at official market resolution. Price-touch fills are simulated; no live orders are submitted.');
+  console.log('MODE: PAPER ONLY -- during the final 20 seconds, the first UP or DOWN Polymarket CLOB last-trade price from $0.10 through $0.91 inclusive activates resting limits at $0.30, $0.20, and $0.10 for 200 shares per rung on both sides. Same-price opposite rung cancels after a fill. Filled shares settle at official market resolution. Price-touch fills are simulated; no live orders are submitted.');
 
   let stopping = false;
   const shutdown = async () => {

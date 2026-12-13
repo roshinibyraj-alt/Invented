@@ -95,17 +95,12 @@ function compactDashboardState(state) {
 
   const sourceWindow = state.currentWindow || {};
   const sourceBuzzer = sourceWindow.buzzer || {};
-  const sourceMetrics = sourceBuzzer.metrics || {};
   const compactBuzzer = {
     ...pick(sourceBuzzer, [
-      'status', 'reason', 'activatedAt', 'referenceDistanceUsd',
+      'status', 'reason', 'activatedAt', 'entryWindowStart',
+      'triggerPriceMin', 'triggerPriceMax',
     ]),
-    spotReference: pick(sourceBuzzer.spotReference, ['price', 'at', 'source']),
-    metrics: {
-      measured: pick(sourceMetrics.measured, ['range', 'volume']),
-      rangeThreshold: sourceMetrics.rangeThreshold,
-      volumeThreshold: sourceMetrics.volumeThreshold,
-    },
+    trigger: pick(sourceBuzzer.trigger, ['side', 'price', 'at', 'source']),
   };
   const compactQuotes = {};
   for (const side of ['UP', 'DOWN']) {
@@ -142,7 +137,6 @@ function compactDashboardState(state) {
     persistence: pick(state.persistence, ['enabled', 'lastSavedAt', 'error']),
     orderSummary: pick(state.orderSummary, ['active', 'reservedCash']),
     marketStream: pick(state.marketStream, ['status']),
-    btcSpot: pick(state.btcSpot, ['source', 'status', 'price', 'at', 'ageMs', 'error']),
   };
 }
 

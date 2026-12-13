@@ -51,7 +51,7 @@ function renderDashboard(state) {
   }));
 }
 
-test('dashboard shows current BTC gates, market prices, and rung execution details', async () => {
+test('dashboard shows the CLOB activation trigger, market prices, and rung execution details', async () => {
   const elements = await renderDashboard({
     now: 4000,
     mode: 'PAPER',
@@ -72,7 +72,6 @@ test('dashboard shows current BTC gates, market prices, and rung execution detai
     events: [],
     marketStream: { status: 'CONNECTED' },
     orderSummary: { active: 3 },
-    btcSpot: { status: 'LIVE', price: 100005, at: 3995, ageMs: 5 },
     persistence: { enabled: true, error: null },
     currentWindow: {
       title: 'BTC Up or Down',
@@ -80,15 +79,11 @@ test('dashboard shows current BTC gates, market prices, and rung execution detai
       entryStatus: 'ORDERS_RESTING',
       buzzer: {
         status: 'ORDERS_RESTING',
-        reason: 'Quiet-market condition qualified; six limit rungs are active.',
+        reason: 'DOWN CLOB last-trade price $0.44 entered the trigger band; all six limit rungs are active.',
         activatedAt: 3000,
-        referenceDistanceUsd: 5,
-        spotReference: { price: 100000 },
-        metrics: {
-          measured: { range: 4, volume: 10 },
-          rangeThreshold: 20,
-          volumeThreshold: 50,
-        },
+        triggerPriceMin: 0.1,
+        triggerPriceMax: 0.91,
+        trigger: { side: 'DOWN', price: 0.44, at: 3600, source: 'CLOB_LAST_TRADE' },
       },
       quotes: {
         UP: { bestBid: 0.54, bestAsk: 0.56, lastTrade: { price: 0.55, at: 3500 } },
@@ -104,11 +99,9 @@ test('dashboard shows current BTC gates, market prices, and rung execution detai
   assert.equal(elements.get('upLast').textContent, '$0.55');
   assert.equal(elements.get('downLast').textContent, '$0.44');
   assert.match(elements.get('gateStatus').textContent, /ORDERS RESTING/);
-  assert.equal(elements.get('btcSpot').textContent, '$100,005.00');
-  assert.equal(elements.get('beatPrice').textContent, '$100,000.00');
-  assert.equal(elements.get('btcRange').textContent, '$4.00');
-  assert.equal(elements.get('btcVolume').textContent, '10.0000 BTC');
-  assert.match(elements.get('referenceGap').textContent, /within the \$10 gate/);
+  assert.equal(elements.get('triggerSide').textContent, 'DOWN');
+  assert.equal(elements.get('triggerPrice').textContent, '$0.44');
+  assert.ok(elements.get('triggerTime').textContent);
   assert.match(elements.get('orders').innerHTML, /Limit \$0\.30 · fill \$0\.10/);
   assert.match(elements.get('orders').innerHTML, /fees \$0\.90/);
   assert.equal(elements.get('modeText').textContent, 'PAPER · RUNNING');
@@ -120,17 +113,16 @@ test('dashboard shows current BTC gates, market prices, and rung execution detai
   assert.match(chart.attributes['aria-label'], /4 valid samples and 1 unmarked gaps/);
 });
 
-test('dashboard is mobile-first and documents the quiet-market ladder and paper-fill assumptions', () => {
+test('dashboard is mobile-first and documents the CLOB-only ladder and paper-fill assumptions', () => {
   assert.match(html, /name="viewport"/);
   assert.match(html, /<meta name="theme-color"/);
-  assert.match(html, /first 280 seconds/i);
   assert.match(html, /final 20 seconds/i);
-  assert.match(html, /prior 20-window 25th percentiles/i);
-  assert.match(html, /within \$10 of the official opening reference/i);
+  assert.match(html, /CLOB last-trade price from \$0\.10 through \$0\.91 inclusive/i);
+  assert.match(html, /No BTC spot, volatility, volume, or opening-reference gate applies/i);
   assert.match(html, /\$0\.30, \$0\.20, and \$0\.10/i);
   assert.match(html, /200 shares per rung/i);
   assert.match(html, /A fill cancels only the opposite rung at the same price/i);
-  assert.match(html, /hold/i);
+  assert.match(html, /settle at resolution/i);
   assert.match(html, /taker fees/i);
   assert.match(html, /queue position/);
   assert.match(html, /last-trade price/i);

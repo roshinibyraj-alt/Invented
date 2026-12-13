@@ -7,7 +7,6 @@ const {
   selectPreWindowSide,
   WINDOW_MS,
   PREWINDOW_MS,
-  MEASURE_WINDOW_MS,
   ENTRY_WINDOW_MS,
 } = require('../btc-prewindow-ladder-strategy');
 const { restoreOrResetLedger } = require('../index');
@@ -81,13 +80,7 @@ function fixture(options = {}) {
     },
     ...options.marketData,
   };
-  const spotFeed = options.spotFeed || {
-    status: 'CONNECTED',
-    getLatestTick: () => ({ price: spotPrice, at: now }),
-    start() {},
-    stop() {},
-  };
-  const bot = new Bot({ marketData, spotFeed, now: () => now, ...options.botOptions });
+  const bot = new Bot({ marketData, now: () => now, ...options.botOptions });
   const record = bot.records['5m'];
   record.targetStart = Number(market.start);
   record.market = market;
@@ -139,59 +132,65 @@ test('quiet pre-window reverses the previous valid side, but never invents a fir
   assert.equal(selectPreWindowSide([], null).side, null);
 });
 
-test('buzzer only activates in the final 20 seconds after quiet metrics pass', async () => {
+test('buzzer activates on a qualifying CLOB last trade during the final 20 seconds', () => {
   const f = fixture();
   const schedule = f.bot.scheduleFor(f.market);
-  f.setTime(f.market.start + MEASURE_WINDOW_MS - 1);
+  f.setTime(f.market.start + 1000);
   f.bot.evaluateBuzzerEntry(f.now);
   assert.equal(f.bot.orders.length, 0);
-  assert.equal(schedule.buzzer.status, 'MEASURING_FIRST_280_SECONDS');
+  assert.equal(schedule.buzzer.status, 'WAITING_FOR_FINAL_20_SECONDS');
 
-  f.setTime(f.market.end - ENTRY_WINDOW_MS);
-  f.bot.lastTradePrices.UP = { price: 0.10, at: f.now - 5, action: 'SELL' };
-  await f.bot.loadBuzzerMetrics(f.market, schedule, f.now);
+  f.setTime(f.market.end - ENTRY_WINDOW_MS - 1);
+  f.emit('UP', 0.50, 12, 'BUY', f.now);
+  assert.equal(schedule.buzzer.activatedAt, null, 'a qualifying price before the final 20 seconds is ignored');
 
+  f.setTime(f.market.end - ENTRY_WINDOW_MS + 1);
+  f.emit('DOWN', 0.50, 12, 'BUY', f.now);
   assert.equal(schedule.buzzer.activatedAt, f.now);
-  assert.equal(schedule.buzzer.status, 'LADDER_COMPLETE');
+  assert.equal(schedule.buzzer.status, 'ORDERS_RESTING');
+  assert.deepEqual(schedule.buzzer.trigger, {
+    side: 'DOWN', price: 0.5, at: f.now, source: 'CLOB_LAST_TRADE',
+  });
   assert.equal(f.bot.orders.length, 6);
-  const up = f.bot.orders.filter(order => order.side === 'UP');
-  const down = f.bot.orders.filter(order => order.side === 'DOWN');
-  assert.deepEqual(up.map(order => [order.rungId, order.status, order.averageFillPrice])
-    .sort((a, b) => a[0].localeCompare(b[0])),
-    [['rung-010', 'FILLED', 0.1], ['rung-020', 'FILLED', 0.1], ['rung-030', 'FILLED', 0.1]]);
-  assert.deepEqual(down.map(order => [order.rungId, order.status]).sort((a, b) => a[0].localeCompare(b[0])),
-    [['rung-010', 'CANCELLED_BY_OPPOSITE_FILL'],
-      ['rung-020', 'CANCELLED_BY_OPPOSITE_FILL'],
-      ['rung-030', 'CANCELLED_BY_OPPOSITE_FILL']]);
-  assert.equal(f.bot.accounts['5m'].positions.reduce((sum, position) => sum + position.shares, 0), 600);
-  assert.equal(f.bot.accounts['5m'].positions.reduce((sum, position) => sum + position.cost, 0), 60);
-  assert.equal(f.bot.accounts['5m'].positions.reduce((sum, position) => sum + position.entryFees, 0), 2.7);
-  assert.ok(Math.abs(f.bot.accounts['5m'].cash - 4937.3) < 1e-8);
+  assert.equal(f.bot.orders.filter(order => order.status === 'RESTING').length, 6);
 });
 
-test('buzzer skips if quiet filters fail or BTC spot is over $10 from the opening reference', async () => {
-  const noisy = fixture({ measuredRange: 30 });
-  noisy.setTime(noisy.market.end - ENTRY_WINDOW_MS);
-  const noisySchedule = noisy.bot.scheduleFor(noisy.market);
-  await noisy.bot.loadBuzzerMetrics(noisy.market, noisySchedule, noisy.now);
-  assert.equal(noisySchedule.buzzer.status, 'QUIET_FILTERS_NOT_MET');
-  assert.equal(noisy.bot.orders.length, 0);
+test('either CLOB side triggers inclusively at $0.10 and $0.91 without BTC filters', () => {
+  for (const [side, price] of [['UP', 0.10], ['DOWN', 0.91]]) {
+    const f = fixture({ spotPrice: 100050, measuredRange: 500, measuredVolume: 9999 });
+    f.setTime(f.market.end - ENTRY_WINDOW_MS + 10);
+    f.emit(side, price, 12, 'BUY', f.now);
+    const schedule = f.bot.scheduleFor(f.market);
+    assert.equal(schedule.buzzer.trigger.side, side);
+    assert.equal(schedule.buzzer.trigger.price, price);
+    assert.equal(schedule.buzzer.status, price === 0.10 ? 'LADDER_COMPLETE' : 'ORDERS_RESTING');
+    assert.equal(f.bot.orders.length, 6);
+    if (price === 0.10) {
+      assert.equal(f.bot.orders.filter(order => order.side === 'UP' && order.status === 'FILLED').length, 3);
+      assert.equal(f.bot.orders.filter(order => order.side === 'DOWN'
+        && order.status === 'CANCELLED_BY_OPPOSITE_FILL').length, 3);
+    }
+  }
+});
 
-  const farFromReference = fixture({ spotPrice: 100011 });
-  farFromReference.setTime(farFromReference.market.end - ENTRY_WINDOW_MS);
-  const referenceSchedule = farFromReference.bot.scheduleFor(farFromReference.market);
-  await farFromReference.bot.loadBuzzerMetrics(farFromReference.market, referenceSchedule, farFromReference.now);
-  assert.equal(referenceSchedule.buzzer.status, 'WAITING_FOR_NEAR_REFERENCE');
-  assert.equal(farFromReference.bot.orders.length, 0);
+test('prices outside the inclusive CLOB activation band do not place orders', () => {
+  const f = fixture();
+  f.setTime(f.market.end - ENTRY_WINDOW_MS + 10);
+  f.emit('UP', 0.099, 12, 'BUY', f.now);
+  f.setTime(f.now + 100);
+  f.emit('DOWN', 0.911, 12, 'BUY', f.now);
+  const schedule = f.bot.scheduleFor(f.market);
+  assert.equal(schedule.buzzer.trigger, null);
+  assert.equal(schedule.buzzer.status, 'WAITING_FOR_CLOB_PRICE_BAND');
+  assert.equal(f.bot.orders.length, 0);
 });
 
 test('later rung fills need a 250ms confirmed price touch and cancel only the matching opposite rung', async () => {
   const f = fixture();
   const schedule = f.bot.scheduleFor(f.market);
   f.setTime(f.market.end - ENTRY_WINDOW_MS);
-  f.bot.lastTradePrices.UP = { price: 0.35, at: f.now - 5, action: 'BUY' };
-  f.bot.lastTradePrices.DOWN = { price: 0.65, at: f.now - 5, action: 'BUY' };
-  await f.bot.loadBuzzerMetrics(f.market, schedule, f.now);
+  f.emit('UP', 0.35, 12, 'BUY', f.now);
+  f.emit('DOWN', 0.65, 20, 'BUY', f.now);
   assert.equal(f.bot.orders.filter(order => order.status === 'RESTING').length, 6);
 
   f.setTime(f.now + 100);
@@ -270,13 +269,13 @@ test('the live strategy subscribes only to the current market and does not enter
   assert.equal(f.bot.snapshot().currentWindow.upcomingMarket, null);
 });
 
-test('dashboard state reports the current BTC market, prices, and buzzer gates instead of a future lead-in', async () => {
+test('dashboard state reports CLOB-only activation status instead of a future lead-in', async () => {
   const f = fixture();
   await f.bot.refresh('5m', f.now);
   const state = f.bot.snapshot();
   assert.equal(state.currentWindow.title, f.market.title);
-  assert.equal(state.currentWindow.buzzer.status, 'MEASURING_FIRST_280_SECONDS');
-  assert.equal(state.btcSpot.price, 100005);
+  assert.equal(state.currentWindow.buzzer.status, 'WAITING_FOR_FINAL_20_SECONDS');
+  assert.equal('btcSpot' in state, false, 'BTC spot is not part of this CLOB-only strategy state');
   assert.equal(state.currentWindow.upcomingMarket, null);
 });
 

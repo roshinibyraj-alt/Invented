@@ -4,14 +4,14 @@ The service runs a paper-only BTC 5-minute strategy. It does not sign or submit 
 
 ## Active strategy
 
-- The bot measures the first **280 seconds** of each BTC 5-minute market. It compares BTCUSDT range and volume with the 25th percentile from the prior **20 completed 5-minute windows**.
-- During the final **20 seconds**, the condition qualifies only if both current range and volume are below their thresholds and fresh Binance BTCUSDT spot is within **$10** of the market’s official Chainlink opening reference. Binance spot is a proxy, not the resolution feed; missing/stale inputs fail closed.
+- During the final **20 seconds** of each BTC 5-minute market, the first UP or DOWN Polymarket CLOB **last-trade price from $0.10 through $0.91 inclusive** activates the ladder.
+- The activation rule uses CLOB prices only. BTC spot, volatility, volume, and the official opening reference do not gate entries.
 - On qualification, it places UP and DOWN resting paper limits at **$0.30, $0.20, and $0.10**, with **200 shares per rung**.
-- If the observed last-trade price is already $0.10 when the ladder activates, all three rungs on that side fill at $0.10. For later crossings, the paper model requires the price to remain at or below the rung for 250 ms. A fill cancels only the opposite rung at the same price.
+- At activation, any rung whose limit is at or above that side’s observed price fills at the observed price. For later crossings, the paper model requires the price to remain at or below the rung for 250 ms. A fill cancels only the opposite rung at the same price.
 - Marketable-at-activation fills use the market’s variable taker fee. Later resting fills assume no taker fee; rebates are not included. Filled shares remain open until official market resolution; there is no stop-loss or take-profit.
-- This strategy change preserves the existing $5,000 paper ledger, history, and open positions. It cancels any unfilled orders from the prior strategy; it does **not** reset history.
+- This update preserves the existing paper balance, history, open positions, and resting orders; it does **not** reset history.
 
-The mobile-first dashboard shows current BTC spot, the official opening reference, range and volume gates, UP/DOWN CLOB prices, rung fills, positions, history, and an equity chart.
+The mobile-first dashboard shows the CLOB trigger band and trigger details, UP/DOWN CLOB prices, rung fills, positions, history, and an equity chart.
 
 ### Paper-fill limitation
 
@@ -28,7 +28,7 @@ npm start
 
 Set `PAPER_LEDGER_PATH` to persistent storage (Railway volume mounted at `/data`). `PORT` defaults to 3000. Setting `LIVE_TRADING=true` refuses startup. Dashboard `/`; state `/api/state`; health `/api/healthz`.
 
-The strategy uses Binance public BTCUSDT candles and spot trades, the public Polymarket Chainlink opening-reference endpoint, and Polymarket's public CLOB market stream. This app only simulates paper orders.
+The strategy uses Polymarket's public CLOB market stream. This app only simulates paper orders.
 
 ## Protected full-history export
 

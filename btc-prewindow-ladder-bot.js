@@ -1,20 +1,17 @@
 'use strict';
 
 const { CalibratedBot } = require('./calibrated-bot');
-const BinanceBeatFeed = require('./binance-beat-feed');
 const {
   WINDOW_MS,
   PREWINDOW_MS,
   ENTRY_CUTOFF_MS,
   SIGNAL_PRICE,
+  SIGNAL_MIN_PRICE,
+  SIGNAL_MAX_PRICE,
   TARGET_SHARES,
-  MEASURE_WINDOW_MS,
   ENTRY_WINDOW_MS,
   ENTRY_POLL_MS,
   FILL_CONFIRM_MS,
-  BASELINE_WINDOWS,
-  QUIET_PERCENTILE,
-  NEAR_REFERENCE_USD,
   RUNGS,
   PREVIOUS_STRATEGY_ID,
   PREVIOUS_RESET_REQUEST_ID,
@@ -35,7 +32,6 @@ const PREVIOUS_ACTIVE_RESET_REQUEST_ID = 'btc5m-buzzer-underdog-ladder-20261213-
 const SIDES = ['UP', 'DOWN'];
 const ACTIVE_ORDER_STATUSES = new Set(['RESTING', 'PARTIAL']);
 const PRICE_EPSILON = 1e-8;
-const MAX_SPOT_AGE_MS = 5000;
 const MAX_TRADE_AGE_MS = 3000;
 
 function emptyAccount() {
@@ -71,17 +67,9 @@ function unitFee(price, rate, exponent) {
   return Number(rate) * Math.pow(Number(price) * (1 - Number(price)), Number(exponent));
 }
 
-function percentile(values, quantile) {
-  const sorted = (Array.isArray(values) ? values : [])
-    .map(Number).filter(Number.isFinite).sort((a, b) => a - b);
-  if (!sorted.length) return null;
-  return sorted[Math.max(0, Math.min(sorted.length - 1, Math.floor((sorted.length - 1) * quantile)))];
-}
-
 class BtcPrewindowLadderBot extends CalibratedBot {
   constructor(options = {}) {
     super(options);
-    this.spotFeed = options.spotFeed || new BinanceBeatFeed({ now: this.now, ...(options.spotFeedOptions || {}) });
     this.accounts = { '5m': emptyAccount() };
     this.records = {
       '5m': {
@@ -115,7 +103,6 @@ class BtcPrewindowLadderBot extends CalibratedBot {
   }
 
   start() {
-    this.spotFeed.start();
     super.start();
     this.entryTimer = setInterval(() => this.evaluateBuzzerEntry(), ENTRY_POLL_MS);
     this.entryTimer.unref?.();
@@ -123,7 +110,6 @@ class BtcPrewindowLadderBot extends CalibratedBot {
 
   stop() {
     clearInterval(this.entryTimer);
-    this.spotFeed.stop();
     this.closeMarketStream();
     super.stop();
   }
@@ -165,28 +151,21 @@ class BtcPrewindowLadderBot extends CalibratedBot {
           signalForThisWindow: null,
         },
         buzzer: {
-          status: 'WAITING_FOR_280_SECOND_MEASUREMENT',
-          loading: false,
-          dataReady: false,
-          statsAttemptAt: null,
-          spotReference: null,
-          metrics: null,
+          status: 'WAITING_FOR_FINAL_20_SECONDS',
           activatedAt: null,
+          trigger: null,
           reason: null,
         },
       };
     }
     const schedule = this.windowSchedules[key];
     schedule.buzzer ||= {
-      status: 'WAITING_FOR_280_SECOND_MEASUREMENT',
-      loading: false,
-      dataReady: false,
-      statsAttemptAt: null,
-      spotReference: null,
-      metrics: null,
+      status: 'WAITING_FOR_FINAL_20_SECONDS',
       activatedAt: null,
+      trigger: null,
       reason: null,
     };
+    schedule.buzzer.trigger ??= null;
     if (!schedule.priceLeadIn) {
       schedule.priceLeadIn = {
         startAt: Number(market.start) - WINDOW_MS,
@@ -680,84 +659,6 @@ class BtcPrewindowLadderBot extends CalibratedBot {
     return signal;
   }
 
-  loadBuzzerMetrics(market, schedule, now) {
-    const buzzer = schedule.buzzer;
-    if (buzzer.loading || buzzer.dataReady || now < Number(market.start) + MEASURE_WINDOW_MS
-      || now - Number(buzzer.statsAttemptAt || 0) < 2000) return;
-    buzzer.loading = true;
-    buzzer.statsAttemptAt = now;
-    buzzer.status = 'LOADING_280_SECOND_METRICS';
-    buzzer.reason = 'Loading the first 280 seconds and 20 completed BTC comparison windows.';
-    this.dirty = true;
-    const fetchMetrics = async () => {
-      const [measured, baseline, reference] = await Promise.all([
-        this.data.getBinanceWindowStats(Number(market.start), MEASURE_WINDOW_MS),
-        this.data.getBinanceCandles('BTC', Number(market.start), BASELINE_WINDOWS),
-        this.data.getBtcPriceToBeat(market, this.now()),
-      ]);
-      if (!Array.isArray(baseline) || baseline.length !== BASELINE_WINDOWS) {
-        throw new Error(`Need ${BASELINE_WINDOWS} completed BTC windows to calculate the quiet-market percentiles.`);
-      }
-      const rangeThreshold = percentile(baseline.map(candle => Number(candle.high) - Number(candle.low)),
-        QUIET_PERCENTILE);
-      const volumeThreshold = percentile(baseline.map(candle => Number(candle.volume)), QUIET_PERCENTILE);
-      if (!measured || !Number.isFinite(Number(measured.range))
-        || !Number.isFinite(Number(measured.volume))
-        || !(Number(reference?.price) > 0)
-        || !(rangeThreshold > 0) || !(volumeThreshold > 0)) {
-        throw new Error('BTC quiet-market measurements or official opening reference are invalid.');
-      }
-      buzzer.metrics = {
-        measured,
-        rangeThreshold,
-        volumeThreshold,
-        baselineWindows: baseline.map(candle => ({
-          start: Number(candle.openTime),
-          range: Number(candle.high) - Number(candle.low),
-          volume: Number(candle.volume),
-        })),
-        baselineCount: baseline.length,
-      };
-      buzzer.spotReference = reference;
-      buzzer.dataReady = true;
-      buzzer.status = 'CHECKING_FINAL_20_SECOND_GATE';
-      buzzer.reason = 'Quiet-market metrics are ready; waiting for fresh BTC spot within $10 of the opening reference.';
-      this.dirty = true;
-    };
-    return fetchMetrics()
-      .catch(error => {
-        buzzer.error = String(error?.message || error).slice(0, 220);
-        buzzer.status = 'METRIC_DATA_UNAVAILABLE';
-        buzzer.reason = buzzer.error;
-        this.dirty = true;
-      })
-      .finally(() => {
-        buzzer.loading = false;
-        if (Number(this.records['5m']?.market?.start) === Number(market.start)) {
-          this.evaluateBuzzerEntry(this.now());
-        }
-      });
-  }
-
-  spotSnapshot(now = this.now()) {
-    const latest = this.spotFeed?.getLatestTick?.() || {
-      price: this.spotFeed?.price,
-      at: this.spotFeed?.tickAt,
-    };
-    const price = Number(latest?.price);
-    const at = Number(latest?.at);
-    const ageMs = Number.isFinite(at) ? Math.max(0, now - at) : null;
-    const ready = Number.isFinite(price) && price > 0 && ageMs != null && ageMs <= MAX_SPOT_AGE_MS;
-    return {
-      source: 'BINANCE_BTCUSDT_SPOT_PROXY',
-      status: ready ? 'LIVE' : this.spotFeed?.status || 'WAITING',
-      price: ready ? price : null,
-      at: Number.isFinite(at) ? at : null,
-      ageMs,
-      error: this.spotFeed?.error || null,
-    };
-  }
-
   evaluateBuzzerEntry(now = this.now()) {
     const market = this.records['5m']?.market;
     if (!market || now < Number(market.start) || now >= Number(market.end)) return;
@@ -774,49 +675,37 @@ class BtcPrewindowLadderBot extends CalibratedBot {
       return;
     }
     const remainingMs = Number(market.end) - now;
+    const triggerWindowStart = Number(market.end) - ENTRY_WINDOW_MS;
     if (remainingMs > ENTRY_WINDOW_MS) {
-      buzzer.status = now < Number(market.start) + MEASURE_WINDOW_MS
-        ? 'MEASURING_FIRST_280_SECONDS'
-        : 'WAITING_FOR_FINAL_20_SECONDS';
-      buzzer.reason = now < Number(market.start) + MEASURE_WINDOW_MS
-        ? 'Waiting for the first 280 seconds of BTC range and volume.'
-        : 'Quiet-market test is ready; activation only runs during the final 20 seconds.';
+      buzzer.status = 'WAITING_FOR_FINAL_20_SECONDS';
+      buzzer.reason = 'Waiting for the final 20 seconds; only UP/DOWN CLOB prices can activate the ladder.';
       return;
     }
-    if (now < Number(market.start) + MEASURE_WINDOW_MS) {
-      buzzer.status = 'INSUFFICIENT_MEASUREMENT_TIME';
-      buzzer.reason = 'The market did not provide a complete first-280-second measurement window.';
-      return;
+    if (!buzzer.trigger) {
+      const validTriggers = SIDES.map(side => {
+        const trade = this.lastTradePrices[side];
+        return trade && {
+          side,
+          price: Number(trade.price),
+          at: Number(trade.at),
+          source: 'CLOB_LAST_TRADE',
+        };
+      }).filter(trigger => trigger
+        && Number.isFinite(trigger.at)
+        && trigger.at >= triggerWindowStart
+        && trigger.at < Number(market.end)
+        && trigger.price >= SIGNAL_MIN_PRICE
+        && trigger.price <= SIGNAL_MAX_PRICE
+        && trigger.at <= now + 1000)
+        .sort((a, b) => a.at - b.at);
+      if (validTriggers.length) {
+        buzzer.trigger = validTriggers[0];
+        this.dirty = true;
+      }
     }
-    if (!buzzer.dataReady) {
-      this.loadBuzzerMetrics(market, schedule, now);
-      return;
-    }
-
-    const spot = this.spotSnapshot(now);
-    buzzer.currentSpot = spot.price;
-    buzzer.currentSpotAt = spot.at;
-    buzzer.currentSpotAgeMs = spot.ageMs;
-    if (!spot.price) {
-      buzzer.status = 'WAITING_FOR_FRESH_BTC_SPOT';
-      buzzer.reason = 'Binance BTCUSDT spot is missing or stale; the Chainlink opening reference is not substituted.';
-      return;
-    }
-    const metrics = buzzer.metrics;
-    const rangeQuiet = Number(metrics.measured.range) < Number(metrics.rangeThreshold);
-    const volumeQuiet = Number(metrics.measured.volume) < Number(metrics.volumeThreshold);
-    buzzer.rangeQuiet = rangeQuiet;
-    buzzer.volumeQuiet = volumeQuiet;
-    buzzer.referenceDistanceUsd = spot.price - Number(buzzer.spotReference.price);
-    buzzer.absoluteReferenceDistanceUsd = Math.abs(buzzer.referenceDistanceUsd);
-    if (!rangeQuiet || !volumeQuiet) {
-      buzzer.status = 'QUIET_FILTERS_NOT_MET';
-      buzzer.reason = `First 280s range $${Number(metrics.measured.range).toFixed(2)} / threshold $${Number(metrics.rangeThreshold).toFixed(2)}; BTC volume ${Number(metrics.measured.volume).toFixed(4)} / threshold ${Number(metrics.volumeThreshold).toFixed(4)} BTC.`;
-      return;
-    }
-    if (buzzer.absoluteReferenceDistanceUsd > NEAR_REFERENCE_USD) {
-      buzzer.status = 'WAITING_FOR_NEAR_REFERENCE';
-      buzzer.reason = `Quiet-window gate passed; BTC is $${buzzer.absoluteReferenceDistanceUsd.toFixed(2)} from the official opening reference (needs ≤$${NEAR_REFERENCE_USD.toFixed(2)}).`;
+    if (!buzzer.trigger) {
+      buzzer.status = 'WAITING_FOR_CLOB_PRICE_BAND';
+      buzzer.reason = `No UP or DOWN CLOB last-trade price has entered the inclusive $${SIGNAL_MIN_PRICE.toFixed(2)}–$${SIGNAL_MAX_PRICE.toFixed(2)} band during the final 20 seconds.`;
       return;
     }
     if (market.raw?.closed || market.raw?.acceptingOrders === false) {
@@ -824,11 +713,11 @@ class BtcPrewindowLadderBot extends CalibratedBot {
       buzzer.reason = 'The Polymarket market is not accepting orders.';
       return;
     }
-    this.activateBuzzerLadder(market, schedule, now, spot);
+    this.activateBuzzerLadder(market, schedule, now, buzzer.trigger);
     this.processBuzzerOrders(market, schedule, now, true);
   }
 
-  activateBuzzerLadder(market, schedule, now, spot) {
+  activateBuzzerLadder(market, schedule, now, trigger) {
     const account = this.accounts['5m'];
     const requiredReserve = RUNGS.reduce((sum, rung) => sum + rung.price * rung.shares * SIDES.length, 0);
     if (requiredReserve > this.availableCash() + 1e-8) {
@@ -845,13 +734,12 @@ class BtcPrewindowLadderBot extends CalibratedBot {
       return;
     }
     const condition = {
-      measuredRange: schedule.buzzer.metrics.measured.range,
-      rangeThreshold: schedule.buzzer.metrics.rangeThreshold,
-      measuredVolume: schedule.buzzer.metrics.measured.volume,
-      volumeThreshold: schedule.buzzer.metrics.volumeThreshold,
-      referencePrice: schedule.buzzer.spotReference.price,
-      spotPrice: spot.price,
-      referenceDistanceUsd: schedule.buzzer.referenceDistanceUsd,
+      source: trigger.source,
+      triggerSide: trigger.side,
+      triggerPrice: trigger.price,
+      triggerAt: trigger.at,
+      triggerBandMin: SIGNAL_MIN_PRICE,
+      triggerBandMax: SIGNAL_MAX_PRICE,
       evaluatedAt: now,
     };
     for (const side of SIDES) {
@@ -889,7 +777,7 @@ class BtcPrewindowLadderBot extends CalibratedBot {
     }
     schedule.buzzer.activatedAt = now;
     schedule.buzzer.status = 'ORDERS_RESTING';
-    schedule.buzzer.reason = 'Quiet-window condition qualified; all six limit rungs are active.';
+    schedule.buzzer.reason = `${trigger.side} CLOB last-trade price $${trigger.price.toFixed(2)} entered the trigger band; all six limit rungs are active.`;
     schedule.entryStatus = 'ORDERS_RESTING';
     schedule.entryReason = schedule.buzzer.reason;
     schedule.entry = {
@@ -901,7 +789,7 @@ class BtcPrewindowLadderBot extends CalibratedBot {
     };
     account.reservedCash = this.reservedCash();
     this.dirty = true;
-    this.log(`Buzzer gate qualified; placed six limit rungs on UP and DOWN at $0.30, $0.20, and $0.10.`);
+    this.log(`CLOB price trigger qualified on ${trigger.side} at $${trigger.price.toFixed(2)}; placed six limit rungs on UP and DOWN.`);
   }
 
   processBuzzerOrders(market, schedule, now = this.now(), activationPass = false) {
@@ -1507,15 +1395,12 @@ class BtcPrewindowLadderBot extends CalibratedBot {
     }
     for (const schedule of Object.values(this.windowSchedules)) {
       schedule.buzzer ||= {
-        status: 'WAITING_FOR_280_SECOND_MEASUREMENT',
-        loading: false,
-        dataReady: false,
-        statsAttemptAt: null,
-        spotReference: null,
-        metrics: null,
+        status: 'WAITING_FOR_FINAL_20_SECONDS',
         activatedAt: null,
+        trigger: null,
         reason: null,
       };
+      schedule.buzzer.trigger ??= null;
       if (account.positions.some(position => Number(position.windowStart) === Number(schedule.windowStart))) {
         schedule.buzzer.status = 'PRIOR_STRATEGY_POSITION_OPEN';
         schedule.buzzer.reason = 'This window already contains a position carried over from the prior strategy.';
@@ -1630,7 +1515,6 @@ class BtcPrewindowLadderBot extends CalibratedBot {
     const schedule = market ? this.windowSchedules[String(market.start)] || this.scheduleFor(market) : null;
     const account = state.accounts['5m'];
     const activeOrders = this.orders.filter(activeOrder);
-    const btcSpot = this.spotSnapshot(state.now);
     const quoteSnapshot = Object.fromEntries(SIDES.map(side => {
       const q = record.quotes[side];
       const isFresh = this.fresh(q, market, side, state.now, 5000);
@@ -1691,10 +1575,9 @@ class BtcPrewindowLadderBot extends CalibratedBot {
       buzzer: schedule?.buzzer ? {
         ...schedule.buzzer,
         remainingMs: market ? Math.max(0, Number(market.end) - state.now) : null,
-        measureWindowStart: market ? Number(market.start) : null,
-        measureWindowEnd: market ? Number(market.start) + MEASURE_WINDOW_MS : null,
         entryWindowStart: market ? Number(market.end) - ENTRY_WINDOW_MS : null,
-        btcSpot,
+        triggerPriceMin: SIGNAL_MIN_PRICE,
+        triggerPriceMax: SIGNAL_MAX_PRICE,
       } : null,
       orders: this.orders.filter(order => Number(order.windowStart) === Number(market?.start)),
       quotes: quoteSnapshot,
@@ -1760,7 +1643,6 @@ class BtcPrewindowLadderBot extends CalibratedBot {
         feeModel: 'Variable taker fee on marketable activation fills; no taker fee assumed for resting fills.',
       },
       marketStream: this.marketStreamStatus,
-      btcSpot,
       lastTradePrices: this.lastTradePrices,
       previousPreWindowSide: this.previousPreWindowSide,
       ledgerReset: this.ledgerReset,
