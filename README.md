@@ -1,22 +1,21 @@
-# BTC 5-minute buzzer paper bot
+# BTC 5-minute weekday/weekend paper bot
 
 The service runs a paper-only BTC 5-minute strategy. It does not sign or submit live Polymarket orders.
 
 ## Active strategy
 
-- During the final **60 seconds** of each BTC 5-minute market, the first UP or DOWN Polymarket CLOB **last-trade price from $0.10 through $0.91 inclusive** activates the ladder.
-- The activation rule uses CLOB prices only. BTC spot, volatility, volume, and the official opening reference do not gate entries.
-- On qualification, it places UP and DOWN resting paper limits at **$0.30, $0.20, and $0.10**, with **200 shares per rung**.
-- At activation, any rung whose limit is at or above that side’s observed price fills at the observed price. For later crossings, the paper model requires the price to remain at or below the rung for 250 ms. Buy fills do not cancel any opposite-side rung.
-- After a buy fill, the bot places a resting $0.85 limit sell for the filled shares on that side. Additional same-side fills increase the resting sell quantity; opposite-side buys remain active. The paper model sells at $0.85 when the fresh best bid stays at or above that level for 250 ms. Unsold shares settle at official market resolution.
-- Marketable-at-activation buys use the market’s variable taker fee. Resting buy and sell fills assume no taker fee; rebates are not included. The simulator assumes full fills and does not model queue position or book depth.
-- This update preserves the existing paper balance, history, open positions, and resting orders; it does **not** reset history.
+- The mode uses each 5-minute market's start time in **Australia/Brisbane**.
+- **Weekday mode:** Monday 10:00 through Friday 15:00. A green previous closed 5-minute BTC candle selects UP; red selects DOWN. In the first three 1-minute candles, matching stages buy 100 shares, another 100 shares, then 300 shares. Dojis inherit the previous effective candle color.
+- **Weekend/off-hours mode:** every time outside the weekday interval. Each matching 1-minute stage places a resting **$0.40 limit buy on the side opposite the candle-pattern signal**, using the same 100/100/300 sizes. Orders remain open until filled or the 5-minute market ends.
+- Weekend limits fill only when fresh visible asks are at or below $0.40. The simulator records the observed ask price, so a price below $0.40 is a better fill. It supports partial fills and reserves cash for outstanding limits. Immediate marketable fills include variable taker fees; later resting fills assume no taker fee. Queue position is not modeled.
+- Open shares have no take-profit or stop-loss and settle using the official market outcome.
+- The prior ledger is archived, then this requested strategy starts with a fresh **$5,000** paper account.
 
-The mobile-first dashboard shows the CLOB trigger band and trigger details, UP/DOWN CLOB prices, rung fills, positions, history, and an equity chart.
+The mobile-first dashboard shows the active weekday/weekend schedule, the previous 5-minute candle, all five 1-minute candles, stage signals, weekend limit orders, positions, history, and an equity chart.
 
-### Paper-fill limitation
+### Paper-fill limitations
 
-The price-touch model assumes all 200 shares fill at the observed token price when the condition is met. It does not validate available depth, queue position, or actual resting-order execution and is not a guarantee of live fills.
+Weekend fills use visible ask depth but do not model order-book queue position or guarantee actual fills. Candle-color patterns are an experiment, not evidence of a predictive edge.
 
 ## Run
 
@@ -29,7 +28,7 @@ npm start
 
 Set `PAPER_LEDGER_PATH` to persistent storage (Railway volume mounted at `/data`). `PORT` defaults to 3000. Setting `LIVE_TRADING=true` refuses startup. Dashboard `/`; state `/api/state`; health `/api/healthz`.
 
-The strategy uses Polymarket's public CLOB market stream. This app only simulates paper orders.
+The app uses Polymarket's public CLOB market stream and Binance BTC spot candles. It only simulates paper orders.
 
 ## Protected full-history export
 

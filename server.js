@@ -5,7 +5,7 @@ const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 
-const PAIRED_HTML = fs.readFileSync(path.join(__dirname, 'public', 'btc-prewindow-ladder-dashboard.html'));
+const PAIRED_HTML = fs.readFileSync(path.join(__dirname, 'public', 'btc-one-minute-pattern-dashboard.html'));
 function hasValidBearerToken(req, expectedToken) {
   const header = req.headers.authorization || '';
   const match = /^Bearer ([^\s]+)$/i.exec(header);
@@ -85,10 +85,11 @@ function compactDashboardState(state) {
     positions: (sourceAccount.positions || []).map(position => pick(position, [
       'id', 'side', 'rungId', 'shares', 'entryPrice', 'cost', 'unrealizedPnl',
       'status', 'windowStart', 'takeProfitOrderId', 'takeProfitPrice',
+      'signalMinute', 'signalStage', 'signalSide', 'entryReason',
     ])),
     history: (sourceAccount.history || []).slice(0, 12).map(trade => pick(trade, [
       'id', 'side', 'rungId', 'status', 'pnl', 'initialShares', 'shares',
-      'entryPrice', 'winner', 'closedAt',
+      'entryPrice', 'winner', 'closedAt', 'signalMinute', 'signalStage',
     ])),
     equityCurve: compactEquityCurve(sourceAccount.equityCurve),
   };
@@ -119,15 +120,41 @@ function compactDashboardState(state) {
   return {
     now: state.now,
     mode: state.mode,
-    strategy: pick(state.strategy, ['id', 'name', 'warning']),
+    strategy: pick(state.strategy, [
+      'id', 'name', 'warning', 'schedule', 'weekdayEntryRule', 'weekendEntryRule',
+      'weekendLimitPrice', 'stageShares',
+    ]),
     status: state.status,
     lastError: state.lastError || null,
     accounts: { '5m': compactAccount },
     currentWindow: {
       title: sourceWindow.title,
       secondsRemaining: sourceWindow.secondsRemaining,
+      start: sourceWindow.start,
+      end: sourceWindow.end,
+      tradingMode: sourceWindow.tradingMode,
+      previousCandleColor: sourceWindow.previousCandleColor,
+      previousCandle: sourceWindow.previousCandle,
+      minuteCandles: sourceWindow.minuteCandles,
+      stages: sourceWindow.stages,
+      side: sourceWindow.side,
+      entryCount: sourceWindow.entryCount,
+      sharesEntered: sourceWindow.sharesEntered,
+      nextStage: sourceWindow.nextStage,
+      reservedCash: sourceWindow.reservedCash,
+      restingOrders: (sourceWindow.restingOrders || []).map(order => pick(order, [
+        'id', 'type', 'side', 'signalSide', 'minute', 'stageId', 'status',
+        'requestedShares', 'filledShares', 'remainingShares', 'limitPrice',
+        'averageFillPrice', 'fees', 'reservedCash', 'reason',
+      ])),
+      activeOrders: (sourceWindow.activeOrders || []).map(order => pick(order, [
+        'id', 'side', 'signalSide', 'minute', 'status', 'requestedShares',
+        'filledShares', 'remainingShares', 'limitPrice', 'averageFillPrice',
+        'reservedCash',
+      ])),
       entryStatus: sourceWindow.entryStatus,
       status: sourceWindow.status,
+      scheduleStatus: sourceWindow.scheduleStatus,
       decision: pick(sourceWindow.decision, ['reason']),
       buzzer: compactBuzzer,
       quotes: compactQuotes,

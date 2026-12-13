@@ -34,7 +34,7 @@
 <main>
   <header class="top">
     <div><h1>BTC 5-minute · 1m Pattern</h1><div id="updated" class="sub">Connecting to paper state…</div></div>
-    <span id="mode" class="badge good">PAPER ONLY</span>
+    <div class="pillrow"><span id="mode" class="badge good">PAPER ONLY</span><span id="tradingSchedule" class="badge warn">SCHEDULE</span></div>
   </header>
 
   <section class="card">
@@ -59,7 +59,7 @@
     <div class="head"><div><h2>Current BTC 5-minute window</h2><div id="windowTitle" class="sub">Waiting for market</div></div><span id="countdown" class="badge warn">—</span></div>
     <div class="signal">
       <div class="tile"><label>Selected side</label><strong id="windowSide">—</strong></div>
-      <div class="tile"><label>Stages filled</label><strong id="buyCount">0 / 3</strong></div>
+      <div class="tile"><label>Stages triggered</label><strong id="buyCount">0 / 3</strong></div>
       <div class="tile"><label>Shares entered</label><strong id="sharesEntered">0</strong></div>
       <div class="tile"><label>Next stage size</label><strong id="nextBuy">—</strong></div>
     </div>
@@ -79,6 +79,11 @@
   <section class="card">
     <div class="head"><div><h2>Entry stages</h2><div class="sub">Each matched stage adds its own paper buy</div></div><span id="stageSide" class="badge">—</span></div>
     <div id="stages" class="list"><div class="empty">Waiting for the first minute to close</div></div>
+  </section>
+
+  <section class="card">
+    <div class="head"><div><h2>Weekend resting buy limits</h2><div class="sub">Opposite the signal side · $0.40 limit · expires at window end</div></div><span id="orderCount" class="badge">0 active</span></div>
+    <div id="weekendOrders" class="list"><div class="empty">No weekend limit orders in this window</div></div>
   </section>
 
   <section class="card">
@@ -114,7 +119,7 @@
           <div class="row"><div class="rowMain"><b>Previous 5-minute direction</b><small>Green selects UP; red selects DOWN. A 5-minute doji inherits the nearest earlier directional candle.</small></div><span class="badge">5M BTC</span></div>
           <div class="row"><div class="rowMain"><b>First two 1-minute closes</b><small>For UP: red buys 100, then red-red buys another 100. For DOWN, use green then green-green.</small></div><span class="badge">100 + 100</span></div>
           <div class="row"><div class="rowMain"><b>Third 1-minute close</b><small>UP adds 300 on red-red-green; DOWN adds 300 on green-green-red. Dojis inherit the previous effective candle.</small></div><span class="badge">+300</span></div>
-          <div class="row"><div class="rowMain"><b>No price or model gates</b><small>A matched stage uses a fresh visible ask book, market fees, sufficient depth and paper cash. Each full-size buy is all-or-none.</small></div><span class="badge good">PAPER TAKER</span></div>
+          <div class="row"><div class="rowMain"><b>Weekday and weekend execution</b><small>Weekdays run Monday 10:00 to Friday 15:00 Brisbane time: taker buys on the signal side. Outside that window, a matched stage places the same-sized $0.40 limit buy on the opposite side. Visible asks at or below $0.40 fill at the observed ask; an immediate marketable fill pays taker fees, later resting fills assume no taker fee. Partial fills are supported.</small></div><span class="badge good">PAPER</span></div>
           <div class="row"><div class="rowMain"><b>Hold to official resolution</b><small>No take-profit, stop-loss, flip or recovery buy. Winning shares settle at $1; losing shares at $0.</small></div><span class="badge warn">NO TP / SL</span></div>
         </div>
         <div id="modelNotice" class="notice warn sectionGap">Paper simulation only. No live Polymarket orders are sent.</div>
@@ -125,7 +130,7 @@
       </section>
     </div>
   </div>
-  <footer class="foot">PAPER ONLY · No real Polymarket orders are sent · Up to three candle-pattern buys per 5-minute window.</footer>
+  <footer class="foot">PAPER ONLY · No real Polymarket orders are sent · Weekday 100/100/300 signal-side buys; off-hours opposite-side $0.40 limit orders.</footer>
 </main>
 <script>
   const $ = id => document.getElementById(id);
@@ -172,13 +177,17 @@
       const actual=(s.actualColors||[]).join(' + ');
       const status=s.status||'WAITING';
       const result=attempt.reason||(s.ready?(s.matches?'Pattern matched; paper entry can execute.':'Pattern did not match.'):'Waiting for the required candle close.');
-      return `<div class="row"><div class="rowMain"><b>Minute ${s.minute} · ${Number(s.shares)} shares</b><small>Expected ${esc(expected)}${actual?` · observed ${esc(actual)}`:''}<br>${esc(result)}</small></div><span class="badge ${status==='FILLED'?'good':status==='NO_SIGNAL'?'warn':status==='MISSED'?'bad':''}">${esc(status)}</span></div>`;
+      const good=['FILLED','PARTIAL','ORDER_RESTING'].includes(status);
+      return `<div class="row"><div class="rowMain"><b>Minute ${s.minute} · ${Number(s.shares)} shares</b><small>Expected ${esc(expected)}${actual?` · observed ${esc(actual)}`:''}<br>${esc(result)}</small></div><span class="badge ${good?'good':status==='NO_SIGNAL'?'warn':status==='MISSED'||status==='EXPIRED'||status==='CANCELLED'?'bad':''}">${esc(status)}</span></div>`;
     }).join(''):'<div class="empty">Waiting for a directional previous candle</div>';
   }
   function render(state){
     const account=state.account||state.accounts?.['5m']||{},win=state.currentWindow||{},signal=state.directionSignal||{},candle=win.previousCandle||signal.candle||{};
     $('updated').textContent=`Updated ${new Date(Number(state.now)).toLocaleTimeString()} · ${esc(state.status||'RUNNING')}`;
     $('mode').textContent='PAPER ONLY';$('mode').className='badge good';
+    const tradingMode=win.tradingMode||{};
+    $('tradingSchedule').textContent=tradingMode.label||'SCHEDULE';
+    $('tradingSchedule').className=`badge ${tradingMode.mode==='WEEKDAY_PATTERN'?'good':'warn'}`;
     const color=win.previousCandleColor||candle.color||'—',side=win.side||signal.side||'';
     $('feedStatus').textContent=state.candleFeed?.historyStatus||state.candleFeed?.status||signal.status||'WAITING';
     $('feedStatus').className=`badge ${side?'good':'warn'}`;
@@ -188,7 +197,7 @@
     $('candleClosedAt').textContent=time(candle.end||candle.closeAt);
     $('directionReason').textContent=win.directionReason||signal.reason||'Waiting for a completed 5-minute candle.';
     $('directionReason').className=`notice ${side?'good':'warn'}`;
-    $('equity').textContent=money(account.equity);$('cash').textContent=money(account.cash);
+    $('equity').textContent=money(account.equity);$('cash').textContent=money(state.risk?.availableCash??account.cash);
     $('realized').textContent=money(account.realizedPnl);$('realized').className=`${Number(account.realizedPnl)>=0?'green':'red'}`;
     $('positionCount').textContent=String((account.positions||[]).length);renderEquity(account,state.now);
     $('windowTitle').textContent=win.title||'Waiting for the next BTC 5-minute market';
@@ -196,7 +205,8 @@
     $('countdown').className=`badge ${Number(win.secondsRemaining)<30?'warn':'good'}`;
     $('windowSide').textContent=side||'Waiting';$('windowSide').className=`${side==='UP'?'green':side==='DOWN'?'violet':'amber'}`;
     $('stageSide').textContent=side?`${side} pattern`:'Waiting';
-    $('buyCount').textContent=`${Number(win.entryCount||0)} / 3`;
+    const triggeredStages=(win.stages||[]).filter(s=>!['WAITING','NO_SIGNAL'].includes(s.status)).length;
+    $('buyCount').textContent=`${triggeredStages} / 3`;
     $('sharesEntered').textContent=`${Number(win.sharesEntered||0)} / 500`;
     $('nextBuy').textContent=win.nextStage?.shares==null?'—':`${Number(win.nextStage.shares)} shares`;
     for(const s of ['UP','DOWN']){
@@ -208,7 +218,16 @@
     $('minuteFeedStatus').textContent=state.minuteFeed?.historyStatus||state.minuteFeed?.status||'WAITING';
     $('minuteFeedStatus').className=`badge ${state.minuteFeed?.status==='CONNECTED'?'good':'warn'}`;
     renderMinutes(win.minuteCandles);renderStages(win.stages);
-    $('modelNotice').textContent='Paper simulation only. Matched candle stages use fresh visible asks, available depth, market fees and remaining paper cash. No real Polymarket orders are submitted.';
+    $('modelNotice').textContent=tradingMode.mode==='WEEKDAY_PATTERN'
+      ?'Weekday mode: matching stages sweep fresh visible asks on the signal side and include the market fee schedule. No real Polymarket orders are submitted.'
+      :'Weekend/off-hours mode: matching stages place resting $0.40 limit buys opposite the signal. A fresh visible ask at/below $0.40 fills at that observed ask price; immediate marketable fills pay the market taker fee, later resting fills assume no taker fee. No real orders are submitted.';
+    const windowOrders=win.restingOrders||[];
+    const activeOrders=windowOrders.filter(o=>['RESTING','PARTIAL'].includes(o.status));
+    $('orderCount').textContent=`${activeOrders.length} active`;
+    $('weekendOrders').innerHTML=windowOrders.length?windowOrders.map(o=>{
+      const status=o.status||'RESTING';
+      return `<div class="row"><div class="rowMain"><b class="${o.side==='UP'?'green':'violet'}">${esc(o.side)} limit · minute ${Number(o.minute)}</b><small>Opposite ${esc(o.signalSide)} signal · ${Number(o.filledShares||0).toFixed(2)} / ${Number(o.requestedShares||0).toFixed(2)} shares filled · ${Number(o.remainingShares||0).toFixed(2)} remaining · ${esc(o.reason||'')}</small></div><div class="value">${price(o.averageFillPrice||o.limitPrice)}<small class="muted"><br>${esc(status)}</small></div></div>`;
+    }).join(''):'<div class="empty">No weekend limit orders in this window</div>';
     $('positions').innerHTML=(account.positions||[]).length?(account.positions||[]).map(p=>{
       const floating=p.unrealizedPnl;
       return `<div class="row"><div class="rowMain"><b class="${p.side==='UP'?'green':'violet'}">${esc(p.side)} · ${Number(p.shares||0).toFixed(2)} shares</b><small>Minute ${Number(p.signalMinute||0)} · Entry ${time(p.openedAt)} · ${esc(p.entryReason||'Candle pattern')} · Hold to resolution</small></div><div class="value">${price(p.entryPrice)}<small class="muted"><br>avg entry${floating==null?'':`<br><span class="${floating>=0?'green':'red'}">${money(floating)} floating</span>`}</small></div></div>`;

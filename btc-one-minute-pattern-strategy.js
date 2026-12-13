@@ -7,23 +7,26 @@ const STAGES = Object.freeze([
 ]);
 
 const STRATEGY = Object.freeze({
-  id: 'invented-btc5m-previous-candle-1m-pattern-paper-v1',
-  name: 'BTC 5m · Previous candle / 1m pattern',
-  version: 1,
+  id: 'invented-btc5m-1m-pattern-weekday-weekend-limit-v2',
+  name: 'BTC 5m · Weekday candle pattern / weekend limits',
+  version: 2,
   mode: 'PAPER',
   liveTradingEnabled: false,
   timeframes: ['5m'],
   signalTimeframe: '5m + first three 1m candles',
   signalSource: 'Completed Binance BTCUSDT spot candles',
   signalRule: 'A green previous 5-minute candle selects UP with RED, RED+RED, and RED+RED+GREEN stages. A red previous 5-minute candle selects DOWN with the exact opposite colors. A 1-minute doji inherits the previous effective candle color.',
-  entryRule: 'At each matching 1-minute close, attempt that stage once: 100 shares at minute one, 100 additional shares at minute two, and 300 additional shares at minute three. No price or model gate.',
+  schedule: 'Weekday pattern mode runs Monday 10:00 through Friday 15:00 Australia/Brisbane time. Weekend resting-limit mode runs outside that interval.',
+  weekdayEntryRule: 'At each matching 1-minute close, buy the signal side with a paper taker sweep: 100 shares at minute one, 100 additional shares at minute two, and 300 additional shares at minute three. No price or model gate.',
+  weekendEntryRule: 'At each matching 1-minute close, place a resting $0.40 limit buy on the side opposite the candle-pattern signal, using the same 100/100/300 stage sizes. The order remains open until filled or the 5-minute window ends. If the fresh executable ask is below $0.40, record the observed ask as the fill price.',
   stageShares: [100, 100, 300],
   maxBuysPerWindow: 3,
   maxSharesPerWindow: 500,
-  buyExecution: 'Paper taker sweep using a fresh visible ask book and the market fee schedule. Each stage is all-or-none and requires available cash and sufficient depth; a qualifying stage retries for up to one minute after its candle closes.',
+  weekendLimitPrice: 0.40,
+  buyExecution: 'Weekday entries use a fresh visible ask book, variable market fees, sufficient depth, and available paper cash. Weekend orders reserve the limit notional plus a fee buffer, fill only against fresh visible asks at or below $0.40, and use the observed ask price; immediately marketable fills pay the market taker fee and later resting fills assume no taker fee. Partial fills are supported.',
   exits: 'No take-profit, stop-loss, flip, or recovery entry. Hold filled shares to official Polymarket resolution.',
   resolution: 'At official resolution, each UP/DOWN position pays $1 per share if its side wins and $0 otherwise.',
-  warning: 'Paper-only experiment; no live orders or wallet signing. Candle-color patterns are not evidence of a predictive edge.',
+  warning: 'Paper-only experiment; no live orders or wallet signing. Resting-limit fills use visible asks and do not model queue position. Candle-color patterns are not evidence of a predictive edge.',
 });
 
 function oppositeColor(color) {

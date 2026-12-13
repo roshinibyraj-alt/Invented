@@ -23,15 +23,13 @@ function makeStubBot() {
   };
 }
 
-test('paper startup banner describes the buzzer ladder and resting take-profit sell', () => {
+test('paper startup banner describes the weekday pattern and weekend resting limits', () => {
   const source = fs.readFileSync(require.resolve('../index'), 'utf8');
-  assert.match(source, /final 60 seconds/i);
-  assert.match(source, /Polymarket CLOB last-trade price/i);
-  assert.match(source, /\$0\.10 through \$0\.91 inclusive/i);
-  assert.match(source, /resting limits at \$0\.30, \$0\.20, and \$0\.10/i);
-  assert.match(source, /200 shares per rung/i);
-  assert.match(source, /keeps the opposite-side ladder active/i);
-  assert.match(source, /\$0\.85 resting limit sell/i);
+  assert.match(source, /Monday 10:00 through Friday 15:00 Australia\/Brisbane/i);
+  assert.match(source, /first three 1-minute candle-pattern stages \(100\/100\/300 shares\)/i);
+  assert.match(source, /opposite-side \$0\.40 resting limit buy/i);
+  assert.match(source, /observed ask price/i);
+  assert.match(source, /Unfilled orders expire at window end/i);
   assert.match(source, /No live orders are submitted/i);
   assert.doesNotMatch(source, /first 280 seconds/i);
 });

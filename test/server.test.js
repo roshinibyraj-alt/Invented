@@ -184,7 +184,7 @@ test('history export requires a bearer token and returns paginated no-cache data
   assert.deepEqual(calls, [{ offset: 100, limit: 10 }]);
 });
 
-test('root and paired routes serve the buzzer ladder dashboard', async t => {
+test('root and paired routes serve the weekday/weekend candle-pattern dashboard', async t => {
   const server = startServer({ snapshot: () => ({}) }, 0);
   await new Promise(resolve => server.once('listening', resolve));
   t.after(() => new Promise(resolve => server.close(resolve)));
@@ -194,25 +194,24 @@ test('root and paired routes serve the buzzer ladder dashboard', async t => {
   const paired = await (await fetch(`${base}/paired`)).text();
   assert.equal(response.status, 200);
   assert.equal(html, paired);
-  assert.match(html, /BTC 5-minute buzzer bot/i);
-  assert.match(html, /Buzzer limit ladder/i);
-  assert.match(html, /final 60 seconds/i);
-  assert.match(html, /\$0\.30, \$0\.20, and \$0\.10/i);
-  assert.match(html, /200 shares per rung/i);
-  assert.match(html, /Best bid/i);
-  assert.match(html, /Best ask/i);
-  assert.match(html, /No BTC spot, volatility, volume, or opening-reference gate applies/i);
-  assert.match(html, /resting \$0\.85 limit sell/i);
-  assert.match(html, /unsold shares settle at resolution/i);
+  assert.match(html, /BTC 5-minute · 1m Pattern/i);
+  assert.match(html, /Weekend resting buy limits/i);
+  assert.match(html, /Monday 10:00 to Friday 15:00 Brisbane time/i);
+  assert.match(html, /\$0\.40 limit buy/i);
+  assert.match(html, /100\/100\/300/i);
+  assert.match(html, /\bBid\b/i);
+  assert.match(html, /\bAsk\b/i);
+  assert.match(html, /opposite the signal/i);
+  assert.match(html, /observed ask/i);
   assert.match(html, /PAPER ONLY/i);
-  assert.doesNotMatch(html, /Two-Stop Shadow Gate|recovery flip|0\.70–0\.73|1m Pattern/i);
+  assert.doesNotMatch(html, /Buzzer Underdog Ladder|final 60 seconds|0\.85 limit sell/i);
   assert.match(html, /color-scheme:\s*dark/i);
   assert.match(html, /viewport/);
   assert.match(html, /paper only/i);
   assert.doesNotMatch(html, /Shadow test|SHADOW ONLY|shadowCutoffComparison|triggerPriceShadow/i);
-  assert.match(html, /triggerSide/);
-  assert.match(html, /triggerSide/);
-  assert.ok(html.indexOf('Current BTC market') < html.indexOf('Orders in this window'));
+  assert.match(html, /tradingSchedule/);
+  assert.match(html, /weekendOrders/);
+  assert.ok(html.indexOf('Current BTC 5-minute window') < html.indexOf('Weekend resting buy limits'));
 });
 
 test('unknown dashboard paths still return 404', async t => {

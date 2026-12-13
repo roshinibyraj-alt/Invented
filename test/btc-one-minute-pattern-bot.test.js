@@ -6,7 +6,8 @@ const BtcOneMinutePatternBot = require('../btc-one-minute-pattern-bot');
 
 const WINDOW_MS = 300_000;
 const MINUTE_MS = 60_000;
-const start = 1_800_000_000_000;
+const start = Date.parse('2027-01-18T00:00:00Z'); // Monday 10:00 Brisbane
+const weekendStart = Date.parse('2027-01-17T00:00:00Z'); // Sunday 10:00 Brisbane
 const market = {
   id: 'btc-5m-pattern',
   slug: 'btc-updown-5m-test',
@@ -19,12 +20,12 @@ const market = {
   raw: { closed: false, acceptingOrders: true },
 };
 
-function candle(minute, color) {
+function candle(minute, color, windowStart = start) {
   const open = 100;
   return {
     minute,
-    start: start + (minute - 1) * MINUTE_MS,
-    end: start + minute * MINUTE_MS,
+    start: windowStart + (minute - 1) * MINUTE_MS,
+    end: windowStart + minute * MINUTE_MS,
     open,
     high: Math.max(open, color === 'GREEN' ? 101 : 100),
     low: Math.min(open, color === 'RED' ? 99 : 100),
@@ -34,13 +35,14 @@ function candle(minute, color) {
   };
 }
 
-function makeBot({ previousColor = 'GREEN', askUp = 0.62, askDown = 0.39 } = {}) {
-  let now = start + 61_000;
-  let minuteCandles = [candle(1, 'RED')];
+function makeBot({ previousColor = 'GREEN', askUp = 0.62, askDown = 0.39, windowStart = start } = {}) {
+  const testMarket = { ...market, start: windowStart, end: windowStart + WINDOW_MS };
+  let now = windowStart + 61_000;
+  let minuteCandles = [candle(1, 'RED', windowStart)];
   const directionFeed = {
     candles: [{
-      start: start - WINDOW_MS,
-      end: start,
+      start: windowStart - WINDOW_MS,
+      end: windowStart,
       open: 100,
       close: previousColor === 'GREEN' ? 101 : 99,
     }],
@@ -54,8 +56,8 @@ function makeBot({ previousColor = 'GREEN', askUp = 0.62, askDown = 0.39 } = {})
     snapshot: () => ({ status: 'CONNECTED', historyStatus: 'READY' }),
     candlesForWindow: () => Array.from({ length: 5 }, (_, index) => minuteCandles[index] || ({
       minute: index + 1,
-      start: start + index * MINUTE_MS,
-      end: start + (index + 1) * MINUTE_MS,
+      start: windowStart + index * MINUTE_MS,
+      end: windowStart + (index + 1) * MINUTE_MS,
       status: 'WAITING',
       color: null,
     })),
@@ -66,7 +68,7 @@ function makeBot({ previousColor = 'GREEN', askUp = 0.62, askDown = 0.39 } = {})
     directionFeed,
     minuteFeed,
   });
-  bot.records['5m'].market = market;
+  bot.records['5m'].market = testMarket;
   bot.records['5m'].quotes = {
     UP: {
       tokenId: 'up-token', updatedAt: now, exchangeAt: now,
@@ -89,6 +91,14 @@ function makeBot({ previousColor = 'GREEN', askUp = 0.62, askDown = 0.39 } = {})
       }
     },
     setCandles(value) { minuteCandles = value; },
+    setAsk(side, price, size = 2000) {
+      const quote = bot.records['5m'].quotes[side];
+      quote.bestAsk = price;
+      quote.bestBid = Math.max(0.01, price - 0.01);
+      quote.asks = [{ price, size }];
+      quote.bids = [{ price: quote.bestBid, size }];
+    },
+    market: testMarket,
   };
 }
 
@@ -174,6 +184,60 @@ test('a previous 5m doji inherits the last earlier directional candle', () => {
   f.bot.consider('5m', start + 61_000);
   assert.equal(f.bot.snapshot().currentWindow.previousCandleColor, 'GREEN');
   assert.equal(f.bot.snapshot().currentWindow.previousCandleUsedFallback, true);
+});
+
+test('weekend pattern signal places an opposite-side $0.40 limit and prices an immediate fill at the observed ask', () => {
+  const f = makeBot({ windowStart: weekendStart, previousColor: 'GREEN', askDown: 0.35 });
+  f.bot.records['5m'].market.feesEnabled = true;
+  f.bot.records['5m'].market.feeSchedule = { rate: 0.05, exponent: 1 };
+  f.setCandles([candle(1, 'RED', weekendStart)]);
+  f.setNow(weekendStart + 61_000);
+  f.bot.consider('5m', weekendStart + 61_000);
+
+  const order = f.bot.orders[0];
+  const position = f.bot.accounts['5m'].positions[0];
+  assert.equal(order.side, 'DOWN');
+  assert.equal(order.signalSide, 'UP');
+  assert.equal(order.limitPrice, 0.40);
+  assert.equal(order.status, 'FILLED');
+  assert.equal(order.averageFillPrice, 0.35);
+  assert.equal(position.side, 'DOWN');
+  assert.equal(position.entryPrice, 0.35);
+  assert.equal(position.initialShares, 100);
+  assert.ok(position.entryFees > 1);
+  assert.equal(order.fills[0].liquidity, 'TAKER');
+});
+
+test('weekend resting order stays open above the limit and later fills at the observed price below $0.40', () => {
+  const f = makeBot({ windowStart: weekendStart, previousColor: 'GREEN', askDown: 0.55 });
+  f.setCandles([candle(1, 'RED', weekendStart)]);
+  f.setNow(weekendStart + 61_000);
+  f.bot.consider('5m', weekendStart + 61_000);
+  assert.equal(f.bot.orders[0].status, 'RESTING');
+  assert.equal(f.bot.accounts['5m'].positions.length, 0);
+
+  f.setNow(weekendStart + 75_000);
+  f.setAsk('DOWN', 0.37);
+  f.bot.consider('5m', weekendStart + 75_000);
+  assert.equal(f.bot.orders[0].status, 'FILLED');
+  assert.equal(f.bot.orders[0].averageFillPrice, 0.37);
+  assert.equal(f.bot.accounts['5m'].positions[0].entryPrice, 0.37);
+  assert.equal(f.bot.orders[0].fills[0].liquidity, 'MAKER');
+  assert.equal(f.bot.orders[0].fees, 0);
+});
+
+test('unfilled weekend limit expires at the 5-minute window end and releases its reserve', () => {
+  const f = makeBot({ windowStart: weekendStart, previousColor: 'GREEN', askDown: 0.55 });
+  f.setCandles([candle(1, 'RED', weekendStart)]);
+  f.setNow(weekendStart + 61_000);
+  f.bot.consider('5m', weekendStart + 61_000);
+  assert.ok(f.bot.reservedCash() > 0);
+
+  f.setNow(weekendStart + WINDOW_MS);
+  f.bot.consider('5m', weekendStart + WINDOW_MS);
+  assert.equal(f.bot.orders[0].status, 'EXPIRED');
+  assert.equal(f.bot.orders[0].reservedCash, 0);
+  assert.equal(f.bot.reservedCash(), 0);
 });
 
 test('new account history resets cleanly and its reset marker survives restoration', async () => {
