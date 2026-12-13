@@ -38,6 +38,11 @@
   </header>
 
   <section class="card">
+    <div class="head"><div><h2>Open positions</h2><div class="sub">Paper positions currently held to official market resolution</div></div></div>
+    <div id="positions" class="list"><div class="empty">No open positions</div></div>
+  </section>
+
+  <section class="card">
       <div class="head"><div><h2>Previous 5-minute candle</h2><div class="sub">Its color sets the 200-share 1-minute direction</div></div><span id="feedStatus" class="badge warn">WAITING</span></div>
     <div class="signal">
       <div class="tile"><label>Closed candle color</label><strong id="candleColor" class="largeSignal">—</strong></div>
@@ -103,10 +108,6 @@
 
   <div class="grid cols">
     <div>
-      <section class="card">
-        <div class="head"><div><h2>Open positions</h2><div class="sub">Stage buys hold until official market resolution</div></div></div>
-        <div id="positions" class="list"><div class="empty">No open positions</div></div>
-      </section>
       <section class="card">
         <div class="head"><div><h2>Recent outcomes</h2><div class="sub">Closed paper trades, newest first</div></div></div>
         <div id="history" class="list"><div class="empty">No closed trades yet</div></div>

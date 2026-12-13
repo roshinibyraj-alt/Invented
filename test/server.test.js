@@ -224,6 +224,7 @@ test('root and paired routes serve the all-day candle-color dashboard', async t 
   assert.doesNotMatch(html, /Shadow test|SHADOW ONLY|shadowCutoffComparison|triggerPriceShadow/i);
   assert.match(html, /tradingSchedule/);
   assert.match(html, /minuteEntries/);
+  assert.ok(html.indexOf('id="positions"') < html.indexOf('Previous 5-minute candle'));
   assert.ok(html.indexOf('Current BTC 5-minute window') < html.indexOf('Minute entries'));
 });
 
