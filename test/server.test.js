@@ -191,7 +191,7 @@ test('root and paired routes serve the buzzer ladder dashboard', async t => {
   assert.equal(html, paired);
   assert.match(html, /BTC 5-minute buzzer bot/i);
   assert.match(html, /Buzzer limit ladder/i);
-  assert.match(html, /final 20 seconds/i);
+  assert.match(html, /final 60 seconds/i);
   assert.match(html, /\$0\.30, \$0\.20, and \$0\.10/i);
   assert.match(html, /200 shares per rung/i);
   assert.match(html, /Best bid/i);

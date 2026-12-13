@@ -27,8 +27,8 @@ const {
 } = require('./btc-prewindow-ladder-strategy');
 
 const STARTING_CAPITAL = 5000;
-const RESET_REQUEST_ID = 'btc5m-buzzer-underdog-ladder-20261213-v8';
-const PREVIOUS_ACTIVE_RESET_REQUEST_ID = 'btc5m-buzzer-underdog-ladder-20261213-v7';
+const RESET_REQUEST_ID = 'btc5m-buzzer-underdog-ladder-20261213-v9';
+const PREVIOUS_ACTIVE_RESET_REQUEST_ID = 'btc5m-buzzer-underdog-ladder-20261213-v8';
 const SIDES = ['UP', 'DOWN'];
 const ACTIVE_ORDER_STATUSES = new Set(['RESTING', 'PARTIAL']);
 const PRICE_EPSILON = 1e-8;
@@ -151,7 +151,7 @@ class BtcPrewindowLadderBot extends CalibratedBot {
           signalForThisWindow: null,
         },
         buzzer: {
-          status: 'WAITING_FOR_FINAL_20_SECONDS',
+          status: 'WAITING_FOR_FINAL_60_SECONDS',
           activatedAt: null,
           trigger: null,
           reason: null,
@@ -160,7 +160,7 @@ class BtcPrewindowLadderBot extends CalibratedBot {
     }
     const schedule = this.windowSchedules[key];
     schedule.buzzer ||= {
-      status: 'WAITING_FOR_FINAL_20_SECONDS',
+      status: 'WAITING_FOR_FINAL_60_SECONDS',
       activatedAt: null,
       trigger: null,
       reason: null,
@@ -677,8 +677,8 @@ class BtcPrewindowLadderBot extends CalibratedBot {
     const remainingMs = Number(market.end) - now;
     const triggerWindowStart = Number(market.end) - ENTRY_WINDOW_MS;
     if (remainingMs > ENTRY_WINDOW_MS) {
-      buzzer.status = 'WAITING_FOR_FINAL_20_SECONDS';
-      buzzer.reason = 'Waiting for the final 20 seconds; only UP/DOWN CLOB prices can activate the ladder.';
+      buzzer.status = 'WAITING_FOR_FINAL_60_SECONDS';
+      buzzer.reason = 'Waiting for the final 60 seconds; only UP/DOWN CLOB prices can activate the ladder.';
       return;
     }
     if (!buzzer.trigger) {
@@ -705,7 +705,7 @@ class BtcPrewindowLadderBot extends CalibratedBot {
     }
     if (!buzzer.trigger) {
       buzzer.status = 'WAITING_FOR_CLOB_PRICE_BAND';
-      buzzer.reason = `No UP or DOWN CLOB last-trade price has entered the inclusive $${SIGNAL_MIN_PRICE.toFixed(2)}–$${SIGNAL_MAX_PRICE.toFixed(2)} band during the final 20 seconds.`;
+      buzzer.reason = `No UP or DOWN CLOB last-trade price has entered the inclusive $${SIGNAL_MIN_PRICE.toFixed(2)}–$${SIGNAL_MAX_PRICE.toFixed(2)} band during the final 60 seconds.`;
       return;
     }
     if (market.raw?.closed || market.raw?.acceptingOrders === false) {
@@ -1395,7 +1395,7 @@ class BtcPrewindowLadderBot extends CalibratedBot {
     }
     for (const schedule of Object.values(this.windowSchedules)) {
       schedule.buzzer ||= {
-        status: 'WAITING_FOR_FINAL_20_SECONDS',
+        status: 'WAITING_FOR_FINAL_60_SECONDS',
         activatedAt: null,
         trigger: null,
         reason: null,

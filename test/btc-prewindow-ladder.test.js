@@ -132,17 +132,17 @@ test('quiet pre-window reverses the previous valid side, but never invents a fir
   assert.equal(selectPreWindowSide([], null).side, null);
 });
 
-test('buzzer activates on a qualifying CLOB last trade during the final 20 seconds', () => {
+test('buzzer activates on a qualifying CLOB last trade during the final 60 seconds', () => {
   const f = fixture();
   const schedule = f.bot.scheduleFor(f.market);
   f.setTime(f.market.start + 1000);
   f.bot.evaluateBuzzerEntry(f.now);
   assert.equal(f.bot.orders.length, 0);
-  assert.equal(schedule.buzzer.status, 'WAITING_FOR_FINAL_20_SECONDS');
+  assert.equal(schedule.buzzer.status, 'WAITING_FOR_FINAL_60_SECONDS');
 
   f.setTime(f.market.end - ENTRY_WINDOW_MS - 1);
   f.emit('UP', 0.50, 12, 'BUY', f.now);
-  assert.equal(schedule.buzzer.activatedAt, null, 'a qualifying price before the final 20 seconds is ignored');
+  assert.equal(schedule.buzzer.activatedAt, null, 'a qualifying price before the final 60 seconds is ignored');
 
   f.setTime(f.market.end - ENTRY_WINDOW_MS + 1);
   f.emit('DOWN', 0.50, 12, 'BUY', f.now);
@@ -274,7 +274,7 @@ test('dashboard state reports CLOB-only activation status instead of a future le
   await f.bot.refresh('5m', f.now);
   const state = f.bot.snapshot();
   assert.equal(state.currentWindow.title, f.market.title);
-  assert.equal(state.currentWindow.buzzer.status, 'WAITING_FOR_FINAL_20_SECONDS');
+  assert.equal(state.currentWindow.buzzer.status, 'WAITING_FOR_FINAL_60_SECONDS');
   assert.equal('btcSpot' in state, false, 'BTC spot is not part of this CLOB-only strategy state');
   assert.equal(state.currentWindow.upcomingMarket, null);
 });

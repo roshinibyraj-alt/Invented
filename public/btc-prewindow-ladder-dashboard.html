@@ -82,14 +82,14 @@
     </div>
     <div class="signalbox">
       <div><div class="label">Buzzer gate</div><div id="gateStatus" class="signal amber">WAITING</div></div>
-      <div id="gateClock" class="tag">Final 20 seconds</div>
+      <div id="gateClock" class="tag">Final 60 seconds</div>
     </div>
     <div id="windowStatus" class="notice">Waiting for Polymarket CLOB prices.</div>
     <div class="grid" style="margin-top:10px" aria-label="CLOB activation condition">
       <div class="metric"><div class="label">Activation band</div><div class="smallvalue">$0.10–$0.91</div><div class="fineprint">Inclusive · either token</div></div>
       <div class="metric"><div class="label">Trigger side</div><div id="triggerSide" class="smallvalue">Waiting</div><div class="fineprint">First qualifying CLOB trade</div></div>
       <div class="metric"><div class="label">Trigger price</div><div id="triggerPrice" class="smallvalue">—</div><div class="fineprint">CLOB last trade</div></div>
-      <div class="metric"><div class="label">Trigger time</div><div id="triggerTime" class="smallvalue">—</div><div class="fineprint">Final 20 seconds</div></div>
+      <div class="metric"><div class="label">Trigger time</div><div id="triggerTime" class="smallvalue">—</div><div class="fineprint">Final 60 seconds</div></div>
     </div>
     <div class="pricegrid" aria-label="Current market prices">
       <article class="pricecard">
@@ -113,7 +113,7 @@
 
   <section class="card">
     <div class="sectionhead"><div><div class="label">Orders in this window</div><h2 style="margin:4px 0 0">Buzzer limit ladder</h2></div><div id="orderCount" class="tag">0 active</div></div>
-    <div class="notice">During the final 20 seconds, any UP or DOWN CLOB last-trade price from $0.10 through $0.91 inclusive activates six 200-share limit orders: both sides at $0.30, $0.20, and $0.10. No BTC spot, volatility, volume, or opening-reference gate applies. A fill cancels only the opposite rung at the same price. Filled positions settle at resolution.</div>
+    <div class="notice">During the final 60 seconds, any UP or DOWN CLOB last-trade price from $0.10 through $0.91 inclusive activates six 200-share limit orders: both sides at $0.30, $0.20, and $0.10. No BTC spot, volatility, volume, or opening-reference gate applies. A fill cancels only the opposite rung at the same price. Filled positions settle at resolution.</div>
     <div id="orders" class="rows"><div class="empty">No entry order yet.</div></div>
   </section>
 

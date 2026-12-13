@@ -4,7 +4,7 @@ The service runs a paper-only BTC 5-minute strategy. It does not sign or submit 
 
 ## Active strategy
 
-- During the final **20 seconds** of each BTC 5-minute market, the first UP or DOWN Polymarket CLOB **last-trade price from $0.10 through $0.91 inclusive** activates the ladder.
+- During the final **60 seconds** of each BTC 5-minute market, the first UP or DOWN Polymarket CLOB **last-trade price from $0.10 through $0.91 inclusive** activates the ladder.
 - The activation rule uses CLOB prices only. BTC spot, volatility, volume, and the official opening reference do not gate entries.
 - On qualification, it places UP and DOWN resting paper limits at **$0.30, $0.20, and $0.10**, with **200 shares per rung**.
 - At activation, any rung whose limit is at or above that side’s observed price fills at the observed price. For later crossings, the paper model requires the price to remain at or below the rung for 250 ms. A fill cancels only the opposite rung at the same price.

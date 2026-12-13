@@ -25,7 +25,7 @@ function makeStubBot() {
 
 test('paper startup banner describes the CLOB-only buzzer ladder held to resolution', () => {
   const source = fs.readFileSync(require.resolve('../index'), 'utf8');
-  assert.match(source, /final 20 seconds/i);
+  assert.match(source, /final 60 seconds/i);
   assert.match(source, /Polymarket CLOB last-trade price/i);
   assert.match(source, /\$0\.10 through \$0\.91 inclusive/i);
   assert.match(source, /resting limits at \$0\.30, \$0\.20, and \$0\.10/i);

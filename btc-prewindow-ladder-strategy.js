@@ -1,7 +1,7 @@
 'use strict';
 
 const WINDOW_MS = 5 * 60 * 1000;
-const ENTRY_WINDOW_MS = 20 * 1000;
+const ENTRY_WINDOW_MS = 60 * 1000;
 const ENTRY_POLL_MS = 50;
 const FILL_CONFIRM_MS = 250;
 const SIGNAL_MIN_PRICE = 0.10;
@@ -34,14 +34,14 @@ const RUNGS = Object.freeze([
 const STRATEGY = Object.freeze({
   id: 'invented-btc5m-buzzer-ladder-v6',
   name: 'BTC 5m · Buzzer Underdog Ladder',
-  version: 6,
+  version: 7,
   mode: 'PAPER',
   liveTradingEnabled: false,
   timeframes: ['5m'],
-  signalTimeframe: 'Monitor Polymarket CLOB last-trade prices during the final 20 seconds of each 5-minute window.',
+  signalTimeframe: 'Monitor Polymarket CLOB last-trade prices during the final 60 seconds of each 5-minute window.',
   priceDisplayRule: 'Use only fresh UP/DOWN Polymarket CLOB last-trade prices for ladder activation; BTC spot is not an entry filter.',
   signalSource: 'Polymarket CLOB UP/DOWN last_trade_price events.',
-  signalRule: 'During the final 20 seconds, the first UP or DOWN CLOB last-trade price between $0.10 and $0.91 inclusive activates the ladder.',
+  signalRule: 'During the final 60 seconds, the first UP or DOWN CLOB last-trade price between $0.10 and $0.91 inclusive activates the ladder.',
   entryRule: 'When the condition first qualifies, post UP and DOWN resting limit buys at $0.30, $0.20, and $0.10, 200 shares per rung. At activation, each rung at or above its side’s observed price fills at that observed price.',
   targetShares: RUNGS.reduce((sum, rung) => sum + rung.shares, 0),
   entryLeadMs: ENTRY_WINDOW_MS,

@@ -51,7 +51,7 @@ test('real process migrates the prior BTC ledger, preserves history, and restore
     }
     assert.ok(state, `HTTP startup timed out: ${output}`);
     assert.equal(state.strategy.id, Bot.STRATEGY.id);
-    assert.match(state.strategy.signalTimeframe, /final 20 seconds/i);
+    assert.match(state.strategy.signalTimeframe, /final 60 seconds/i);
     assert.equal(state.strategy.targetShares, 600);
     assert.equal(state.strategy.stopLossBid, undefined);
     assert.equal(state.strategy.liveTradingEnabled, false);

@@ -116,7 +116,7 @@ test('dashboard shows the CLOB activation trigger, market prices, and rung execu
 test('dashboard is mobile-first and documents the CLOB-only ladder and paper-fill assumptions', () => {
   assert.match(html, /name="viewport"/);
   assert.match(html, /<meta name="theme-color"/);
-  assert.match(html, /final 20 seconds/i);
+  assert.match(html, /final 60 seconds/i);
   assert.match(html, /CLOB last-trade price from \$0\.10 through \$0\.91 inclusive/i);
   assert.match(html, /No BTC spot, volatility, volume, or opening-reference gate applies/i);
   assert.match(html, /\$0\.30, \$0\.20, and \$0\.10/i);
