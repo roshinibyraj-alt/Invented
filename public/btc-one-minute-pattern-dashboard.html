@@ -13,6 +13,7 @@
     .muted,.sub{color:var(--muted)}.sub{font-size:12px}.badge{display:inline-flex;align-items:center;border:1px solid var(--line);border-radius:99px;padding:5px 9px;font-size:10px;font-weight:900;letter-spacing:.06em;background:#101a2b;color:var(--muted);white-space:nowrap}
     .badge.good{color:var(--green);border-color:#247a61}.badge.warn{color:var(--amber);border-color:#80672e}.badge.bad{color:var(--red);border-color:#843949}
     .grid{display:grid;gap:10px}.metrics{grid-template-columns:repeat(2,minmax(0,1fr));margin-bottom:10px}.cols{grid-template-columns:1fr;align-items:start}
+    .positionCandleGrid{display:grid;grid-template-columns:1fr;gap:10px;align-items:start}.positionCandleGrid .card{margin-bottom:0}
     .card{background:linear-gradient(150deg,var(--panel2),var(--panel));border:1px solid var(--line);border-radius:16px;padding:14px;box-shadow:0 12px 34px #0002;margin-bottom:10px}
     .metric label,.tile label{display:block;color:var(--muted);font-size:10px;font-weight:850;text-transform:uppercase;letter-spacing:.07em}
     .metric strong{display:block;font-size:clamp(20px,5vw,27px);font-weight:900;margin-top:4px;letter-spacing:-.03em;overflow-wrap:anywhere}
@@ -23,11 +24,12 @@
     .book{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.bookSide{border:1px solid var(--line);border-radius:12px;padding:10px;background:#0c1628}.bookSide b{font-size:14px}.prices{display:flex;justify-content:space-between;gap:6px;margin-top:8px;font-variant-numeric:tabular-nums;font-size:13px}
     .minuteGrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.minute{background:#0c1628;border:1px solid var(--line);border-radius:12px;padding:10px;min-width:0}.minute.closed{border-color:#38516f}.minute.waiting{opacity:.72}.minuteTop{display:flex;justify-content:space-between;gap:5px;align-items:center}.minuteTop b{font-size:12px}.minuteColor{font-size:16px;font-weight:950;margin:5px 0 3px}.ohlc{font-size:11px;color:var(--muted);font-variant-numeric:tabular-nums;line-height:1.5;overflow-wrap:anywhere}
     .list{display:grid;gap:4px}.row{display:flex;justify-content:space-between;align-items:flex-start;gap:10px;padding:9px 0;border-bottom:1px solid #ffffff12}.row:last-child{border:0}.rowMain{min-width:0}.rowMain b{display:block;font-weight:850}.rowMain small{display:block;color:var(--muted);font-size:12px;overflow-wrap:anywhere}.value{font-variant-numeric:tabular-nums;font-weight:850;text-align:right;white-space:nowrap}
+    .positionMetrics{font-variant-numeric:tabular-nums;text-align:right;white-space:nowrap;min-width:84px}.positionMetrics strong,.positionMetrics small{display:block}.positionMetrics strong{font-size:15px;font-weight:900}.positionMetrics small{font-size:10px}
     .empty{padding:16px;text-align:center;color:var(--muted);border:1px dashed var(--line);border-radius:12px}
     .curveStats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px;margin-bottom:8px}.curveStat{background:#0c1628;border:1px solid var(--line);border-radius:10px;padding:8px}.curveStat label{display:block;color:var(--muted);font-size:9px;font-weight:850;text-transform:uppercase}.curveStat strong{display:block;font-size:14px;font-weight:900;margin-top:3px}
     .chartWrap{height:155px;min-width:0}.chartWrap svg{width:100%;height:100%;display:block}.axisLabels{display:flex;justify-content:space-between;gap:8px;color:var(--muted);font-size:10px;margin-top:2px}.foot{color:var(--muted);font-size:11px;text-align:center;margin:14px 0}
     .sectionGap{margin-top:10px}.largeSignal{font-size:20px!important}.pillrow{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
-    @media(min-width:760px){main{padding:20px 16px 42px}.metrics{grid-template-columns:repeat(4,minmax(0,1fr))}.cols{grid-template-columns:1.1fr .9fr}.card{padding:16px}.chartWrap{height:190px}.minuteGrid{grid-template-columns:repeat(5,minmax(0,1fr))}}
+    @media(min-width:760px){main{padding:20px 16px 42px}.metrics{grid-template-columns:repeat(4,minmax(0,1fr))}.cols{grid-template-columns:1.1fr .9fr}.positionCandleGrid{grid-template-columns:minmax(0,1fr) minmax(0,1.35fr)}.card{padding:16px}.chartWrap{height:190px}.minuteGrid{grid-template-columns:repeat(5,minmax(0,1fr))}}
   </style>
 </head>
 <body>
@@ -37,10 +39,18 @@
     <div class="pillrow"><span id="mode" class="badge good">PAPER ONLY</span><span id="tradingSchedule" class="badge warn">SCHEDULE</span></div>
   </header>
 
-  <section class="card">
-    <div class="head"><div><h2>Open positions</h2><div class="sub">Paper positions currently held to official market resolution</div></div></div>
-    <div id="positions" class="list"><div class="empty">No open positions</div></div>
-  </section>
+  <div class="positionCandleGrid">
+    <section class="card">
+      <div class="head"><div><h2>Open positions</h2><div class="sub">Paper positions currently held to official market resolution</div></div></div>
+      <div id="positions" class="list"><div class="empty">No open positions</div></div>
+    </section>
+
+    <section class="card">
+      <div class="head"><div><h2>All five 1-minute candles</h2><div class="sub">Each of the first four closes triggers a buy; minute five is visible only</div></div><span id="minuteFeedStatus" class="badge warn">WAITING</span></div>
+      <div id="minuteCandles" class="minuteGrid"><div class="empty">Waiting for this window’s candle data</div></div>
+      <div class="sub sectionGap">Doji candles inherit the previous effective candle color. Open/high/low/close values update while a candle forms.</div>
+    </section>
+  </div>
 
   <section class="card">
       <div class="head"><div><h2>Previous 5-minute candle</h2><div class="sub">Its color sets the 200-share 1-minute direction</div></div><span id="feedStatus" class="badge warn">WAITING</span></div>
@@ -73,12 +83,6 @@
       <div class="bookSide"><b class="violet">DOWN</b><div class="prices"><span>Bid <strong id="downBid">—</strong></span><span>Ask <strong id="downAsk">—</strong></span></div></div>
     </div>
     <div id="windowNotice" class="notice sectionGap">Waiting for the current market and candle data.</div>
-  </section>
-
-  <section class="card">
-    <div class="head"><div><h2>All five 1-minute candles</h2><div class="sub">Each of the first four closes triggers a buy; minute five is visible only</div></div><span id="minuteFeedStatus" class="badge warn">WAITING</span></div>
-    <div id="minuteCandles" class="minuteGrid"><div class="empty">Waiting for this window’s candle data</div></div>
-    <div class="sub sectionGap">Doji candles inherit the previous effective candle color. Open/high/low/close values update while a candle forms.</div>
   </section>
 
   <section class="card">
@@ -227,8 +231,13 @@
       `<div class="row"><div class="rowMain"><b class="${entry.side==='UP'?'green':'violet'}">${esc(entry.side)} · minute ${Number(String(entry.stage||'').replace('minute-',''))||'—'}</b><small>${Number(entry.shares||0).toFixed(2)} shares · ${esc(entry.reason||'Minute candle buy')}</small></div><div class="value">${price(entry.ask)}<small class="muted"><br>average entry</small></div></div>`
     ).join(''):'<div class="empty">No entries in this window</div>';
     $('positions').innerHTML=(account.positions||[]).length?(account.positions||[]).map(p=>{
-      const floating=p.unrealizedPnl;
-      return `<div class="row"><div class="rowMain"><b class="${p.side==='UP'?'green':'violet'}">${esc(p.side)} · ${Number(p.shares||0).toFixed(2)} shares</b><small>Minute ${Number(p.signalMinute||0)} · Entry ${time(p.openedAt)} · ${esc(p.entryReason||'Candle pattern')} · Hold to resolution</small></div><div class="value">${price(p.entryPrice)}<small class="muted"><br>avg entry${floating==null?'':`<br><span class="${floating>=0?'green':'red'}">${money(floating)} floating</span>`}</small></div></div>`;
+      const floating=num(p.unrealizedPnl);
+      const floatingClass=floating==null?'muted':floating>=0?'green':'red';
+      const floatingValue=floating==null?'—':money(floating);
+      const floatingCaption=floating==null
+        ? (p.status==='AWAITING_RESOLUTION'?'Awaiting resolution · no fresh mark':'No fresh mark')
+        : 'Net floating P&amp;L';
+      return `<div class="row"><div class="rowMain"><b class="${p.side==='UP'?'green':'violet'}">${esc(p.side)} · ${Number(p.shares||0).toFixed(2)} shares</b><small>Minute ${Number(p.signalMinute||0)} · Entry ${time(p.openedAt)} · ${esc(p.entryReason||'Candle pattern')} · Hold to resolution</small></div><div class="positionMetrics"><strong class="${floatingClass}">${floatingValue}</strong><small class="${floatingClass}">${floatingCaption}</small><small class="muted">Avg entry ${price(p.entryPrice)}</small></div></div>`;
     }).join(''):'<div class="empty">No open positions</div>';
     $('history').innerHTML=(account.history||[]).length?(account.history||[]).slice(0,12).map(p=>{
       const pnl=Number(p.pnl||0),winner=p.winner||p.settlementWinner||'';
