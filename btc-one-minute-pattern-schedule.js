@@ -15,19 +15,11 @@ function tradingModeForWindow(windowStart) {
   const parts = Object.fromEntries(
     weekdayFormatter.formatToParts(new Date(timestamp)).map(part => [part.type, part.value]),
   );
-  const weekday = parts.weekday;
-  const hour = Number(parts.hour);
-  const minute = Number(parts.minute);
-  const afterMondayOpen = weekday !== 'Mon' || hour >= 10;
-  const beforeFridayClose = weekday !== 'Fri' || hour < 15;
-  const weekdayMode = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri'].includes(weekday)
-    && afterMondayOpen && beforeFridayClose;
-
   return {
-    mode: weekdayMode ? 'WEEKDAY_PATTERN' : 'WEEKEND_TAKER',
-    label: weekdayMode ? 'Weekday pattern' : 'Weekend immediate buys',
+    mode: 'WEEKDAY_PATTERN',
+    label: 'Pattern rules · every day',
     timeZone: TIME_ZONE,
-    localWeekday: weekday,
+    localWeekday: parts.weekday,
     localTime: `${parts.hour}:${parts.minute}`,
     windowStart: timestamp,
   };

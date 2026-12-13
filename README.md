@@ -1,21 +1,21 @@
-# BTC 5-minute weekday/weekend paper bot
+# BTC 5-minute all-day candle-color paper bot
 
 The service runs a paper-only BTC 5-minute strategy. It does not sign or submit live Polymarket orders.
 
 ## Active strategy
 
-- The mode uses each 5-minute market's start time in **Australia/Brisbane**.
-- **Weekday mode:** Monday 10:00 through Friday 15:00. A green previous closed 5-minute BTC candle selects UP; red selects DOWN. In the first three 1-minute candles, matching stages buy 100 shares, another 100 shares, then 300 shares. Dojis inherit the previous effective candle color.
-- **Weekend/off-hours mode:** every time outside the weekday interval. Each matching 1-minute stage immediately buys the side opposite the candle-pattern signal, using the same 100/100/300 sizes. There is no price cap.
-- All entries use fresh visible ask depth, available paper cash, and the market's variable taker fees. Weekend buys execute immediately at available asks; no resting orders or queue-position simulation apply.
+- The same rules run every day; there is no separate weekend mode or weekday time window.
+- On each of the first four closed 1-minute candles, buy UP for green or DOWN for red. If the 1-minute color matches the previous closed 5-minute candle, buy 200 shares; otherwise buy 100 shares.
+- A 1-minute doji inherits the previous effective 1-minute color. The first 1-minute doji inherits the previous 5-minute candle's color.
+- All entries use fresh visible ask depth, available paper cash, and the market's variable taker fees.
 - Open shares have no take-profit or stop-loss and settle using the official market outcome.
 - The prior ledger is archived, then this requested strategy starts with a fresh **$5,000** paper account.
 
-The mobile-first dashboard shows the active weekday/weekend schedule, the previous 5-minute candle, all five 1-minute candles, stage signals, immediate weekend entries, positions, history, and an equity chart.
+The mobile-first dashboard shows the previous 5-minute candle, all five 1-minute candles, four minute-entry signals, positions, history, and an equity chart.
 
 ### Paper-fill limitations
 
-Weekend fills use visible ask depth but do not model order-book queue position or guarantee actual fills. Candle-color patterns are an experiment, not evidence of a predictive edge.
+Paper fills use visible ask depth but do not model order-book queue position or guarantee actual fills. Candle-color patterns are an experiment, not evidence of a predictive edge.
 
 ## Run
 

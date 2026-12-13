@@ -23,11 +23,11 @@ function makeStubBot() {
   };
 }
 
-test('paper startup banner describes the weekday pattern and weekend immediate buys', () => {
+test('paper startup banner describes daily 1m color-side sizing', () => {
   const source = fs.readFileSync(require.resolve('../index'), 'utf8');
-  assert.match(source, /Monday 10:00 through Friday 15:00 Australia\/Brisbane/i);
-  assert.match(source, /first three 1-minute candle-pattern stages \(100\/100\/300 shares\)/i);
-  assert.match(source, /immediately buys the opposite signal side at available asks with no price cap/i);
+  assert.match(source, /Every day, use the previous closed 5-minute candle/i);
+  assert.match(source, /first four 1-minute closes/i);
+  assert.match(source, /same-color 1m buys 200 shares, opposite-color 1m buys 100 shares/i);
   assert.match(source, /market taker fees/i);
   assert.match(source, /No live orders are submitted/i);
   assert.doesNotMatch(source, /first 280 seconds/i);

@@ -1,28 +1,28 @@
 'use strict';
 
 const STAGES = Object.freeze([
-  Object.freeze({ id: 'minute-1', minute: 1, shares: 100, pattern: ['CONTRARY'] }),
-  Object.freeze({ id: 'minute-2', minute: 2, shares: 100, pattern: ['CONTRARY', 'CONTRARY'] }),
-  Object.freeze({ id: 'minute-3', minute: 3, shares: 300, pattern: ['CONTRARY', 'CONTRARY', 'PREVIOUS'] }),
+  Object.freeze({ id: 'minute-1', minute: 1, shares: 200 }),
+  Object.freeze({ id: 'minute-2', minute: 2, shares: 200 }),
+  Object.freeze({ id: 'minute-3', minute: 3, shares: 200 }),
+  Object.freeze({ id: 'minute-4', minute: 4, shares: 200 }),
 ]);
 
 const STRATEGY = Object.freeze({
-  id: 'invented-btc5m-1m-pattern-weekday-weekend-taker-v3',
-  name: 'BTC 5m · Weekday candle pattern / weekend taker buys',
-  version: 3,
+  id: 'invented-btc5m-1m-color-sizing-everyday-v4',
+  name: 'BTC 5m · 1-minute candle color sizing',
+  version: 4,
   mode: 'PAPER',
   liveTradingEnabled: false,
   timeframes: ['5m'],
-  signalTimeframe: '5m + first three 1m candles',
+  signalTimeframe: 'previous 5m candle + first four 1m closes',
   signalSource: 'Completed Binance BTCUSDT spot candles',
-  signalRule: 'A green previous 5-minute candle selects UP with RED, RED+RED, and RED+RED+GREEN stages. A red previous 5-minute candle selects DOWN with the exact opposite colors. A 1-minute doji inherits the previous effective candle color.',
-  schedule: 'Weekday pattern mode runs Monday 10:00 through Friday 15:00 Australia/Brisbane time. Weekend resting-limit mode runs outside that interval.',
-  weekdayEntryRule: 'At each matching 1-minute close, buy the signal side with a paper taker sweep: 100 shares at minute one, 100 additional shares at minute two, and 300 additional shares at minute three. No price or model gate.',
-  weekendEntryRule: 'At each matching 1-minute close, immediately buy the side opposite the candle-pattern signal using the same 100/100/300 stage sizes. There is no entry-price cap; use the current visible ask depth and charge taker fees.',
-  stageShares: [100, 100, 300],
-  maxBuysPerWindow: 3,
-  maxSharesPerWindow: 500,
-  buyExecution: 'All entries use a fresh visible ask book, variable market fees, available depth, and available paper cash. Weekend entries have no price cap and execute immediately on the opposite side from the pattern signal.',
+  signalRule: 'On each of the first four 1-minute closes, buy UP for a green close or DOWN for a red close. A 1-minute doji inherits the previous effective candle color.',
+  schedule: 'The same paper strategy runs every day, including weekends.',
+  entryRule: 'For each of the first four closed 1-minute candles: if its color matches the previous 5-minute candle, buy 200 shares on the matching UP/DOWN side; otherwise buy 100 shares on the 1-minute candle side. No price or model gate.',
+  stageShares: '100 or 200 per candle color',
+  maxBuysPerWindow: 4,
+  maxSharesPerWindow: 800,
+  buyExecution: 'All entries use a fresh visible ask book, variable market fees, available depth, and available paper cash. No day schedule or price cap applies.',
   exits: 'No take-profit, stop-loss, flip, or recovery entry. Hold filled shares to official Polymarket resolution.',
   resolution: 'At official resolution, each UP/DOWN position pays $1 per share if its side wins and $0 otherwise.',
   warning: 'Paper-only experiment; no live orders or wallet signing. Resting-limit fills use visible asks and do not model queue position. Candle-color patterns are not evidence of a predictive edge.',
@@ -34,15 +34,11 @@ function oppositeColor(color) {
 
 function patternForPriorColor(previousColor) {
   if (previousColor !== 'GREEN' && previousColor !== 'RED') return null;
-  const contrary = oppositeColor(previousColor);
   return {
     previousColor,
-    side: previousColor === 'GREEN' ? 'UP' : 'DOWN',
-    contraryColor: contrary,
-    stages: STAGES.map(stage => ({
-      ...stage,
-      expectedColors: stage.pattern.map(color => color === 'CONTRARY' ? contrary : previousColor),
-    })),
+    sameColorSide: previousColor === 'GREEN' ? 'UP' : 'DOWN',
+    oppositeColor: oppositeColor(previousColor),
+    stages: STAGES.map(stage => ({ ...stage })),
   };
 }
 
@@ -62,26 +58,29 @@ function resolveMinuteColors(previousColor, candles) {
 function evaluateStages(previousColor, candles) {
   const pattern = patternForPriorColor(previousColor);
   const minutes = resolveMinuteColors(previousColor, candles);
-  if (!pattern) return { previousColor: null, side: null, minutes, stages: [] };
+  if (!pattern) return { previousColor: null, minutes, stages: [] };
   const stages = pattern.stages.map(stage => {
-    const first = minutes.slice(0, stage.minute);
-    const ready = first.length === stage.minute && first.every(candle => candle.status === 'CLOSED');
-    const actualColors = ready ? first.map(candle => candle.effectiveColor) : [];
-    const matches = ready && actualColors.every((color, index) => color === stage.expectedColors[index]);
+    const candle = minutes[stage.minute - 1];
+    const effectiveColor = candle?.effectiveColor;
+    const ready = candle?.status === 'CLOSED';
+    const matches = ready && (effectiveColor === 'GREEN' || effectiveColor === 'RED');
+    const side = effectiveColor === 'GREEN' ? 'UP' : effectiveColor === 'RED' ? 'DOWN' : null;
+    const shares = !matches ? null : effectiveColor === previousColor ? 200 : 100;
     return {
       id: stage.id,
       minute: stage.minute,
-      shares: stage.shares,
-      expectedColors: stage.expectedColors,
-      actualColors,
+      shares,
+      side,
+      expectedColors: ['GREEN or RED'],
+      actualColors: effectiveColor ? [effectiveColor] : [],
       ready,
       matches,
     };
   });
   return {
     previousColor,
-    side: pattern.side,
-    contraryColor: pattern.contraryColor,
+    sameColorSide: pattern.sameColorSide,
+    oppositeColor: pattern.oppositeColor,
     minutes,
     stages,
   };

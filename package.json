@@ -1,5 +1,5 @@
 {
-  "name": "invented-btc5m-weekday-weekend-paper-bot",
+  "name": "invented-btc5m-all-day-candle-color-paper-bot",
   "version": "9.0.0",
   "private": true,
   "description": "Paper-only BTC 5m candle-pattern bot with weekday pattern buys and weekend opposite-side immediate buys.",

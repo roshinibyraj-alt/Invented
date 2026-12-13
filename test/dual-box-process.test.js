@@ -51,9 +51,10 @@ test('real process archives prior BTC history, resets the new pattern ledger, an
     }
     assert.ok(state, `HTTP startup timed out: ${output}`);
     assert.equal(state.strategy.id, Bot.STRATEGY.id);
-    assert.match(state.strategy.schedule, /Monday 10:00 through Friday 15:00 Australia\/Brisbane/i);
-    assert.match(state.strategy.weekdayEntryRule, /100 shares at minute one/i);
-    assert.match(state.strategy.weekendEntryRule, /immediately buy the side opposite/i);
+    assert.match(state.strategy.schedule, /same paper strategy runs every day/i);
+    assert.match(state.strategy.entryRule, /color matches the previous 5-minute candle/i);
+    assert.equal(state.strategy.maxBuysPerWindow, 4);
+    assert.equal(state.strategy.maxSharesPerWindow, 800);
     assert.equal(state.strategy.liveTradingEnabled, false);
     assert.equal(state.accounts['5m'].cash, 5000);
     assert.equal(state.accounts['5m'].initialCapital, 5000);

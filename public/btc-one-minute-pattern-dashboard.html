@@ -38,10 +38,10 @@
   </header>
 
   <section class="card">
-    <div class="head"><div><h2>Previous 5-minute candle</h2><div class="sub">Green selects UP; red selects DOWN</div></div><span id="feedStatus" class="badge warn">WAITING</span></div>
+      <div class="head"><div><h2>Previous 5-minute candle</h2><div class="sub">Its color sets the 200-share 1-minute direction</div></div><span id="feedStatus" class="badge warn">WAITING</span></div>
     <div class="signal">
       <div class="tile"><label>Closed candle color</label><strong id="candleColor" class="largeSignal">—</strong></div>
-      <div class="tile"><label>Selected side</label><strong id="allowedSide" class="largeSignal">Waiting</strong></div>
+      <div class="tile"><label>200-share same-color side</label><strong id="allowedSide" class="largeSignal">Waiting</strong></div>
       <div class="tile"><label>Open → close</label><strong id="candlePrices">—</strong></div>
       <div class="tile"><label>Candle closed</label><strong id="candleClosedAt">—</strong></div>
     </div>
@@ -58,10 +58,10 @@
   <section class="card">
     <div class="head"><div><h2>Current BTC 5-minute window</h2><div id="windowTitle" class="sub">Waiting for market</div></div><span id="countdown" class="badge warn">—</span></div>
     <div class="signal">
-      <div class="tile"><label>Selected side</label><strong id="windowSide">—</strong></div>
-      <div class="tile"><label>Stages triggered</label><strong id="buyCount">0 / 3</strong></div>
-      <div class="tile"><label>Shares entered</label><strong id="sharesEntered">0</strong></div>
-      <div class="tile"><label>Next stage size</label><strong id="nextBuy">—</strong></div>
+      <div class="tile"><label>Next 1-minute side</label><strong id="windowSide">—</strong></div>
+      <div class="tile"><label>Minute entries</label><strong id="buyCount">0 / 4</strong></div>
+      <div class="tile"><label>Shares entered</label><strong id="sharesEntered">0 / 800</strong></div>
+      <div class="tile"><label>Next buy size</label><strong id="nextBuy">100 or 200</strong></div>
     </div>
     <div class="book sectionGap">
       <div class="bookSide"><b class="green">UP</b><div class="prices"><span>Bid <strong id="upBid">—</strong></span><span>Ask <strong id="upAsk">—</strong></span></div></div>
@@ -71,19 +71,19 @@
   </section>
 
   <section class="card">
-    <div class="head"><div><h2>All five 1-minute candles</h2><div class="sub">The first three closed candles drive the entry pattern; later candles remain visible</div></div><span id="minuteFeedStatus" class="badge warn">WAITING</span></div>
+    <div class="head"><div><h2>All five 1-minute candles</h2><div class="sub">Each of the first four closes triggers a buy; minute five is visible only</div></div><span id="minuteFeedStatus" class="badge warn">WAITING</span></div>
     <div id="minuteCandles" class="minuteGrid"><div class="empty">Waiting for this window’s candle data</div></div>
     <div class="sub sectionGap">Doji candles inherit the previous effective candle color. Open/high/low/close values update while a candle forms.</div>
   </section>
 
   <section class="card">
-    <div class="head"><div><h2>Entry stages</h2><div class="sub">Each matched stage adds its own paper buy</div></div><span id="stageSide" class="badge">—</span></div>
+    <div class="head"><div><h2>Minute-entry plan</h2><div class="sub">Each of the first four closes triggers one paper buy</div></div><span id="stageSide" class="badge">—</span></div>
     <div id="stages" class="list"><div class="empty">Waiting for the first minute to close</div></div>
   </section>
 
   <section class="card">
-    <div class="head"><div><h2>Weekend immediate buys</h2><div class="sub">Opposite the signal side · no price cap · available asks</div></div><span id="orderCount" class="badge">0 fills</span></div>
-    <div id="weekendOrders" class="list"><div class="empty">No weekend entries in this window</div></div>
+      <div class="head"><div><h2>Minute entries</h2><div class="sub">Buys triggered by closed 1-minute candles</div></div><span id="entryCount" class="badge">0 buys</span></div>
+    <div id="minuteEntries" class="list"><div class="empty">No entries in this window</div></div>
   </section>
 
   <section class="card">
@@ -116,10 +116,9 @@
       <section class="card">
         <div class="head"><div><h2>Strategy rules</h2><div class="sub">Candle pattern, stage sizing and resolution</div></div></div>
         <div class="list">
-          <div class="row"><div class="rowMain"><b>Previous 5-minute direction</b><small>Green selects UP; red selects DOWN. A 5-minute doji inherits the nearest earlier directional candle.</small></div><span class="badge">5M BTC</span></div>
-          <div class="row"><div class="rowMain"><b>First two 1-minute closes</b><small>For UP: red buys 100, then red-red buys another 100. For DOWN, use green then green-green.</small></div><span class="badge">100 + 100</span></div>
-          <div class="row"><div class="rowMain"><b>Third 1-minute close</b><small>UP adds 300 on red-red-green; DOWN adds 300 on green-green-red. Dojis inherit the previous effective candle.</small></div><span class="badge">+300</span></div>
-          <div class="row"><div class="rowMain"><b>Weekday and weekend execution</b><small>Weekdays run Monday 10:00 to Friday 15:00 Brisbane time: taker buys on the signal side. Outside that window, each matched stage immediately buys the same-sized position on the opposite side. There is no price cap; fills use available asks and taker fees.</small></div><span class="badge good">PAPER</span></div>
+          <div class="row"><div class="rowMain"><b>Previous 5-minute candle</b><small>A green candle makes green 1-minute closes buy UP for 200 shares; red 1-minute closes buy DOWN for 100. A red candle reverses those sizes and sides.</small></div><span class="badge">5M BTC</span></div>
+          <div class="row"><div class="rowMain"><b>First four 1-minute closes</b><small>Each close triggers its own buy: same color as the previous 5m candle gets 200 shares; opposite color gets 100. Green means UP; red means DOWN.</small></div><span class="badge">100 / 200</span></div>
+          <div class="row"><div class="rowMain"><b>Daily schedule and execution</b><small>These rules run every day, including weekends. Buys use fresh visible asks and include the market's taker fees. No price or model gate applies.</small></div><span class="badge good">PAPER</span></div>
           <div class="row"><div class="rowMain"><b>Hold to official resolution</b><small>No take-profit, stop-loss, flip or recovery buy. Winning shares settle at $1; losing shares at $0.</small></div><span class="badge warn">NO TP / SL</span></div>
         </div>
         <div id="modelNotice" class="notice warn sectionGap">Paper simulation only. No live Polymarket orders are sent.</div>
@@ -130,7 +129,7 @@
       </section>
     </div>
   </div>
-  <footer class="foot">PAPER ONLY · No real Polymarket orders are sent · Weekday 100/100/300 signal-side buys; off-hours opposite-side immediate buys with no price cap.</footer>
+  <footer class="foot">PAPER ONLY · No real Polymarket orders are sent · First four 1m closes trade daily at 100 or 200 shares per candle.</footer>
 </main>
 <script>
   const $ = id => document.getElementById(id);
@@ -192,7 +191,9 @@
     $('feedStatus').textContent=state.candleFeed?.historyStatus||state.candleFeed?.status||signal.status||'WAITING';
     $('feedStatus').className=`badge ${side?'good':'warn'}`;
     $('candleColor').textContent=color;$('candleColor').className=`largeSignal ${color==='GREEN'?'green':color==='RED'?'red':'amber'}`;
-    $('allowedSide').textContent=side||'Waiting';$('allowedSide').className=`largeSignal ${side==='UP'?'green':side==='DOWN'?'violet':'amber'}`;
+    const sameColorSide=win.sameColorSide||'';
+    $('allowedSide').textContent=sameColorSide?`${sameColorSide} · 200`:'Waiting';
+    $('allowedSide').className=`largeSignal ${sameColorSide==='UP'?'green':sameColorSide==='DOWN'?'violet':'amber'}`;
     $('candlePrices').textContent=candle.open&&candle.close?`${money(candle.open)} → ${money(candle.close)}`:'—';
     $('candleClosedAt').textContent=time(candle.end||candle.closeAt);
     $('directionReason').textContent=win.directionReason||signal.reason||'Waiting for a completed 5-minute candle.';
@@ -203,12 +204,12 @@
     $('windowTitle').textContent=win.title||'Waiting for the next BTC 5-minute market';
     $('countdown').textContent=win.secondsRemaining==null?'—':`${win.secondsRemaining}s left`;
     $('countdown').className=`badge ${Number(win.secondsRemaining)<30?'warn':'good'}`;
-    $('windowSide').textContent=side||'Waiting';$('windowSide').className=`${side==='UP'?'green':side==='DOWN'?'violet':'amber'}`;
-    $('stageSide').textContent=side?`${side} pattern`:'Waiting';
+    $('windowSide').textContent=side||'Waiting for close';$('windowSide').className=`${side==='UP'?'green':side==='DOWN'?'violet':'amber'}`;
+    $('stageSide').textContent=side||'Candle decides';
     const triggeredStages=(win.stages||[]).filter(s=>!['WAITING','NO_SIGNAL'].includes(s.status)).length;
-    $('buyCount').textContent=`${triggeredStages} / 3`;
-    $('sharesEntered').textContent=`${Number(win.sharesEntered||0)} / 500`;
-    $('nextBuy').textContent=win.nextStage?.shares==null?'—':`${Number(win.nextStage.shares)} shares`;
+    $('buyCount').textContent=`${triggeredStages} / 4`;
+    $('sharesEntered').textContent=`${Number(win.sharesEntered||0)} / 800`;
+    $('nextBuy').textContent=win.nextStage?.shares==null?'100 or 200':`${Number(win.nextStage.shares)} shares`;
     for(const s of ['UP','DOWN']){
       const q=win.quotes?.[s]||{};
       $(`${s.toLowerCase()}Bid`).textContent=price(q.bestBid);$(`${s.toLowerCase()}Ask`).textContent=price(q.bestAsk);
@@ -218,15 +219,12 @@
     $('minuteFeedStatus').textContent=state.minuteFeed?.historyStatus||state.minuteFeed?.status||'WAITING';
     $('minuteFeedStatus').className=`badge ${state.minuteFeed?.status==='CONNECTED'?'good':'warn'}`;
     renderMinutes(win.minuteCandles);renderStages(win.stages);
-    $('modelNotice').textContent=tradingMode.mode==='WEEKDAY_PATTERN'
-      ?'Weekday mode: matching stages sweep fresh visible asks on the signal side and include the market fee schedule. No real Polymarket orders are submitted.'
-      :'Weekend/off-hours mode: matching stages immediately buy the opposite signal side at the available asks, with no price cap and taker fees. No real orders are submitted.';
-    const weekendEntries=tradingMode.mode==='WEEKEND_TAKER'
-      ?(win.entries||[]):[];
-    $('orderCount').textContent=`${weekendEntries.length} fills`;
-    $('weekendOrders').innerHTML=weekendEntries.length?weekendEntries.map(entry=>
-      `<div class="row"><div class="rowMain"><b class="${entry.side==='UP'?'green':'violet'}">${esc(entry.side)} · minute ${Number(String(entry.stage||'').replace('minute-',''))||'—'}</b><small>${Number(entry.shares||0).toFixed(2)} shares · ${esc(entry.reason||'Immediate paper buy')}</small></div><div class="value">${price(entry.ask)}<small class="muted"><br>average entry</small></div></div>`
-    ).join(''):'<div class="empty">No weekend entries in this window</div>';
+    $('modelNotice').textContent='The same rules run every day. Each of the first four 1-minute closes triggers a paper buy: 200 shares when candle color matches the previous 5m candle, otherwise 100. Buys use current asks and taker fees; no live orders are sent.';
+    const minuteEntries=win.entries||[];
+    $('entryCount').textContent=`${minuteEntries.length} buys`;
+    $('minuteEntries').innerHTML=minuteEntries.length?minuteEntries.map(entry=>
+      `<div class="row"><div class="rowMain"><b class="${entry.side==='UP'?'green':'violet'}">${esc(entry.side)} · minute ${Number(String(entry.stage||'').replace('minute-',''))||'—'}</b><small>${Number(entry.shares||0).toFixed(2)} shares · ${esc(entry.reason||'Minute candle buy')}</small></div><div class="value">${price(entry.ask)}<small class="muted"><br>average entry</small></div></div>`
+    ).join(''):'<div class="empty">No entries in this window</div>';
     $('positions').innerHTML=(account.positions||[]).length?(account.positions||[]).map(p=>{
       const floating=p.unrealizedPnl;
       return `<div class="row"><div class="rowMain"><b class="${p.side==='UP'?'green':'violet'}">${esc(p.side)} · ${Number(p.shares||0).toFixed(2)} shares</b><small>Minute ${Number(p.signalMinute||0)} · Entry ${time(p.openedAt)} · ${esc(p.entryReason||'Candle pattern')} · Hold to resolution</small></div><div class="value">${price(p.entryPrice)}<small class="muted"><br>avg entry${floating==null?'':`<br><span class="${floating>=0?'green':'red'}">${money(floating)} floating</span>`}</small></div></div>`;

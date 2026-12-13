@@ -38,7 +38,11 @@ test('compact dashboard state keeps chart extrema and avoids returning the full 
     now: 2000,
     mode: 'PAPER',
     status: 'RUNNING',
-    strategy: { id: 'buzzer', warning: 'Paper only', privateDetail: 'not for dashboard' },
+    strategy: {
+      id: 'buzzer', warning: 'Paper only', schedule: 'Every day',
+      entryRule: '100 or 200 by candle color', maxBuysPerWindow: 4,
+      maxSharesPerWindow: 800, privateDetail: 'not for dashboard',
+    },
     accounts: { '5m': {
       initialCapital: 5000,
       cash: 4200,
@@ -52,6 +56,12 @@ test('compact dashboard state keeps chart extrema and avoids returning the full 
     currentWindow: {
       title: 'BTC window',
       secondsRemaining: 10,
+      tradingMode: { mode: 'WEEKDAY_PATTERN', label: 'Pattern rules · every day' },
+      previousCandleColor: 'GREEN',
+      sameColorSide: 'UP',
+      oppositeColorSide: 'DOWN',
+      directionReason: 'The previous 5m candle sets the size.',
+      entries: [{ positionId: 'p1', side: 'UP', shares: 200, ask: 0.55, openedAt: 1900, stage: 'minute-1', reason: 'green close' }],
       buzzer: { status: 'ORDERS_RESTING', trigger: { side: 'UP', price: 0.25, at: 1999 } },
       quotes: { UP: { bestBid: 0.2, bestAsk: 0.3, lastTrade: { price: 0.25, at: 1999 } } },
       orders: [
@@ -86,6 +96,10 @@ test('compact dashboard state keeps chart extrema and avoids returning the full 
   assert.equal(result.currentWindow.orders[1].type, 'LIMIT_SELL');
   assert.equal(result.currentWindow.orders[1].limitPrice, 0.85);
   assert.equal(result.currentWindow.buzzer.trigger.side, 'UP');
+  assert.equal(result.currentWindow.sameColorSide, 'UP');
+  assert.equal(result.currentWindow.entries[0].shares, 200);
+  assert.equal(result.strategy.entryRule, '100 or 200 by candle color');
+  assert.equal(result.strategy.maxBuysPerWindow, 4);
   assert.equal(result.events.length, 8);
   assert.equal(result.orders, undefined);
   assert.equal(result.strategy.privateDetail, undefined);
@@ -184,7 +198,7 @@ test('history export requires a bearer token and returns paginated no-cache data
   assert.deepEqual(calls, [{ offset: 100, limit: 10 }]);
 });
 
-test('root and paired routes serve the weekday/weekend candle-pattern dashboard', async t => {
+test('root and paired routes serve the all-day candle-color dashboard', async t => {
   const server = startServer({ snapshot: () => ({}) }, 0);
   await new Promise(resolve => server.once('listening', resolve));
   t.after(() => new Promise(resolve => server.close(resolve)));
@@ -195,14 +209,13 @@ test('root and paired routes serve the weekday/weekend candle-pattern dashboard'
   assert.equal(response.status, 200);
   assert.equal(html, paired);
   assert.match(html, /BTC 5-minute · 1m Pattern/i);
-  assert.match(html, /Weekend immediate buys/i);
-  assert.match(html, /Monday 10:00 to Friday 15:00 Brisbane time/i);
-  assert.match(html, /no price cap/i);
-  assert.match(html, /100\/100\/300/i);
+  assert.match(html, /These rules run every day, including weekends/i);
+  assert.match(html, /first four closes/i);
+  assert.match(html, /200 shares; opposite color gets 100/i);
   assert.match(html, /\bBid\b/i);
   assert.match(html, /\bAsk\b/i);
-  assert.match(html, /opposite the signal/i);
-  assert.match(html, /available asks/i);
+  assert.match(html, /200-share same-color side/i);
+  assert.match(html, /fresh visible asks/i);
   assert.match(html, /PAPER ONLY/i);
   assert.doesNotMatch(html, /Buzzer Underdog Ladder|final 60 seconds|0\.85 limit sell/i);
   assert.match(html, /color-scheme:\s*dark/i);
@@ -210,8 +223,8 @@ test('root and paired routes serve the weekday/weekend candle-pattern dashboard'
   assert.match(html, /paper only/i);
   assert.doesNotMatch(html, /Shadow test|SHADOW ONLY|shadowCutoffComparison|triggerPriceShadow/i);
   assert.match(html, /tradingSchedule/);
-  assert.match(html, /weekendOrders/);
-  assert.ok(html.indexOf('Current BTC 5-minute window') < html.indexOf('Weekend immediate buys'));
+  assert.match(html, /minuteEntries/);
+  assert.ok(html.indexOf('Current BTC 5-minute window') < html.indexOf('Minute entries'));
 });
 
 test('unknown dashboard paths still return 404', async t => {

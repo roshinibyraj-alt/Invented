@@ -290,7 +290,7 @@ async function main() {
   bot.start();
   const server = startServer(bot, process.env.PORT || 3000);
 
-  console.log('MODE: PAPER ONLY -- Monday 10:00 through Friday 15:00 Australia/Brisbane uses the previous 5-minute candle and first three 1-minute candle-pattern stages (100/100/300 shares). Outside that interval, each matching stage immediately buys the opposite signal side at available asks with no price cap and market taker fees. All positions settle at official resolution; no live orders are submitted.');
+  console.log('MODE: PAPER ONLY -- Every day, use the previous closed 5-minute candle to size the first four 1-minute closes: same-color 1m buys 200 shares, opposite-color 1m buys 100 shares. Green buys UP; red buys DOWN. Entries use available asks and market taker fees. All positions settle at official resolution; no live orders are submitted.');
 
   let stopping = false;
   const shutdown = async () => {
