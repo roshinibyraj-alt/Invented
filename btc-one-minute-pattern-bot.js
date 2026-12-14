@@ -8,7 +8,7 @@ const { STRATEGY, STAGES, evaluateStages } = require('./btc-one-minute-pattern-s
 const { tradingModeForWindow } = require('./btc-one-minute-pattern-schedule');
 
 const STARTING_CAPITAL = 5000;
-const RESET_REQUEST_ID = 'btc5m-reverse-prior-1m-gated-fresh-ledger-20261214-v9';
+const RESET_REQUEST_ID = 'btc5m-restore-original-prior-1m-gated-fresh-ledger-20261214-v10';
 const SIDES = ['UP', 'DOWN'];
 const CANDLE_MS = 60_000;
 const ACTIVE_ORDER_STATUSES = new Set(['RESTING', 'PARTIAL']);
@@ -656,8 +656,8 @@ class BtcOneMinutePatternBot extends CalibratedBot {
 
       const candleColor = evaluation.actualColors[0];
       const entryReason = stage.minute === 1
-        ? `At the 5-minute window open, reversed the previous ${previous.color} 5m direction and bought ${side} for 200 shares.`
-        : `Minute ${stage.minute} closed ${candleColor}; reversed the prior candle-color signal and bought ${side} for ${shares} shares after its ask reached $0.50 or below. Previous ${previous.color} 5m assigns ${pattern.largeShareSide} 200 and ${pattern.smallShareSide} 100.`;
+        ? `At the 5-minute window open, followed the previous ${previous.color} 5m candle and bought ${side} for 200 shares.`
+        : `Minute ${stage.minute} closed ${candleColor}; bought the opposite side ${side} for ${shares} shares after its ask reached $0.50 or below. Previous ${previous.color} 5m assigns ${pattern.largeShareSide} 200 and ${pattern.smallShareSide} 100.`;
       const position = {
         id: `one-minute-pattern-${market.start}-${++this.tradeSequence}`,
         strategyId: STRATEGY.id,
@@ -722,7 +722,7 @@ class BtcOneMinutePatternBot extends CalibratedBot {
       this.dirty = true;
       this.decide(record, 'BOUGHT',
         stage.minute === 1
-          ? `At window open, bought ${shares} ${side} shares opposite the previous ${previous.color} 5m candle at $${plan.entryPrice.toFixed(4)} VWAP.`
+          ? `At window open, bought ${shares} ${side} shares following the previous ${previous.color} 5m candle at $${plan.entryPrice.toFixed(4)} VWAP.`
           : `Bought ${shares} ${side} shares after minute ${stage.minute} closed ${candleColor} at $${plan.entryPrice.toFixed(4)} VWAP.`,
         {
           side,
@@ -735,7 +735,7 @@ class BtcOneMinutePatternBot extends CalibratedBot {
         });
       lastBought = {
         reason: stage.minute === 1
-          ? `At window open, bought ${shares} ${side} opposite the previous ${previous.color} 5m candle at $${plan.entryPrice.toFixed(4)} VWAP.`
+          ? `At window open, bought ${shares} ${side} following the previous ${previous.color} 5m candle at $${plan.entryPrice.toFixed(4)} VWAP.`
           : `Bought ${shares} ${side} shares after minute ${stage.minute} closed ${candleColor} at $${plan.entryPrice.toFixed(4)} VWAP.`,
         stage: stage.id,
         side,
@@ -758,7 +758,7 @@ class BtcOneMinutePatternBot extends CalibratedBot {
         : nextStage
           ? schedule.stageAttempts[nextStage.id]?.reason
           || (nextStage.minute === 1
-            ? `Reversing the ${previous.color} previous 5m candle at window open.`
+            ? `Following the ${previous.color} previous 5m candle at window open.`
             : `Using the ${previous.color} previous 5m candle; waiting for minute ${nextStage.minute} to close.`)
           : 'All four 1-minute candle entries are complete for this 5-minute window.',
       {
@@ -789,7 +789,7 @@ class BtcOneMinutePatternBot extends CalibratedBot {
       archivedClosed: previous?.history?.length || 0,
       archivedOpen: previous?.positions?.length || 0,
       previousCash: previous?.cash ?? null,
-      reason: 'User requested reversed candle sides and a clean $5,000 paper ledger.',
+      reason: 'User requested the original candle-side rules and a clean $5,000 paper ledger.',
     };
     this.historyResetRequestId = requestId;
     this.dirty = true;
@@ -946,7 +946,7 @@ class BtcOneMinutePatternBot extends CalibratedBot {
         attempt: schedule?.stageAttempts?.[STAGES[stage.minute - 1]?.id] || null,
       })),
       directionReason: previous.color
-        ? `Minute 1 buys the side opposite the ${previous.color} previous 5m direction for 200 shares at window open. Minutes 2–4 reverse the prior 1m mapping (green buys UP, red buys DOWN) and use ${largeShareSide} 200 / ${smallShareSide} 100 sizing; the selected side must have an ask at or below $0.50 within 60 seconds.`
+        ? `Minute 1 buys ${largeShareSide} for 200 shares at window open from the ${previous.color} previous 5m candle. Minutes 2–4 follow inverse 1m closes and use ${largeShareSide} 200 / ${smallShareSide} 100 sizing; the selected side must have an ask at or below $0.50 within 60 seconds.`
         : 'Waiting for the previous closed 5-minute candle.',
       edges: record.edges || {},
     };
