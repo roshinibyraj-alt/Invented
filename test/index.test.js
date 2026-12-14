@@ -23,14 +23,16 @@ function makeStubBot() {
   };
 }
 
-test('paper startup banner describes immediate prior-5m entry and later price-gated 1m entries', () => {
+test('paper startup banner describes timed prior-5m buys and monitored recovery', () => {
   const source = fs.readFileSync(require.resolve('../index'), 'utf8');
-  assert.match(source, /At each 5m window open, immediately buy 200 shares/i);
-  assert.match(source, /minutes 2-4/i);
-  assert.match(source, /best ask <= \$0\.50 within 60 seconds or skip/i);
+  assert.match(source, /Previous closed 5m candle selects UP for green or DOWN for red/i);
+  assert.match(source, /At 0:30, 1:00, and 1:30, buy 200/i);
+  assert.match(source, /best ask is strictly below \$0\.40/i);
+  assert.match(source, /From 2:30 until window close, monitor/i);
+  assert.match(source, /opposite-side recovery buy sized for base entry costs plus \$10 net/i);
   assert.match(source, /market taker fees/i);
   assert.match(source, /No live orders are submitted/i);
-  assert.doesNotMatch(source, /first 280 seconds/i);
+  assert.doesNotMatch(source, /inverse 1m signals/i);
 });
 
 test('one-minute pattern archives the old ledger, resets to $5,000 once, then restores', async () => {

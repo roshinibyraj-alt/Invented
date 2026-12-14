@@ -2,7 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { evaluateStages, patternForPriorColor } = require('../btc-one-minute-pattern-strategy');
+const { evaluateStages, patternForPriorColor, ENTRY_TRIGGERS, sideForPreviousColor, recoverySharePlan } = require('../btc-one-minute-pattern-strategy');
 
 function candle(minute, color, status = 'CLOSED') {
   const open = 100;
@@ -64,4 +64,32 @@ test('minute 1 does not need a 1m close; unclosed later candles cannot trigger t
     candle(1, 'RED', 'FORMING'), candle(2, 'RED', 'WAITING'),
   ]);
   assert.deepEqual(result.stages.map(stage => stage.ready), [true, false, false, false]);
+});
+
+test('timed entry checkpoints are 30, 60, and 90 seconds at 200 shares each', () => {
+  assert.deepEqual(ENTRY_TRIGGERS.map(trigger => [trigger.atSeconds, trigger.shares]), [
+    [30, 200], [60, 200], [90, 200],
+  ]);
+  assert.equal(sideForPreviousColor('GREEN'), 'UP');
+  assert.equal(sideForPreviousColor('RED'), 'DOWN');
+  assert.equal(sideForPreviousColor('DOJI'), null);
+});
+
+test('recovery sizing covers base costs plus the net target across visible ask levels', () => {
+  const plan = recoverySharePlan({
+    asks: [{ price: 0.60, size: 1000 }],
+  }, 1000, { rate: 0, exponent: 1 }, 88);
+  assert.equal(plan.reason, undefined);
+  assert.ok(Math.abs(plan.shares - 220) < 0.001);
+  assert.ok(Math.abs(plan.cost - 132) < 0.001);
+  assert.ok(plan.shares - plan.cost - plan.fees >= 88 - 0.00001);
+});
+
+test('recovery sizing accounts for variable fees and rejects insufficient depth or cash', () => {
+  const asks = [{ price: 0.60, size: 1000 }];
+  const plan = recoverySharePlan({ asks }, 1000, { rate: 0.05, exponent: 1 }, 88);
+  assert.ok(plan.shares - plan.cost - plan.fees >= 88 - 0.00001);
+  assert.equal(recoverySharePlan({ asks: [{ price: 0.60, size: 1 }] },
+    1000, { rate: 0, exponent: 1 }, 88).reason, 'INSUFFICIENT_DEPTH');
+  assert.equal(recoverySharePlan({ asks }, 100, { rate: 0, exponent: 1 }, 88).reason, 'INSUFFICIENT_CASH');
 });

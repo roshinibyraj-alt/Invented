@@ -290,7 +290,7 @@ async function main() {
   bot.start();
   const server = startServer(bot, process.env.PORT || 3000);
 
-  console.log('MODE: PAPER ONLY -- At each 5m window open, immediately buy 200 shares following the previous 5m candle direction. On minutes 2-4, green 1m closes buy DOWN and red closes buy UP, sized 200 on the prior-5m matching side and 100 on the other; require best ask <= $0.50 within 60 seconds or skip. Use visible asks and market taker fees. No live orders are submitted.');
+  console.log('MODE: PAPER ONLY -- Previous closed 5m candle selects UP for green or DOWN for red. At 0:30, 1:00, and 1:30, buy 200 on that side when its best ask is strictly below $0.40. From 2:30 until window close, monitor the selected side best bid; a drop below $0.40 triggers one opposite-side recovery buy sized for base entry costs plus $10 net. Use visible asks and market taker fees. No live orders are submitted.');
 
   let stopping = false;
   const shutdown = async () => {

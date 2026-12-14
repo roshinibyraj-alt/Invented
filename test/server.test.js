@@ -198,7 +198,7 @@ test('history export requires a bearer token and returns paginated no-cache data
   assert.deepEqual(calls, [{ offset: 100, limit: 10 }]);
 });
 
-test('root and paired routes serve the all-day prior-5m and gated 1m dashboard', async t => {
+test('root and paired routes serve the timed-entry and monitored-recovery dashboard', async t => {
   const server = startServer({ snapshot: () => ({}) }, 0);
   await new Promise(resolve => server.once('listening', resolve));
   t.after(() => new Promise(resolve => server.close(resolve)));
@@ -208,16 +208,15 @@ test('root and paired routes serve the all-day prior-5m and gated 1m dashboard',
   const paired = await (await fetch(`${base}/paired`)).text();
   assert.equal(response.status, 200);
   assert.equal(html, paired);
-  assert.match(html, /BTC 5-minute · 1m Pattern/i);
-  assert.match(html, /every day, including weekends/i);
-  assert.match(html, /Minute 1 at open; minutes 2–4 after candle close/i);
-  assert.match(html, /green buys DOWN; red buys UP/i);
-  assert.match(html, /buy 200 UP after a green 5m candle or 200 DOWN after a red 5m candle/i);
-  assert.match(html, /wait up to 60 seconds/i);
+  assert.match(html, /BTC 5-minute · Timed Entries/i);
+  assert.match(html, /At 0:30, 1:00, and 1:30/i);
+  assert.match(html, /strictly below \$0\.40/i);
+  assert.match(html, /From 2:30 to window close/i);
+  assert.match(html, /opposite-side recovery/i);
   assert.match(html, /\bBid\b/i);
   assert.match(html, /\bAsk\b/i);
-  assert.match(html, /200-share side from previous 5m/i);
-  assert.match(html, /fresh visible asks/i);
+  assert.match(html, /Selected side/i);
+  assert.match(html, /visible ask depth and taker fees/i);
   assert.match(html, /PAPER ONLY/i);
   assert.doesNotMatch(html, /Buzzer Underdog Ladder|final 60 seconds|0\.85 limit sell/i);
   assert.match(html, /color-scheme:\s*dark/i);
@@ -229,14 +228,13 @@ test('root and paired routes serve the all-day prior-5m and gated 1m dashboard',
   assert.ok(html.indexOf('id="positions"') < html.indexOf('Current BTC 5-minute window'));
   assert.ok(html.indexOf('id="positions"') < html.indexOf('Previous 5-minute candle'));
   assert.match(html, /class="positionCandleGrid"/);
-  assert.ok(html.indexOf('id="positions"') < html.indexOf('id="minuteCandles"'));
+  assert.ok(html.indexOf('id="positions"') < html.indexOf('id="windowActions"'));
   assert.match(html, /floating P&amp;L/);
   assert.match(html, /No fresh mark/);
   assert.match(html, /<summary><b>Entry details/);
   assert.match(html, /older positions/);
   assert.match(html, /Net floating P&amp;L/);
-  assert.match(html, /grid-template-columns:repeat\(5,minmax\(0,1fr\)\)/);
-  assert.ok(html.indexOf('Current BTC 5-minute window') < html.indexOf('Minute entries'));
+  assert.ok(html.indexOf('Current BTC 5-minute window') < html.indexOf('Base buys'));
 });
 
 test('unknown dashboard paths still return 404', async t => {

@@ -7,29 +7,90 @@ const STAGES = Object.freeze([
   Object.freeze({ id: 'minute-4', minute: 4, shares: 200 }),
 ]);
 
+const ENTRY_TRIGGERS = Object.freeze([
+  Object.freeze({ id: 'entry-1', atSeconds: 30, shares: 200 }),
+  Object.freeze({ id: 'entry-2', atSeconds: 60, shares: 200 }),
+  Object.freeze({ id: 'entry-3', atSeconds: 90, shares: 200 }),
+]);
+
 const STRATEGY = Object.freeze({
-  id: 'invented-btc5m-open-prior-direction-1m-gated-v6',
-  name: 'BTC 5m · opening signal + gated 1m entries',
-  version: 6,
+  id: 'invented-btc5m-prior5m-30s-three-entry-recovery-v7',
+  name: 'BTC 5m · 30-second entries + recovery',
+  version: 7,
   mode: 'PAPER',
   liveTradingEnabled: false,
   timeframes: ['5m'],
-  signalTimeframe: 'previous 5m candle at window open + minutes 2–4 closed 1m candles',
+  signalTimeframe: 'previous closed 5m candle at window open',
   signalSource: 'Completed Binance BTCUSDT spot candles',
-  signalRule: 'At window open, buy 200 shares on the previous 5m candle direction. On minutes 2–4, buy DOWN after a green 1m close or UP after a red close; a 1m doji inherits the previous effective color.',
+  signalRule: 'A green previous 5m candle selects UP; a red previous 5m candle selects DOWN.',
   schedule: 'The same paper strategy runs every day, including weekends.',
-  entryRule: 'Minute 1 buys the previous 5m direction immediately at window open for 200 shares. On minutes 2–4, green 1m buys DOWN and red 1m buys UP. Prior-5m sizing remains: green assigns UP 200 and DOWN 100; red assigns DOWN 200 and UP 100. Those entries require a best ask at or below $0.50; if higher, wait up to 60 seconds or skip.',
-  stageShares: 'Minute 1: 200 shares; minutes 2–4: 200 on the prior 5m matching side, 100 on the other',
-  maxBuysPerWindow: 4,
-  maxSharesPerWindow: 800,
-  buyExecution: 'All entries use fresh visible ask depth, variable market fees, and available paper cash. Minute 1 has no price gate; minutes 2–4 require the best ask at or below $0.50 within 60 seconds of signal.',
-  exits: 'No take-profit, stop-loss, flip, or recovery entry. Hold filled shares to official Polymarket resolution.',
+  entryRule: 'At 30, 60, and 90 seconds after the window opens, buy 200 shares on the previous 5m candle side when its best ask is strictly below $0.40. Each scheduled entry fires at most once.',
+  stageShares: 'Three scheduled entry opportunities, 200 shares each; maximum 600 base shares.',
+  maxBuysPerWindow: ENTRY_TRIGGERS.length,
+  maxSharesPerWindow: ENTRY_TRIGGERS.reduce((sum, trigger) => sum + trigger.shares, 0),
+  maxBaseSharesPerWindow: ENTRY_TRIGGERS.reduce((sum, trigger) => sum + trigger.shares, 0),
+  entryPriceThreshold: 0.40,
+  recoveryMonitorStartSeconds: 150,
+  recoveryTargetProfit: 10,
+  buyExecution: 'Use fresh visible asks, variable market fees, and available paper cash. The recovery order is sized from visible opposite-side ask depth to recover all filled base-entry costs and fees plus a $10 net target if the opposite side wins.',
+  recoveryRule: 'Starting 2 minutes 30 seconds into the window, monitor the selected side’s best bid until close. The first bid strictly below $0.40 triggers one opposite-side taker buy, sized for the filled base-entry costs and fees plus a $10 net target.',
+  exits: 'No take-profit or stop-loss. Hold filled shares to official Polymarket resolution.',
   resolution: 'At official resolution, each UP/DOWN position pays $1 per share if its side wins and $0 otherwise.',
-  warning: 'Paper-only experiment; no live orders or wallet signing. Ask-depth fills are estimates and do not guarantee real execution. Candle-color patterns are not evidence of a predictive edge.',
+  warning: 'Paper-only experiment; no live orders or wallet signing. Ask-depth fills are estimates and do not guarantee real execution. Recovery sizing may exceed the 600-share base-entry amount.',
 });
 
 function oppositeSide(side) {
   return side === 'UP' ? 'DOWN' : side === 'DOWN' ? 'UP' : null;
+}
+
+function sideForPreviousColor(color) {
+  return color === 'GREEN' ? 'UP' : color === 'RED' ? 'DOWN' : null;
+}
+
+function recoverySharePlan(book, budget, fees, targetNet) {
+  if (!book || !Array.isArray(book.asks) || !(budget > 0)
+    || !Number.isFinite(Number(fees?.rate)) || Number(fees.rate) < 0
+    || !Number.isFinite(Number(fees?.exponent)) || Number(fees.exponent) < 0
+    || !(targetNet > 0)) return { reason: 'INVALID_INPUT' };
+
+  let remainingNet = Number(targetNet) + 0.0001;
+  let shares = 0;
+  let cost = 0;
+  let totalFees = 0;
+  const fills = [];
+  const asks = book.asks.slice().sort((a, b) => Number(a.price) - Number(b.price));
+
+  for (const level of asks) {
+    const price = Number(level.price);
+    const available = Number(level.size);
+    if (!(price > 0 && price < 1) || !(available > 0)) continue;
+    const feePerShare = Number(fees.rate) * Math.pow(price * (1 - price), Number(fees.exponent));
+    const netPerShare = 1 - price - feePerShare;
+    if (!(netPerShare > 0)) continue;
+
+    const needed = Math.min(available, Math.ceil((remainingNet / netPerShare) * 1e6) / 1e6);
+    if (!(needed > 0)) continue;
+    const fee = Number((needed * feePerShare).toFixed(8));
+    const fillCost = needed * price;
+    const netRecovery = needed - fillCost - fee;
+    shares += needed;
+    cost += fillCost;
+    totalFees += fee;
+    fills.push({ price, shares: needed, fee });
+    remainingNet -= netRecovery;
+    if (remainingNet <= 0.000001) break;
+  }
+
+  if (remainingNet > 0.000001) return { reason: 'INSUFFICIENT_DEPTH' };
+  if (cost + totalFees > budget + 0.000001) return { reason: 'INSUFFICIENT_CASH' };
+  return {
+    shares,
+    cost,
+    fees: totalFees,
+    fills,
+    entryPrice: cost / shares,
+    targetNet: Number(targetNet),
+  };
 }
 
 function patternForPriorColor(previousColor) {
@@ -100,4 +161,14 @@ function evaluateStages(previousColor, candles) {
   };
 }
 
-module.exports = { STRATEGY, STAGES, oppositeSide, patternForPriorColor, resolveMinuteColors, evaluateStages };
+module.exports = {
+  STRATEGY,
+  STAGES,
+  ENTRY_TRIGGERS,
+  oppositeSide,
+  sideForPreviousColor,
+  recoverySharePlan,
+  patternForPriorColor,
+  resolveMinuteColors,
+  evaluateStages,
+};

@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#0b1220">
-  <title>BTC 5m · One-Minute Pattern Paper Bot</title>
+  <title>BTC 5m · Timed Entries and Recovery Paper Bot</title>
   <style>
     :root{color-scheme:dark;--bg:#0b1220;--panel:#131f33;--panel2:#192943;--line:#2b3b57;--text:#f4f7ff;--muted:#a6b5cd;--green:#3fe0a1;--red:#ff7185;--amber:#ffd166;--blue:#78a9ff;--violet:#b79bff}
     *{box-sizing:border-box}body{margin:0;background:linear-gradient(145deg,#101c31,var(--bg) 46%);color:var(--text);font:500 15px/1.45 system-ui,-apple-system,Segoe UI,sans-serif}
@@ -37,7 +37,7 @@
 <body>
 <main>
   <header class="top">
-    <div><h1>BTC 5-minute · 1m Pattern</h1><div id="updated" class="sub">Connecting to paper state…</div></div>
+    <div><h1>BTC 5-minute · Timed Entries</h1><div id="updated" class="sub">Connecting to paper state…</div></div>
     <div class="pillrow"><span id="mode" class="badge good">PAPER ONLY</span><span id="tradingSchedule" class="badge warn">SCHEDULE</span></div>
   </header>
 
@@ -48,8 +48,8 @@
     </section>
 
     <section class="card">
-      <div class="head"><div><h2>1-minute candles</h2><div class="sub">Minutes 2–4 closes trigger gated buys</div></div><span id="minuteFeedStatus" class="badge warn">WAITING</span></div>
-      <div id="minuteCandles" class="minuteGrid"><div class="empty">Waiting for this window’s candle data</div></div>
+      <div class="head"><div><h2>Scheduled buys and recovery</h2><div class="sub">Three 200-share checks, then recovery monitoring</div></div><span id="scheduleStatus" class="badge warn">WAITING</span></div>
+      <div id="windowActions" class="list"><div class="empty">Waiting for the previous 5-minute candle</div></div>
     </section>
   </div>
 
@@ -57,9 +57,9 @@
     <div class="head"><div><h2>Current BTC 5-minute window</h2><div id="windowTitle" class="sub">Waiting for market</div></div><span id="countdown" class="badge warn">—</span></div>
     <div class="signal">
       <div class="tile"><label>Next entry side</label><strong id="windowSide">—</strong></div>
-      <div class="tile"><label>Minute entries</label><strong id="buyCount">0 / 4</strong></div>
-      <div class="tile"><label>Shares entered</label><strong id="sharesEntered">0 / 800</strong></div>
-      <div class="tile"><label>Next buy size</label><strong id="nextBuy">100 or 200</strong></div>
+       <div class="tile"><label>Base buys</label><strong id="buyCount">0 / 3</strong></div>
+       <div class="tile"><label>Base shares</label><strong id="sharesEntered">0 / 600</strong></div>
+       <div class="tile"><label>Next action</label><strong id="nextBuy">200 shares</strong></div>
     </div>
     <div class="book sectionGap">
       <div class="bookSide"><b class="green">UP</b><div class="prices"><span>Bid <strong id="upBid">—</strong></span><span>Ask <strong id="upAsk">—</strong></span></div></div>
@@ -79,7 +79,7 @@
     <div class="detailsBody">
       <div class="signal">
         <div class="tile"><label>Closed candle color</label><strong id="candleColor" class="largeSignal">—</strong></div>
-        <div class="tile"><label>200-share side from previous 5m</label><strong id="allowedSide" class="largeSignal">Waiting</strong></div>
+        <div class="tile"><label>Selected side</label><strong id="allowedSide" class="largeSignal">Waiting</strong></div>
         <div class="tile"><label>Open → close</label><strong id="candlePrices">—</strong></div>
         <div class="tile"><label>Candle closed</label><strong id="candleClosedAt">—</strong></div>
       </div>
@@ -88,11 +88,9 @@
   </details>
 
   <details class="card compactDetails">
-    <summary><b>Entry details</b><span id="entryCount" class="badge">0 buys</span></summary>
+     <summary><b>Entry details</b><span id="entryCount" class="badge">0 buys</span></summary>
     <div class="detailsBody">
-      <div class="head"><div><h3>Entry plan</h3><div class="sub">Minute 1 at open; minutes 2–4 after candle close</div></div><span id="stageSide" class="badge">—</span></div>
-      <div id="stages" class="list"><div class="empty">Waiting for the first minute to close</div></div>
-      <div class="head sectionGap"><div><h3>Window entries</h3><div class="sub">Minute 1 follows prior 5m; later entries follow 1m closes</div></div></div>
+       <div class="head"><div><h3>Window entries</h3><div class="sub">Scheduled buys and any opposite-side recovery</div></div><span id="stageSide" class="badge">—</span></div>
       <div id="minuteEntries" class="list"><div class="empty">No entries in this window</div></div>
     </div>
   </section>
@@ -126,10 +124,10 @@
         <summary><b>Strategy rules</b></summary>
         <div class="detailsBody">
           <div class="list">
-            <div class="row"><div class="rowMain"><b>Minute 1 follows the previous 5-minute candle</b><small>At window open, buy 200 UP after a green 5m candle or 200 DOWN after a red 5m candle. No $0.50 gate applies to this entry.</small></div><span class="badge">200</span></div>
-            <div class="row"><div class="rowMain"><b>Minutes 2–4 keep the inverse 1-minute signal</b><small>Green buys DOWN; red buys UP; a doji inherits the previous effective 1m color. The previous 5m candle assigns 200 shares to its matching side and 100 to the other.</small></div><span class="badge">100 / 200</span></div>
-            <div class="row"><div class="rowMain"><b>Minutes 2–4 require a price at or below $0.50</b><small>If the selected side's best ask is higher, wait up to 60 seconds for it to fall to $0.50 or below; otherwise skip that stage. Use fresh visible asks and variable taker fees every day, including weekends.</small></div><span class="badge good">PAPER</span></div>
-            <div class="row"><div class="rowMain"><b>Hold to official resolution</b><small>No take-profit, stop-loss, flip or recovery buy. Winning shares settle at $1; losing shares at $0.</small></div><span class="badge warn">NO TP / SL</span></div>
+             <div class="row"><div class="rowMain"><b>Previous 5-minute candle selects the side</b><small>Green selects UP; red selects DOWN. The same rule runs every day.</small></div><span class="badge good">PAPER</span></div>
+             <div class="row"><div class="rowMain"><b>Three timed buys</b><small>At 0:30, 1:00, and 1:30 after the window opens, buy 200 shares on the selected side when its best ask is strictly below $0.40. Each buy uses visible ask depth and taker fees.</small></div><span class="badge">200 × 3</span></div>
+             <div class="row"><div class="rowMain"><b>Recovery monitors from 2:30 until close</b><small>If the selected side's best bid falls below $0.40, buy the opposite side once. The share amount targets recovery of filled base-entry costs and fees plus $10 net if the opposite side wins.</small></div><span class="badge warn">ONE RECOVERY</span></div>
+             <div class="row"><div class="rowMain"><b>Hold to official resolution</b><small>No take-profit or stop-loss. Winning shares settle at $1; losing shares at $0. Recovery sizing may exceed the 600-share base-entry maximum.</small></div><span class="badge warn">NO TP / SL</span></div>
           </div>
           <div id="modelNotice" class="notice warn sectionGap">Paper simulation only. No live Polymarket orders are sent.</div>
         </div>
@@ -140,7 +138,7 @@
       </details>
     </div>
   </div>
-  <footer class="foot">PAPER ONLY · No real Polymarket orders are sent · 200 shares follow the previous 5m direction at window open; minutes 2–4 use inverse 1m signals with the $0.50 gate.</footer>
+  <footer class="foot">PAPER ONLY · No real Polymarket orders are sent · Three 200-share entries at 0:30, 1:00, and 1:30 below $0.40; monitor for one recovery from 2:30 until close.</footer>
 </main>
 <script>
   const $ = id => document.getElementById(id);
@@ -168,37 +166,32 @@
     $('currentDrawdown').className=currentEquity<Math.max(...values)?'red':'green';$('curveSamples').textContent=`${points.length} points`;
     $('equityLow').textContent=money(low);$('equityHigh').textContent=money(high);$('equityTimeRange').textContent=`${time(points[0].at)} – ${time(points.at(-1).at)}`;
   }
-  function renderMinutes(minutes){
-    const rows=minutes||[];
-    $('minuteCandles').innerHTML=rows.length?rows.map(c=>{
-      const color=c.effectiveColor||c.color||'—';
-      const status=c.status==='CLOSED'?'CLOSED':c.status==='FORMING'?'FORMING':c.status==='WAITING_FOR_FEED'?'NO DATA':'WAITING';
-      const shortStatus=status==='CLOSED'?'C':status==='FORMING'?'LIVE':status==='NO DATA'?'—':'WAIT';
-      const colorClass=color==='GREEN'?'green':color==='RED'?'red':color==='DOJI'?'amber':'muted';
-      const ohlc=c.open==null?'Waiting for candle':`O ${price(c.open)} · H ${price(c.high)}<br>L ${price(c.low)} · C ${price(c.close)}`;
-      const inherited=c.rawColor==='DOJI'&&c.effectiveColor?`<br>Doji → ${esc(c.effectiveColor)}`:'';
-      return `<article class="minute ${status==='CLOSED'?'closed':'waiting'}"><div class="minuteTop"><b>M${Number(c.minute)}</b><span class="badge" title="${status}">${shortStatus}</span></div><div class="minuteColor ${colorClass}">${esc(color)}</div><details class="candleOhlc"><summary>OHLC</summary><div class="ohlc">${ohlc}${inherited}</div></details></article>`;
-    }).join(''):'<div class="empty">Waiting for this window’s candle data</div>';
-  }
-  function renderStages(stages){
-    const rows=stages||[];
-    $('stages').innerHTML=rows.length?rows.map(s=>{
-      const attempt=s.attempt||{};
-      const expected=(s.expectedColors||[]).join(' + ');
-      const actual=(s.actualColors||[]).join(' + ');
-      const status=s.status||'WAITING';
-      const result=attempt.reason||(s.minute===1?(s.ready?'Following the previous 5-minute direction at window open.':'Waiting for the previous 5-minute direction.'):(s.ready?(s.matches?'Inverse 1-minute signal matched; apply the $0.50 ask gate.':'Pattern did not match.'):'Waiting for the required candle close.'));
-      const good=['FILLED','PARTIAL','ORDER_RESTING'].includes(status);
-      return `<div class="row"><div class="rowMain"><b>Minute ${s.minute} · ${Number(s.shares)} shares</b><small>Expected ${esc(expected)}${actual?` · observed ${esc(actual)}`:''}<br>${esc(result)}</small></div><span class="badge ${good?'good':status==='NO_SIGNAL'?'warn':status==='MISSED'||status==='EXPIRED'||status==='CANCELLED'?'bad':''}">${esc(status)}</span></div>`;
-    }).join(''):'<div class="empty">Waiting for a directional previous candle</div>';
+  function renderWindowActions(win){
+    const attempts=win.entryAttempts||[];
+    const rows=attempts.map(a=>{
+      const status=a.status||'WAITING';
+      const label=`${Math.floor(Number(a.atSeconds)/60)}:${String(Number(a.atSeconds)%60).padStart(2,'0')}`;
+      const ask=a.entryPrice??a.lastAsk;
+      const good=status==='FILLED';
+      return `<div class="row"><div class="rowMain"><b>${esc(a.side||win.signalSide||'—')} · ${Number(a.shares||200)} shares · ${label}</b><small>${esc(a.reason||'Scheduled buy if the selected side ask is below $0.40.')}${ask==null?'':` · Ask ${price(ask)}`}</small></div><span class="badge ${good?'good':status==='MISSED'?'bad':status==='WAITING'?'warn':''}">${esc(status.replaceAll('_',' '))}</span></div>`;
+    }).join('');
+    const recovery=win.recoveryAttempt||{};
+    const recoveryDetails=[
+      recovery.triggerBid==null?'':`trigger bid ${price(recovery.triggerBid)}`,
+      recovery.shares==null?'':`${Number(recovery.shares).toFixed(2)} shares`,
+      recovery.entryPrice==null?'':`entry ${price(recovery.entryPrice)}`,
+      recovery.targetNet==null?'':`target ${money(recovery.targetNet)} net payout`,
+    ].filter(Boolean).join(' · ');
+    const recoveryStatus=recovery.status||'WAITING FOR 2:30';
+    const recoveryClass=recoveryStatus==='FILLED'?'good':recoveryStatus.startsWith('TRIGGERED')||recoveryStatus==='MONITORING'?'warn':'';
+    $('windowActions').innerHTML=`${rows||'<div class="empty">Waiting for a previous 5-minute candle direction</div>'}<div class="row"><div class="rowMain"><b>Recovery · ${esc(recovery.recoverySide||'opposite side')} · one maximum</b><small>${esc(recovery.reason||'Monitoring begins at 2:30 and runs until window close.')}${recoveryDetails?` · ${esc(recoveryDetails)}`:''}</small></div><span class="badge ${recoveryClass}">${esc(recoveryStatus.replaceAll('_',' '))}</span></div>`;
   }
   function render(state){
     const account=state.account||state.accounts?.['5m']||{},win=state.currentWindow||{},signal=state.directionSignal||{},candle=win.previousCandle||signal.candle||{};
     $('updated').textContent=`Updated ${new Date(Number(state.now)).toLocaleTimeString()} · ${esc(state.status||'RUNNING')}`;
     $('mode').textContent='PAPER ONLY';$('mode').className='badge good';
-    const tradingMode=win.tradingMode||{};
-    $('tradingSchedule').textContent=tradingMode.label||'SCHEDULE';
-    $('tradingSchedule').className=`badge ${tradingMode.mode==='WEEKDAY_PATTERN'?'good':'warn'}`;
+    $('tradingSchedule').textContent='EVERY DAY';
+    $('tradingSchedule').className='badge good';
     const color=win.previousCandleColor||candle.color||'—',side=win.side||signal.side||'';
     $('feedStatus').textContent=state.candleFeed?.historyStatus||state.candleFeed?.status||signal.status||'WAITING';
     $('feedStatus').className=`badge ${side?'good':'warn'}`;
@@ -219,26 +212,27 @@
     $('windowTitle').textContent=win.title||'Waiting for the next BTC 5-minute market';
     $('countdown').textContent=win.secondsRemaining==null?'—':`${win.secondsRemaining}s left`;
     $('countdown').className=`badge ${Number(win.secondsRemaining)<30?'warn':'good'}`;
-    $('windowSide').textContent=side||'Waiting for close';$('windowSide').className=`${side==='UP'?'green':side==='DOWN'?'violet':'amber'}`;
+    $('windowSide').textContent=side||'Waiting for candle';$('windowSide').className=`${side==='UP'?'green':side==='DOWN'?'violet':'amber'}`;
     $('stageSide').textContent=side||'Candle decides';
-    const triggeredStages=(win.stages||[]).filter(s=>!['WAITING','NO_SIGNAL'].includes(s.status)).length;
-    $('buyCount').textContent=`${triggeredStages} / 4`;
-    $('sharesEntered').textContent=`${Number(win.sharesEntered||0)} / 800`;
-    $('nextBuy').textContent=win.nextStage?.shares==null?(win.nextStage?.minute===1?'200 shares':'100 or 200'):`${Number(win.nextStage.shares)} shares`;
+    $('buyCount').textContent=`${Number(win.entryCount||0)} / 3`;
+    $('sharesEntered').textContent=`${Number(win.baseSharesEntered||0)} / 600`;
+    $('nextBuy').textContent=win.nextEntry?`${Number(win.nextEntry.shares||200)} ${win.nextEntry.side||''}`.trim()
+      :win.recoveryAttempt?.status==='MONITORING'?'Recovery watch':'No more base buys';
     for(const s of ['UP','DOWN']){
       const q=win.quotes?.[s]||{};
       $(`${s.toLowerCase()}Bid`).textContent=price(q.bestBid);$(`${s.toLowerCase()}Ask`).textContent=price(q.bestAsk);
     }
     $('windowNotice').textContent=win.decision?.reason||win.status||'Waiting for current market data.';
     $('windowNotice').className=`notice ${win.decision?.action==='BOUGHT'?'good':side?'':'warn'}`;
-    $('minuteFeedStatus').textContent=state.minuteFeed?.historyStatus||state.minuteFeed?.status||'WAITING';
-    $('minuteFeedStatus').className=`badge ${state.minuteFeed?.status==='CONNECTED'?'good':'warn'}`;
-    renderMinutes(win.minuteCandles);renderStages(win.stages);
-    $('modelNotice').textContent='The same rules run every day. Minute 1 immediately follows the previous 5m candle for 200 shares. Minutes 2–4 keep the inverse 1m signal, dojis inherit the prior effective 1m color, and the previous 5m candle assigns 200/100 sizing. Later entries wait up to 60 seconds for the selected side’s best ask to reach $0.50 or lower. Buys use current asks and taker fees; no live orders are sent.';
+    const recoveryStatus=win.recoveryAttempt?.status||'WAITING_FOR_2_30';
+    $('scheduleStatus').textContent=recoveryStatus.replaceAll('_',' ');
+    $('scheduleStatus').className=`badge ${recoveryStatus==='FILLED'?'good':recoveryStatus==='MONITORING'||recoveryStatus.startsWith('TRIGGERED')?'warn':'good'}`;
+    renderWindowActions(win);
+    $('modelNotice').textContent='Paper-only rules, every day: previous closed 5m candle selects UP for green or DOWN for red. At 0:30, 1:00, and 1:30, buy 200 shares when that side’s best ask is below $0.40. From 2:30 to window close, monitor the selected side’s best bid; the first drop below $0.40 triggers one opposite-side recovery sized to cover filled base costs and fees plus $10 net if it wins. Buys use visible asks and current taker fees.';
     const minuteEntries=win.entries||[];
     $('entryCount').textContent=`${minuteEntries.length} buys`;
     $('minuteEntries').innerHTML=minuteEntries.length?minuteEntries.map(entry=>
-      `<div class="row"><div class="rowMain"><b class="${entry.side==='UP'?'green':'violet'}">${esc(entry.side)} · minute ${Number(String(entry.stage||'').replace('minute-',''))||'—'}</b><small>${Number(entry.shares||0).toFixed(2)} shares · ${esc(entry.reason||'Minute candle buy')}</small></div><div class="value">${price(entry.ask)}<small class="muted"><br>average entry</small></div></div>`
+      `<div class="row"><div class="rowMain"><b class="${entry.side==='UP'?'green':'violet'}">${esc(entry.side)} · ${entry.kind==='RECOVERY'?'recovery':`entry ${Number(String(entry.stage||'').replace('entry-',''))||'—'}`}</b><small>${Number(entry.shares||0).toFixed(2)} shares · ${esc(entry.reason||'Timed paper buy')}</small></div><div class="value">${price(entry.ask)}<small class="muted"><br>average entry</small></div></div>`
     ).join(''):'<div class="empty">No entries in this window</div>';
     const renderPosition=p=>{
       const floating=num(p.unrealizedPnl);
@@ -247,7 +241,7 @@
       const floatingCaption=floating==null
         ? (p.status==='AWAITING_RESOLUTION'?'Awaiting resolution · no fresh mark':'No fresh mark')
         : 'Net floating P&amp;L';
-      return `<div class="row"><div class="rowMain"><b class="${p.side==='UP'?'green':'violet'}">${esc(p.side)} · ${Number(p.shares||0).toFixed(2)} shares</b><small>Minute ${Number(p.signalMinute||0)} · Entry ${time(p.openedAt)}</small></div><div class="positionMetrics"><strong class="${floatingClass}">${floatingValue}</strong><small class="${floatingClass}">${floatingCaption}</small><small class="muted">Avg ${price(p.entryPrice)}</small></div></div>`;
+       return `<div class="row"><div class="rowMain"><b class="${p.side==='UP'?'green':'violet'}">${esc(p.side)} · ${Number(p.shares||0).toFixed(2)} shares</b><small>${p.isRecovery?'Recovery buy':'Timed entry'} · Entry ${time(p.openedAt)}</small></div><div class="positionMetrics"><strong class="${floatingClass}">${floatingValue}</strong><small class="${floatingClass}">${floatingCaption}</small><small class="muted">Avg ${price(p.entryPrice)}</small></div></div>`;
     };
     const olderPositions=openPositions.slice(2);
     $('positions').innerHTML=openPositions.length
@@ -255,7 +249,7 @@
       : '<div class="empty">No open positions</div>';
     $('history').innerHTML=(account.history||[]).length?(account.history||[]).slice(0,12).map(p=>{
       const pnl=Number(p.pnl||0),winner=p.winner||p.settlementWinner||'';
-      return `<div class="row"><div class="rowMain"><b class="${p.side==='UP'?'green':'violet'}">${esc(p.side)} · ${esc(p.status||'CLOSED')}</b><small>Minute ${Number(p.signalMinute||0)} · ${Number(p.initialShares||p.shares||0).toFixed(2)} shares · entered ${time(p.openedAt)} · ${winner?`settled ${esc(winner)}`:time(p.closedAt)}</small></div><div class="value ${pnl>=0?'green':'red'}">${money(pnl)}</div></div>`;
+       return `<div class="row"><div class="rowMain"><b class="${p.side==='UP'?'green':'violet'}">${esc(p.side)} · ${esc(p.status||'CLOSED')}</b><small>${p.isRecovery?'Recovery buy':'Timed entry'} · ${Number(p.initialShares||p.shares||0).toFixed(2)} shares · entered ${time(p.openedAt)} · ${winner?`settled ${esc(winner)}`:time(p.closedAt)}</small></div><div class="value ${pnl>=0?'green':'red'}">${money(pnl)}</div></div>`;
     }).join(''):'<div class="empty">No closed trades yet</div>';
     const events=(state.events||[]).slice(0,10);
     $('events').innerHTML=events.length?events.map(e=>`<div class="row"><div class="rowMain"><b>${esc(e.message||e.type||'EVENT')}</b><small>${time(e.at)}</small></div></div>`).join(''):'<div class="empty">Waiting for the first decision</div>';

@@ -52,10 +52,11 @@ test('real process archives prior BTC history, resets the new pattern ledger, an
     assert.ok(state, `HTTP startup timed out: ${output}`);
     assert.equal(state.strategy.id, Bot.STRATEGY.id);
     assert.match(state.strategy.schedule, /same paper strategy runs every day/i);
-    assert.match(state.strategy.entryRule, /green 1m buys DOWN and red 1m buys UP/i);
-    assert.match(state.strategy.entryRule, /red assigns DOWN 200 and UP 100/i);
-    assert.equal(state.strategy.maxBuysPerWindow, 4);
-    assert.equal(state.strategy.maxSharesPerWindow, 800);
+    assert.match(state.strategy.entryRule, /At 30, 60, and 90 seconds/i);
+    assert.match(state.strategy.entryRule, /best ask is strictly below \$0\.40/i);
+    assert.match(state.strategy.recoveryRule, /Starting 2 minutes 30 seconds/i);
+    assert.equal(state.strategy.maxBuysPerWindow, 3);
+    assert.equal(state.strategy.maxSharesPerWindow, 600);
     assert.equal(state.strategy.liveTradingEnabled, false);
     assert.equal(state.accounts['5m'].cash, 5000);
     assert.equal(state.accounts['5m'].initialCapital, 5000);

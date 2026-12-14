@@ -4,11 +4,13 @@ const { CalibratedBot } = require('./calibrated-bot');
 const { fixedSharePlan } = require('./probability-bot');
 const { BinanceClosedCandleFeed, candleColor } = require('./binance-closed-candle-feed');
 const { BinanceOneMinuteCandleFeed } = require('./binance-one-minute-candle-feed');
-const { STRATEGY, STAGES, evaluateStages } = require('./btc-one-minute-pattern-strategy');
+const {
+  STRATEGY, STAGES, ENTRY_TRIGGERS, evaluateStages, sideForPreviousColor, recoverySharePlan,
+} = require('./btc-one-minute-pattern-strategy');
 const { tradingModeForWindow } = require('./btc-one-minute-pattern-schedule');
 
 const STARTING_CAPITAL = 5000;
-const RESET_REQUEST_ID = 'btc5m-restore-original-prior-1m-gated-fresh-ledger-20261214-v10';
+const RESET_REQUEST_ID = 'btc5m-30s-entry-recovery-fresh-ledger-20261214-v11';
 const SIDES = ['UP', 'DOWN'];
 const CANDLE_MS = 60_000;
 const ACTIVE_ORDER_STATUSES = new Set(['RESTING', 'PARTIAL']);
@@ -53,9 +55,6 @@ class BtcOneMinutePatternBot extends CalibratedBot {
     void this.directionFeed.start().catch(error => {
       this.lastError = `5-minute candle feed: ${String(error?.message || error).slice(0, 180)}`;
     });
-    void this.minuteFeed.start().catch(error => {
-      this.lastError = `1-minute candle feed: ${String(error?.message || error).slice(0, 180)}`;
-    });
     super.start();
   }
 
@@ -72,8 +71,12 @@ class BtcOneMinutePatternBot extends CalibratedBot {
         windowStart: Number(market.start),
         tradingMode: tradingModeForWindow(market.start),
         stageAttempts: {},
+        entryAttempts: {},
+        recoveryAttempt: null,
+        signalSide: null,
+        lastEntryAt: null,
         entries: [],
-        status: 'WAITING_FOR_CANDLES',
+        status: 'WAITING_FOR_PREVIOUS_5M_CANDLE',
       };
     }
     return this.windowSchedules[key];
@@ -470,7 +473,7 @@ class BtcOneMinutePatternBot extends CalibratedBot {
     await super.tick();
   }
 
-  consider(timeframe, now) {
+  considerLegacy(timeframe, now) {
     const record = this.records[timeframe];
     const market = record?.market;
     const account = this.accounts[timeframe];
@@ -772,6 +775,441 @@ class BtcOneMinutePatternBot extends CalibratedBot {
       });
   }
 
+  setEntryAttempt(schedule, id, attempt) {
+    const previous = schedule.entryAttempts[id];
+    if (JSON.stringify(previous) !== JSON.stringify(attempt)) {
+      schedule.entryAttempts[id] = attempt;
+      this.dirty = true;
+    }
+  }
+
+  setRecoveryAttempt(schedule, attempt) {
+    if (JSON.stringify(schedule.recoveryAttempt) !== JSON.stringify(attempt)) {
+      schedule.recoveryAttempt = attempt;
+      this.dirty = true;
+    }
+  }
+
+  createPaperPosition(record, market, schedule, side, plan, stage, signalAt, now, reason, targetNetProfit = null) {
+    const account = this.accounts['5m'];
+    const fees = feeSchedule(market);
+    const isRecovery = stage === 'recovery';
+    const position = {
+      id: `candle-entry-${market.start}-${++this.tradeSequence}`,
+      strategyId: STRATEGY.id,
+      timeframe: '5m',
+      marketId: market.id,
+      marketSlug: market.slug,
+      title: market.title,
+      tokenId: market.tokens[side],
+      side,
+      windowStart: Number(market.start),
+      windowEnd: Number(market.end),
+      ...plan,
+      initialShares: plan.shares,
+      initialCost: plan.cost,
+      entryFees: plan.fees,
+      exitFees: 0,
+      fees: plan.fees,
+      proceeds: 0,
+      sales: [],
+      feeRate: fees.rate,
+      feeExponent: fees.exponent,
+      openedAt: now,
+      mark: null,
+      status: 'OPEN',
+      signalStage: stage,
+      signalMinute: null,
+      signalAt,
+      previous5mColor: schedule.previousCandleColor,
+      signalSide: schedule.signalSide,
+      isRecovery,
+      recoveryTargetProfit: isRecovery ? targetNetProfit : null,
+      entryReason: reason,
+    };
+    account.cash -= plan.cost + plan.fees;
+    account.positions.unshift(position);
+    for (const fill of plan.fills) {
+      const depth = record.entryDepths?.[side]?.levels?.[fill.price];
+      if (depth) depth.available = Math.max(0, Number(depth.available) - Number(fill.shares));
+    }
+    position.mark = this.mark(position, record.quotes?.[side], now);
+    schedule.entries = this.entriesInWindow(market)
+      .slice()
+      .sort((a, b) => Number(a.openedAt) - Number(b.openedAt))
+      .map(item => ({
+        positionId: item.id,
+        side: item.side,
+        shares: item.initialShares,
+        ask: item.entryPrice,
+        openedAt: item.openedAt,
+        stage: item.signalStage,
+        kind: item.isRecovery ? 'RECOVERY' : 'ENTRY',
+        reason: item.entryReason,
+      }));
+    if (!isRecovery) schedule.lastEntryAt = now;
+    this.dirty = true;
+    this.log(`${side} ${isRecovery ? 'RECOVERY ' : ''}BUY ${position.initialShares.toFixed(2)} shares at $${plan.entryPrice.toFixed(4)} VWAP; fees $${plan.fees.toFixed(4)}. ${reason}`);
+    this.decide(record, isRecovery ? 'RECOVERY_BUY' : 'BOUGHT', reason, {
+      side,
+      shares: position.initialShares,
+      entryPrice: position.entryPrice,
+      stage,
+      recovery: isRecovery,
+    });
+    return position;
+  }
+
+  consider(timeframe, now) {
+    const record = this.records[timeframe];
+    const market = record?.market;
+    const account = this.accounts[timeframe];
+    if (timeframe !== '5m' || !record || !market || !account || now < Number(market.start)) {
+      if (record) this.decide(record, 'WAIT', 'Waiting for the current BTC 5-minute market.');
+      return;
+    }
+
+    const schedule = this.scheduleFor(market);
+    schedule.tradingMode = tradingModeForWindow(market.start);
+    this.pruneSchedules();
+    const previous = this.previousCandleForWindow(market.start);
+    schedule.previousCandleColor = previous.color;
+    schedule.signalSide = sideForPreviousColor(previous.color);
+    record.model = null;
+    record.edges = Object.fromEntries(SIDES.map(side => {
+      const quote = record.quotes?.[side];
+      const isFresh = this.fresh(quote, market, side, now);
+      const fees = feeSchedule(market);
+      return [side, {
+        ask: isFresh && Number.isFinite(Number(quote.bestAsk)) ? Number(quote.bestAsk) : null,
+        bid: isFresh && Number.isFinite(Number(quote.bestBid)) ? Number(quote.bestBid) : null,
+        feePerShare: isFresh && fees && Number.isFinite(Number(quote.bestAsk))
+          ? fees.rate * Math.pow(Number(quote.bestAsk) * (1 - Number(quote.bestAsk)), fees.exponent)
+          : null,
+        fresh: !!isFresh,
+      }];
+    }));
+
+    schedule.entries = this.entriesInWindow(market)
+      .slice()
+      .sort((a, b) => Number(a.openedAt) - Number(b.openedAt))
+      .map(item => ({
+        positionId: item.id,
+        side: item.side,
+        shares: item.initialShares,
+        ask: item.entryPrice,
+        openedAt: item.openedAt,
+        stage: item.signalStage,
+        kind: item.isRecovery ? 'RECOVERY' : 'ENTRY',
+        reason: item.entryReason,
+      }));
+
+    if (now >= Number(market.end)) {
+      const recovery = schedule.recoveryAttempt;
+      if (recovery && !['FILLED', 'NO_BASE_POSITION', 'SKIPPED_INSUFFICIENT_CASH']
+        .includes(recovery.status)) {
+        this.setRecoveryAttempt(schedule, {
+          ...recovery,
+          status: recovery.triggeredAt ? 'EXPIRED_WINDOW_CLOSED' : 'MONITOR_ENDED_NO_TRIGGER',
+          reason: recovery.triggeredAt
+            ? 'The window closed before the recovery buy could be filled.'
+            : 'The positioned side never fell below $0.40 before the window closed.',
+        });
+      }
+      schedule.status = 'WINDOW_CLOSED_HOLDING_TO_RESOLUTION';
+      this.decide(record, 'WINDOW_CLOSED',
+        'This 5-minute window has ended. Filled positions remain open for official resolution.',
+        { entries: schedule.entries.length });
+      return;
+    }
+    if (market.raw?.closed || market.raw?.acceptingOrders === false) {
+      schedule.status = 'MARKET_NOT_ACCEPTING_ORDERS';
+      this.decide(record, 'WAIT', 'The market is not accepting orders; no new paper buy is placed.',
+        { entries: schedule.entries.length });
+      return;
+    }
+    if (!schedule.signalSide) {
+      schedule.status = 'WAITING_FOR_PREVIOUS_DIRECTIONAL_CANDLE';
+      this.decide(record, 'WAIT',
+        'Waiting for the previous closed Binance 5-minute candle to provide a green or red direction.',
+        { previousCandleColor: previous.candle ? candleColor(previous.candle) : null });
+      return;
+    }
+
+    let lastBought = null;
+    for (const trigger of ENTRY_TRIGGERS) {
+      const triggerAt = Number(market.start) + trigger.atSeconds * 1000;
+      const slotEnd = triggerAt + 30_000;
+      const existing = schedule.entryAttempts[trigger.id];
+      if (existing && ['FILLED', 'MISSED', 'SKIPPED_INSUFFICIENT_CASH'].includes(existing.status)) continue;
+      if (now < triggerAt) {
+        if (!existing) this.setEntryAttempt(schedule, trigger.id, {
+          status: 'WAITING',
+          side: schedule.signalSide,
+          shares: trigger.shares,
+          triggerAt,
+          atSeconds: trigger.atSeconds,
+          reason: `Scheduled for ${Math.floor(trigger.atSeconds / 60)}:${String(trigger.atSeconds % 60).padStart(2, '0')} after window open.`,
+        });
+        continue;
+      }
+      if (now >= slotEnd) {
+        this.setEntryAttempt(schedule, trigger.id, {
+          ...(existing || {}),
+          status: 'MISSED',
+          side: schedule.signalSide,
+          shares: trigger.shares,
+          triggerAt,
+          atSeconds: trigger.atSeconds,
+          reason: 'This 30-second entry interval ended without a qualifying fill.',
+        });
+        continue;
+      }
+      if (schedule.lastEntryAt && now < Number(schedule.lastEntryAt) + 30_000) {
+        this.setEntryAttempt(schedule, trigger.id, {
+          ...(existing || {}),
+          status: 'WAITING',
+          side: schedule.signalSide,
+          shares: trigger.shares,
+          triggerAt,
+          atSeconds: trigger.atSeconds,
+          reason: 'Waiting until 30 seconds have passed since the previous buy.',
+        });
+        continue;
+      }
+
+      const quote = record.quotes?.[schedule.signalSide];
+      if (!this.fresh(quote, market, schedule.signalSide, now)
+        || !Number.isFinite(Number(quote.bestAsk))) {
+        this.setEntryAttempt(schedule, trigger.id, {
+          ...(existing || {}),
+          status: 'WAITING',
+          side: schedule.signalSide,
+          shares: trigger.shares,
+          triggerAt,
+          atSeconds: trigger.atSeconds,
+          reason: 'Waiting for a fresh best ask during this 30-second entry interval.',
+        });
+        continue;
+      }
+      if (!(Number(quote.bestAsk) < STRATEGY.entryPriceThreshold)) {
+        this.setEntryAttempt(schedule, trigger.id, {
+          ...(existing || {}),
+          status: 'WAITING',
+          side: schedule.signalSide,
+          shares: trigger.shares,
+          triggerAt,
+          atSeconds: trigger.atSeconds,
+          lastAsk: Number(quote.bestAsk),
+          reason: `The ${schedule.signalSide} best ask must be strictly below $0.40 during this entry interval.`,
+        });
+        continue;
+      }
+      const fees = feeSchedule(market);
+      if (!fees) {
+        this.setEntryAttempt(schedule, trigger.id, {
+          ...(existing || {}),
+          status: 'WAITING',
+          side: schedule.signalSide,
+          shares: trigger.shares,
+          triggerAt,
+          atSeconds: trigger.atSeconds,
+          reason: 'Waiting for the market taker-fee schedule.',
+        });
+        continue;
+      }
+      const book = this.entryBook(record, market, schedule.signalSide);
+      const plan = fixedSharePlan(
+        book,
+        account.cash,
+        fees,
+        price => Number(price) < STRATEGY.entryPriceThreshold,
+        trigger.shares,
+      );
+      if (!plan) {
+        this.setEntryAttempt(schedule, trigger.id, {
+          ...(existing || {}),
+          status: 'WAITING',
+          side: schedule.signalSide,
+          shares: trigger.shares,
+          triggerAt,
+          atSeconds: trigger.atSeconds,
+          lastAsk: Number(quote.bestAsk),
+          reason: 'Waiting for 200 visible shares and enough paper cash, including fees.',
+        });
+        continue;
+      }
+
+      const reason = `Previous ${previous.color} 5m candle selects ${schedule.signalSide}. Entry ${trigger.id.slice(-1)} fired ${trigger.atSeconds} seconds after window open at visible asks strictly below $0.40.`;
+      const position = this.createPaperPosition(
+        record, market, schedule, schedule.signalSide, plan, trigger.id, triggerAt, now, reason,
+      );
+      this.setEntryAttempt(schedule, trigger.id, {
+        status: 'FILLED',
+        side: schedule.signalSide,
+        shares: position.initialShares,
+        triggerAt,
+        atSeconds: trigger.atSeconds,
+        filledAt: now,
+        entryPrice: position.entryPrice,
+        fees: position.entryFees,
+        positionId: position.id,
+        reason,
+      });
+      lastBought = { side: position.side, shares: position.initialShares, entryPrice: position.entryPrice, stage: trigger.id, reason };
+    }
+
+    const elapsedSeconds = (now - Number(market.start)) / 1000;
+    let recovery = schedule.recoveryAttempt;
+    if (elapsedSeconds < STRATEGY.recoveryMonitorStartSeconds) {
+      if (!recovery) {
+        recovery = {
+          status: 'WAITING_FOR_2_30',
+          monitorStartsAt: Number(market.start) + STRATEGY.recoveryMonitorStartSeconds * 1000,
+          reason: 'Recovery monitoring starts 2 minutes 30 seconds after window open.',
+        };
+        this.setRecoveryAttempt(schedule, recovery);
+      }
+    } else if (!recovery || !['FILLED', 'NO_BASE_POSITION', 'SKIPPED_INSUFFICIENT_CASH']
+      .includes(recovery.status)) {
+      const basePositions = this.entriesInWindow(market).filter(position => !position.isRecovery);
+      if (!basePositions.length) {
+        recovery = {
+          status: 'NO_BASE_POSITION',
+          monitorStartsAt: Number(market.start) + STRATEGY.recoveryMonitorStartSeconds * 1000,
+          reason: 'No base entry filled, so there is no positioned side to recover.',
+        };
+        this.setRecoveryAttempt(schedule, recovery);
+      } else {
+        recovery = recovery || {
+          status: 'MONITORING',
+          monitorStartsAt: Number(market.start) + STRATEGY.recoveryMonitorStartSeconds * 1000,
+        };
+        if (!recovery.triggeredAt) {
+          const heldQuote = record.quotes?.[schedule.signalSide];
+          if (this.fresh(heldQuote, market, schedule.signalSide, now)
+            && Number.isFinite(Number(heldQuote.bestBid))
+            && Number(heldQuote.bestBid) < STRATEGY.entryPriceThreshold) {
+            recovery = {
+              ...recovery,
+              triggeredAt: now,
+              triggerBid: Number(heldQuote.bestBid),
+              status: 'TRIGGERED_WAITING_FOR_BOOK',
+              reason: `${schedule.signalSide} best bid fell below $0.40 after 2:30; preparing one opposite-side recovery buy.`,
+            };
+          } else {
+            recovery = {
+              ...recovery,
+              status: 'MONITORING',
+              heldSide: schedule.signalSide,
+              lastHeldSideBid: this.fresh(heldQuote, market, schedule.signalSide, now)
+                ? Number(heldQuote.bestBid) : null,
+              reason: `Monitoring the ${schedule.signalSide} best bid for a drop below $0.40 until window close.`,
+            };
+          }
+        }
+        if (recovery.triggeredAt && recovery.status !== 'FILLED'
+          && recovery.status !== 'SKIPPED_INSUFFICIENT_CASH') {
+          const recoverySide = schedule.signalSide === 'UP' ? 'DOWN' : 'UP';
+          const recoveryQuote = record.quotes?.[recoverySide];
+          const fees = feeSchedule(market);
+          if (!this.fresh(recoveryQuote, market, recoverySide, now)
+            || !Number.isFinite(Number(recoveryQuote.bestAsk))) {
+            recovery = {
+              ...recovery,
+              status: 'TRIGGERED_WAITING_FOR_BOOK',
+              recoverySide,
+              reason: 'Recovery triggered; waiting for a fresh opposite-side ask.',
+            };
+          } else if (!fees) {
+            recovery = {
+              ...recovery,
+              status: 'TRIGGERED_WAITING_FOR_FEES',
+              recoverySide,
+              reason: 'Recovery triggered; waiting for the market taker-fee schedule.',
+            };
+          } else {
+            const baseCost = basePositions.reduce((sum, position) =>
+              sum + Number(position.cost || 0) + Number(position.entryFees || 0), 0);
+            const targetNet = baseCost + STRATEGY.recoveryTargetProfit;
+            const recoveryBook = this.entryBook(record, market, recoverySide);
+            const plan = recoverySharePlan(recoveryBook, account.cash, fees, targetNet);
+            if (plan.reason === 'INSUFFICIENT_CASH') {
+              recovery = {
+                ...recovery,
+                status: 'SKIPPED_INSUFFICIENT_CASH',
+                recoverySide,
+                targetNet,
+                reason: 'The paper balance cannot fund enough opposite-side shares to recover base-entry costs plus $10.',
+              };
+            } else if (!plan.shares) {
+              recovery = {
+                ...recovery,
+                status: 'TRIGGERED_WAITING_FOR_DEPTH',
+                recoverySide,
+                targetNet,
+                reason: 'Recovery triggered; waiting for enough visible opposite-side ask depth to target base-entry costs plus $10.',
+              };
+            } else {
+              const reason = `Recovery triggered by ${schedule.signalSide} best bid $${Number(recovery.triggerBid).toFixed(2)} below $0.40. Bought ${recoverySide} using visible asks and fees, targeting $${STRATEGY.recoveryTargetProfit.toFixed(2)} net profit if the opposite side wins.`;
+              const position = this.createPaperPosition(
+                record, market, schedule, recoverySide, plan, 'recovery', recovery.triggeredAt, now, reason,
+                STRATEGY.recoveryTargetProfit,
+              );
+              recovery = {
+                ...recovery,
+                status: 'FILLED',
+                recoverySide,
+                targetNet,
+                shares: position.initialShares,
+                entryPrice: position.entryPrice,
+                cost: position.cost,
+                fees: position.entryFees,
+                positionId: position.id,
+                filledAt: now,
+                reason,
+              };
+              lastBought = { side: position.side, shares: position.initialShares, entryPrice: position.entryPrice, stage: 'recovery', reason };
+            }
+          }
+        }
+        this.setRecoveryAttempt(schedule, recovery);
+      }
+    }
+
+    const baseEntries = schedule.entries.filter(entry => entry.kind !== 'RECOVERY');
+    const filledTriggers = Object.values(schedule.entryAttempts).filter(attempt => attempt.status === 'FILLED').length;
+    const nextTrigger = ENTRY_TRIGGERS.find(trigger => {
+      const status = schedule.entryAttempts[trigger.id]?.status;
+      return !['FILLED', 'MISSED', 'SKIPPED_INSUFFICIENT_CASH'].includes(status);
+    });
+    schedule.status = schedule.recoveryAttempt?.status === 'FILLED'
+      ? 'RECOVERY_FILLED_HOLDING_TO_RESOLUTION'
+      : elapsedSeconds >= STRATEGY.recoveryMonitorStartSeconds
+        ? schedule.recoveryAttempt?.status === 'MONITORING'
+          ? 'MONITORING_FOR_RECOVERY' : schedule.recoveryAttempt?.status || 'RECOVERY_PENDING'
+        : nextTrigger ? (filledTriggers ? 'ACTIVE_ENTRY_SCHEDULE' : 'WAITING_FOR_30_SECOND_ENTRY')
+          : 'BASE_ENTRIES_COMPLETE';
+    const reason = lastBought?.reason
+      || (schedule.recoveryAttempt?.status === 'MONITORING'
+        ? schedule.recoveryAttempt.reason
+        : nextTrigger
+          ? schedule.entryAttempts[nextTrigger.id]?.reason
+            || `Next ${schedule.signalSide} buy is scheduled at ${nextTrigger.atSeconds} seconds after window open.`
+          : schedule.recoveryAttempt?.reason || 'All three scheduled base-entry opportunities have passed.');
+    this.decide(record, lastBought ? (lastBought.stage === 'recovery' ? 'RECOVERY_BUY' : 'BOUGHT') : 'WAIT',
+      reason, {
+        side: lastBought?.side || schedule.signalSide,
+        previousCandleColor: previous.color,
+        entries: baseEntries.length,
+        maxEntries: ENTRY_TRIGGERS.length,
+        sharesEntered: baseEntries.reduce((sum, entry) => sum + Number(entry.shares || 0), 0),
+        nextEntry: nextTrigger?.id || null,
+        recoveryStatus: schedule.recoveryAttempt?.status || 'WAITING_FOR_2_30',
+        lastBought,
+      });
+  }
+
   resetPaperHistory(savedLedger, archiveFile, requestId = RESET_REQUEST_ID) {
     const previous = savedLedger?.accounts?.['5m'];
     this.accounts = { '5m': emptyAccount() };
@@ -789,7 +1227,7 @@ class BtcOneMinutePatternBot extends CalibratedBot {
       archivedClosed: previous?.history?.length || 0,
       archivedOpen: previous?.positions?.length || 0,
       previousCash: previous?.cash ?? null,
-      reason: 'User requested the original candle-side rules and a clean $5,000 paper ledger.',
+      reason: 'User requested 30-second, price-gated entries, an opposite-side recovery target, and a clean $5,000 paper ledger.',
     };
     this.historyResetRequestId = requestId;
     this.dirty = true;
@@ -807,13 +1245,18 @@ class BtcOneMinutePatternBot extends CalibratedBot {
     let expectedCash = STARTING_CAPITAL;
     const ids = new Set();
     for (const position of [...account.positions, ...account.history]) {
+      const recoverySharesValid = position?.isRecovery
+        ? position.signalStage === 'recovery'
+          && Number(position.initialShares) <= STARTING_CAPITAL / 0.01
+        : ENTRY_TRIGGERS.some(trigger => trigger.id === position?.signalStage
+          && Number(position.initialShares) <= trigger.shares + EPSILON);
       if (!position || ids.has(position.id) || position.strategyId !== STRATEGY.id
         || !SIDES.includes(position.side) || !(Number(position.initialShares) > 0)
-        || Number(position.initialShares) > STRATEGY.maxSharesPerWindow
+        || !recoverySharesValid
         || !Number.isFinite(Number(position.cost)) || !Number.isFinite(Number(position.entryFees))
         || !Number.isFinite(Number(position.proceeds || 0))
         || !Number.isFinite(Number(position.exitFees || 0))) {
-        throw new Error('Invalid or duplicated position in the 1-minute pattern ledger.');
+        throw new Error('Invalid or duplicated position in the timed-entry recovery ledger.');
       }
       ids.add(position.id);
       expectedCash -= Number(position.cost) + Number(position.entryFees);
@@ -837,7 +1280,7 @@ class BtcOneMinutePatternBot extends CalibratedBot {
       }
     }
     if (this.reservedCash() > Number(account.cash) + 0.01) {
-      throw new Error('Saved weekend orders reserve more than the available paper cash.');
+      throw new Error('Saved resting orders reserve more than the available paper cash.');
     }
     this.accounts = saved.accounts;
     this.events = Array.isArray(saved.events) ? saved.events : [];
@@ -879,23 +1322,38 @@ class BtcOneMinutePatternBot extends CalibratedBot {
     const market = record.market;
     const previous = market ? this.previousCandleForWindow(market.start)
       : { candle: null, color: null, usedFallback: false };
-    const minuteCandles = market ? this.minuteFeed.candlesForWindow(market.start, state.now) : [];
-    const pattern = evaluateStages(previous.color, minuteCandles);
     const schedule = market
       ? this.windowSchedules[String(market.start)] || {
-        windowStart: market.start, entries: [], stageAttempts: {}, status: 'WAITING_FOR_CANDLES',
+        windowStart: market.start, entries: [], stageAttempts: {}, entryAttempts: {},
+        recoveryAttempt: null, status: 'WAITING_FOR_PREVIOUS_5M_CANDLE',
       }
       : null;
     const entries = schedule?.entries || [];
-    const nextStage = STAGES.find(stage => !schedule?.stageAttempts?.[stage.id]
-      || !['FILLED', 'NO_SIGNAL', 'MISSED', 'ORDER_RESTING', 'PARTIAL', 'EXPIRED', 'CANCELLED']
-        .includes(schedule.stageAttempts[stage.id].status));
-    const nextEvaluation = nextStage
-      ? pattern.stages.find(stage => stage.id === nextStage.id)
-      : null;
-    const largeShareSide = previous.color === 'GREEN' ? 'UP' : previous.color === 'RED' ? 'DOWN' : null;
-    const smallShareSide = largeShareSide === 'UP' ? 'DOWN' : largeShareSide === 'DOWN' ? 'UP' : null;
+    const signalSide = schedule?.signalSide || sideForPreviousColor(previous.color);
+    const entryAttempts = ENTRY_TRIGGERS.map(trigger => ({
+      ...trigger,
+      side: signalSide,
+      triggerAt: market ? Number(market.start) + trigger.atSeconds * 1000 : null,
+      ...(schedule?.entryAttempts?.[trigger.id] || {}),
+    }));
+    const nextTrigger = ENTRY_TRIGGERS.find(trigger => {
+      const status = schedule?.entryAttempts?.[trigger.id]?.status;
+      return !['FILLED', 'MISSED', 'SKIPPED_INSUFFICIENT_CASH'].includes(status);
+    });
+    const baseEntries = entries.filter(entry => entry.kind !== 'RECOVERY');
+    const baseEntryCount = entryAttempts.filter(attempt => attempt.status === 'FILLED').length;
+    const baseSharesEntered = baseEntries.reduce((sum, entry) => sum + Number(entry.shares || 0), 0);
+    const totalSharesEntered = entries.reduce((sum, entry) => sum + Number(entry.shares || 0), 0);
+    const recoveryAttempt = schedule?.recoveryAttempt || {
+      status: 'WAITING_FOR_2_30',
+      monitorStartsAt: market
+        ? Number(market.start) + STRATEGY.recoveryMonitorStartSeconds * 1000 : null,
+      reason: 'Recovery monitoring starts 2 minutes 30 seconds after window open.',
+    };
     const tradingMode = market ? tradingModeForWindow(market.start) : null;
+    const directionReason = previous.color
+      ? `${previous.color} previous 5m candle selects ${signalSide}. The bot checks for 200-share buys at 0:30, 1:00, and 1:30 while the selected side's best ask is below $0.40. From 2:30 until close, it monitors that side's best bid and can place one opposite-side recovery buy targeting base-entry costs plus $10.`
+      : 'Waiting for the previous closed 5-minute candle.';
     const currentWindow = {
       title: market?.title || 'Waiting for the current BTC 5-minute window',
       marketId: market?.id || null,
@@ -908,21 +1366,24 @@ class BtcOneMinutePatternBot extends CalibratedBot {
       decision: record.decision || null,
       status: record.status,
       entries,
-      entryCount: entries.length,
+      entryCount: baseEntryCount,
       maxEntries: STRATEGY.maxBuysPerWindow,
-      sharesEntered: entries.reduce((sum, entry) => sum + Number(entry.shares || 0), 0),
-      plannedShares: nextEvaluation?.ready ? nextEvaluation.shares : null,
-      nextStage: nextStage ? {
-        ...nextStage,
-        shares: nextEvaluation?.ready ? nextEvaluation.shares : null,
-        side: nextEvaluation?.ready ? nextEvaluation.side : null,
-        status: schedule?.stageAttempts?.[nextStage.id]?.status || 'WAITING',
+      baseSharesEntered,
+      sharesEntered: baseSharesEntered,
+      totalSharesEntered,
+      plannedShares: nextTrigger ? nextTrigger.shares : null,
+      nextEntry: nextTrigger ? {
+        ...nextTrigger,
+        side: signalSide,
+        status: schedule?.entryAttempts?.[nextTrigger.id]?.status || 'WAITING',
       } : null,
+      entryAttempts,
+      recoveryAttempt,
       tradingMode,
       restingOrders: [],
       activeOrders: [],
       reservedCash: 0,
-      scheduleStatus: schedule?.status || 'WAITING_FOR_CANDLES',
+      scheduleStatus: schedule?.status || 'WAITING_FOR_PREVIOUS_5M_CANDLE',
       previousCandle: previous.candle ? {
         ...previous.candle,
         color: candleColor(previous.candle),
@@ -935,19 +1396,13 @@ class BtcOneMinutePatternBot extends CalibratedBot {
       } : null,
       previousCandleColor: previous.color,
       previousCandleUsedFallback: previous.usedFallback,
-      largeShareSide,
-      smallShareSide,
-      side: nextEvaluation?.ready ? nextEvaluation.side : null,
-      minuteCandles: pattern.minutes,
-      stages: pattern.stages.map(stage => ({
-        ...stage,
-        status: schedule?.stageAttempts?.[STAGES[stage.minute - 1]?.id]?.status
-          || (stage.ready ? (stage.matches ? 'SIGNAL' : 'NO_SIGNAL') : 'WAITING'),
-        attempt: schedule?.stageAttempts?.[STAGES[stage.minute - 1]?.id] || null,
-      })),
-      directionReason: previous.color
-        ? `Minute 1 buys ${largeShareSide} for 200 shares at window open from the ${previous.color} previous 5m candle. Minutes 2–4 follow inverse 1m closes and use ${largeShareSide} 200 / ${smallShareSide} 100 sizing; the selected side must have an ask at or below $0.50 within 60 seconds.`
-        : 'Waiting for the previous closed 5-minute candle.',
+      signalSide,
+      largeShareSide: signalSide,
+      smallShareSide: signalSide ? (signalSide === 'UP' ? 'DOWN' : 'UP') : null,
+      side: signalSide,
+      minuteCandles: [],
+      stages: [],
+      directionReason,
       edges: record.edges || {},
     };
     return {
@@ -958,21 +1413,22 @@ class BtcOneMinutePatternBot extends CalibratedBot {
       currentWindow,
       directionSignal: {
         status: previous.color ? `${previous.color}_PREVIOUS_5M_CANDLE` : 'WAITING_FOR_PREVIOUS_CANDLE',
-        side: currentWindow.side,
+        side: signalSide,
         color: previous.color,
         candle: currentWindow.previousCandle,
         reason: currentWindow.directionReason,
       },
       candleFeed: this.directionFeed.snapshot(),
-      minuteFeed: this.minuteFeed.snapshot(),
+      minuteFeed: { status: 'NOT_USED', historyStatus: 'NOT_USED' },
       schedule,
       risk: {
         availableCash: this.availableCash(),
-        buysThisWindow: currentWindow.entryCount,
+        buysThisWindow: baseEntryCount,
         maxBuysPerWindow: STRATEGY.maxBuysPerWindow,
-        sharesEntered: currentWindow.sharesEntered,
+        sharesEntered: baseSharesEntered,
         maxSharesPerWindow: STRATEGY.maxSharesPerWindow,
-        nextStage: currentWindow.nextStage,
+        nextEntry: currentWindow.nextEntry,
+        recoveryStatus: recoveryAttempt.status,
       },
       orders: this.orders.slice(0, 200),
       ledgerReset: this.ledgerReset,
@@ -986,5 +1442,6 @@ BtcOneMinutePatternBot.STARTING_CAPITAL = STARTING_CAPITAL;
 BtcOneMinutePatternBot.RESET_REQUEST_ID = RESET_REQUEST_ID;
 BtcOneMinutePatternBot.feeSchedule = feeSchedule;
 BtcOneMinutePatternBot.STAGES = STAGES;
+BtcOneMinutePatternBot.ENTRY_TRIGGERS = ENTRY_TRIGGERS;
 
 module.exports = BtcOneMinutePatternBot;
