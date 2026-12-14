@@ -6,11 +6,11 @@ The service runs a paper-only BTC 5-minute strategy. It does not sign or submit 
 
 - The same rules run every day; there is no separate weekend mode or weekday time window.
 - A green previous closed 5-minute candle selects UP; a red candle selects DOWN.
-- At 0:30, 1:00, and 1:30 after the window opens, buy 200 shares on the selected side if its best ask is strictly below $0.40. Each scheduled entry can fire once, and base entries total no more than 600 shares.
+- At 0:30, 1:00, and 1:30 after the window opens, buy 200 shares on the selected side if its best ask is strictly below $0.40. At 2:30, buy any remaining scheduled entries regardless of price, using visible asks, taker fees, available depth, and paper cash. Base entries total no more than 600 shares.
 - Starting at 2:30, monitor the selected side's best bid until the window closes. The first bid strictly below $0.40 triggers one opposite-side recovery buy.
 - Size recovery from visible opposite-side ask depth and current variable taker fees so that it covers filled base-entry costs and fees plus a $10 net target if the opposite side wins. Skip it if the $5,000 paper balance cannot fund the target.
 - Open shares have no take-profit or stop-loss and settle using the official market outcome.
-- The previous ledger is archived, then the requested strategy starts with a fresh **$5,000** paper account.
+- Strategy updates preserve the current paper ledger, positions, and history.
 
 The mobile-first dashboard shows the previous 5-minute candle, the timed entry schedule, recovery-monitor status, positions, history, and an equity chart.
 

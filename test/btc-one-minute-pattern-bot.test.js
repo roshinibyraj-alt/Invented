@@ -151,6 +151,47 @@ test('a trigger is skipped when its full 30-second interval has no qualifying pr
   assert.equal(f.bot.snapshot().currentWindow.entryAttempts[0].status, 'MISSED');
 });
 
+test('all remaining timed entries force-buy at 2:30 regardless of the price filter', () => {
+  const f = makeBot({ askUp: 0.41 });
+  for (const seconds of [30, 60, 90, 120]) setTimeAndConsider(f, seconds);
+  assert.equal(buys(f).length, 0);
+  assert.ok(f.bot.snapshot().currentWindow.entryAttempts.every(attempt => attempt.status === 'MISSED'));
+
+  f.setQuote('UP', 0.75, 0.74);
+  setTimeAndConsider(f, 150);
+
+  assert.equal(buys(f).length, 3);
+  assert.ok(buys(f).every(position => position.initialShares === 200
+    && position.entryPrice === 0.75
+    && position.entryReason.includes('2:30 timeout')));
+  assert.ok(f.bot.snapshot().currentWindow.entryAttempts.every(attempt =>
+    attempt.status === 'FILLED' && attempt.forcedByTimeout
+      && attempt.executionType === 'TIMEOUT_TAKER'));
+  assert.equal(f.bot.snapshot().currentWindow.recoveryAttempt.status, 'MONITORING');
+});
+
+test('recovery stays active and waits for every forced base entry before sizing', () => {
+  const f = makeBot({ askUp: 0.41, askDown: 0.61 });
+  for (const seconds of [30, 60, 90, 120]) setTimeAndConsider(f, seconds);
+
+  f.setQuote('UP', 0.80, 0.39, 400);
+  f.setQuote('DOWN', 0.20, 0.19, 2_000);
+  setTimeAndConsider(f, 150);
+
+  assert.equal(buys(f).length, 2);
+  assert.equal(f.bot.snapshot().currentWindow.recoveryAttempt.status, 'TRIGGERED_WAITING_FOR_BASE_ENTRIES');
+  assert.equal(f.bot.accounts['5m'].positions.some(position => position.isRecovery), false);
+
+  f.setQuote('UP', 0.80, 0.39, 1_000);
+  setTimeAndConsider(f, 151);
+
+  const baseCost = buys(f).reduce((sum, position) => sum + position.cost + position.entryFees, 0);
+  const recovery = f.bot.accounts['5m'].positions.find(position => position.isRecovery);
+  assert.equal(buys(f).length, 3);
+  assert.ok(recovery);
+  assert.ok(recovery.initialShares - recovery.cost - recovery.entryFees - baseCost >= 10 - 0.0001);
+});
+
 test('recovery starts at 2:30, monitors until close, and fires once on a held-side bid below 0.40', () => {
   const f = makeBot({ askUp: 0.39, askDown: 0.61 });
   setTimeAndConsider(f, 30);

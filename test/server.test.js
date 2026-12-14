@@ -210,8 +210,8 @@ test('root and paired routes serve the timed-entry and monitored-recovery dashbo
   assert.equal(html, paired);
   assert.match(html, /BTC 5-minute · Timed Entries/i);
   assert.match(html, /At 0:30, 1:00, and 1:30/i);
-  assert.match(html, /strictly below \$0\.40/i);
-  assert.match(html, /From 2:30 to window close/i);
+  assert.match(html, /At 2:30, force any remaining buys regardless of price/i);
+  assert.match(html, /recovery monitor remains active from 2:30 until close/i);
   assert.match(html, /opposite-side recovery/i);
   assert.match(html, /\bBid\b/i);
   assert.match(html, /\bAsk\b/i);

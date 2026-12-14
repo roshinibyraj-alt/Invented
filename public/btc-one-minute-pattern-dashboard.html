@@ -125,7 +125,7 @@
         <div class="detailsBody">
           <div class="list">
              <div class="row"><div class="rowMain"><b>Previous 5-minute candle selects the side</b><small>Green selects UP; red selects DOWN. The same rule runs every day.</small></div><span class="badge good">PAPER</span></div>
-             <div class="row"><div class="rowMain"><b>Three timed buys</b><small>At 0:30, 1:00, and 1:30 after the window opens, buy 200 shares on the selected side when its best ask is strictly below $0.40. Each buy uses visible ask depth and taker fees.</small></div><span class="badge">200 × 3</span></div>
+             <div class="row"><div class="rowMain"><b>Three timed buys</b><small>At 0:30, 1:00, and 1:30, buy 200 shares when the selected side ask is strictly below $0.40. At 2:30, force any remaining buys regardless of price, using visible ask depth and taker fees.</small></div><span class="badge">200 × 3</span></div>
              <div class="row"><div class="rowMain"><b>Recovery monitors from 2:30 until close</b><small>If the selected side's best bid falls below $0.40, buy the opposite side once. The share amount targets recovery of filled base-entry costs and fees plus $10 net if the opposite side wins.</small></div><span class="badge warn">ONE RECOVERY</span></div>
              <div class="row"><div class="rowMain"><b>Hold to official resolution</b><small>No take-profit or stop-loss. Winning shares settle at $1; losing shares at $0. Recovery sizing may exceed the 600-share base-entry maximum.</small></div><span class="badge warn">NO TP / SL</span></div>
           </div>
@@ -138,7 +138,7 @@
       </details>
     </div>
   </div>
-  <footer class="foot">PAPER ONLY · No real Polymarket orders are sent · Three 200-share entries at 0:30, 1:00, and 1:30 below $0.40; monitor for one recovery from 2:30 until close.</footer>
+  <footer class="foot">PAPER ONLY · No real Polymarket orders are sent · Three 200-share entries at 0:30, 1:00, and 1:30 below $0.40; remaining entries are force-bought at 2:30 regardless of price. The separate recovery monitor remains active from 2:30 until close.</footer>
 </main>
 <script>
   const $ = id => document.getElementById(id);
@@ -173,7 +173,7 @@
       const label=`${Math.floor(Number(a.atSeconds)/60)}:${String(Number(a.atSeconds)%60).padStart(2,'0')}`;
       const ask=a.entryPrice??a.lastAsk;
       const good=status==='FILLED';
-      return `<div class="row"><div class="rowMain"><b>${esc(a.side||win.signalSide||'—')} · ${Number(a.shares||200)} shares · ${label}</b><small>${esc(a.reason||'Scheduled buy if the selected side ask is below $0.40.')}${ask==null?'':` · Ask ${price(ask)}`}</small></div><span class="badge ${good?'good':status==='MISSED'?'bad':status==='WAITING'?'warn':''}">${esc(status.replaceAll('_',' '))}</span></div>`;
+      return `<div class="row"><div class="rowMain"><b>${esc(a.side||win.signalSide||'—')} · ${Number(a.shares||200)} shares · ${label}</b><small>${esc(a.reason||'Scheduled buy if the selected side ask is below $0.40.')}${ask==null?'':` · Ask ${price(ask)}`}</small></div><span class="badge ${good?'good':status==='MISSED'?'bad':status.startsWith('WAITING')?'warn':''}">${esc(status.replaceAll('_',' '))}</span></div>`;
     }).join('');
     const recovery=win.recoveryAttempt||{};
     const recoveryDetails=[
@@ -183,7 +183,7 @@
       recovery.targetNet==null?'':`target ${money(recovery.targetNet)} net payout`,
     ].filter(Boolean).join(' · ');
     const recoveryStatus=recovery.status||'WAITING FOR 2:30';
-    const recoveryClass=recoveryStatus==='FILLED'?'good':recoveryStatus.startsWith('TRIGGERED')||recoveryStatus==='MONITORING'?'warn':'';
+    const recoveryClass=recoveryStatus==='FILLED'?'good':recoveryStatus.startsWith('TRIGGERED')||recoveryStatus.startsWith('WAITING')||recoveryStatus==='MONITORING'?'warn':'';
     $('windowActions').innerHTML=`${rows||'<div class="empty">Waiting for a previous 5-minute candle direction</div>'}<div class="row"><div class="rowMain"><b>Recovery · ${esc(recovery.recoverySide||'opposite side')} · one maximum</b><small>${esc(recovery.reason||'Monitoring begins at 2:30 and runs until window close.')}${recoveryDetails?` · ${esc(recoveryDetails)}`:''}</small></div><span class="badge ${recoveryClass}">${esc(recoveryStatus.replaceAll('_',' '))}</span></div>`;
   }
   function render(state){
@@ -226,9 +226,9 @@
     $('windowNotice').className=`notice ${win.decision?.action==='BOUGHT'?'good':side?'':'warn'}`;
     const recoveryStatus=win.recoveryAttempt?.status||'WAITING_FOR_2_30';
     $('scheduleStatus').textContent=recoveryStatus.replaceAll('_',' ');
-    $('scheduleStatus').className=`badge ${recoveryStatus==='FILLED'?'good':recoveryStatus==='MONITORING'||recoveryStatus.startsWith('TRIGGERED')?'warn':'good'}`;
+    $('scheduleStatus').className=`badge ${recoveryStatus==='FILLED'?'good':recoveryStatus==='MONITORING'||recoveryStatus.startsWith('TRIGGERED')||recoveryStatus.startsWith('WAITING')?'warn':'good'}`;
     renderWindowActions(win);
-    $('modelNotice').textContent='Paper-only rules, every day: previous closed 5m candle selects UP for green or DOWN for red. At 0:30, 1:00, and 1:30, buy 200 shares when that side’s best ask is below $0.40. From 2:30 to window close, monitor the selected side’s best bid; the first drop below $0.40 triggers one opposite-side recovery sized to cover filled base costs and fees plus $10 net if it wins. Buys use visible asks and current taker fees.';
+    $('modelNotice').textContent='Paper-only rules, every day: previous closed 5m candle selects UP for green or DOWN for red. At 0:30, 1:00, and 1:30, buy 200 shares when that side’s best ask is strictly below $0.40; at 2:30, force any remaining scheduled buys regardless of price. The separate recovery monitor still watches the selected side’s best bid until close; the first drop below $0.40 triggers one opposite-side buy sized for filled base costs and fees plus $10 net if it wins. Buys use visible ask depth and current taker fees.';
     const minuteEntries=win.entries||[];
     $('entryCount').textContent=`${minuteEntries.length} buys`;
     $('minuteEntries').innerHTML=minuteEntries.length?minuteEntries.map(entry=>
