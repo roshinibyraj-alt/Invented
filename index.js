@@ -7,6 +7,7 @@ const WickReclaimBot = require('./wick-reclaim-bot');
 const IndependentPriceRecoveryBot = require('./independent-price-recovery-bot');
 const PostOpenThresholdBot = require('./post-open-threshold-bot');
 const BtcOneMinutePatternBot = require('./btc-one-minute-pattern-bot');
+const BtcDirectMoveBot = require('./btc-direct-move-bot');
 const BtcPrewindowLadderBot = require('./btc-prewindow-ladder-bot');
 const WICK_STRATEGY_ID = WickReclaimBot.STRATEGY.id;
 const WICK_HISTORY_RESET_REQUEST_ID = WickReclaimBot.RESET_REQUEST_ID;
@@ -15,6 +16,25 @@ const PRICE_RECOVERY_RESET_REQUEST_ID = PostOpenThresholdBot.RESET_REQUEST_ID;
 const PREVIOUS_PRICE_RECOVERY_STRATEGY_ID = PostOpenThresholdBot.PREVIOUS_STRATEGY_ID;
 async function restoreOrResetLedger(bot, savedLedger, strategyId) {
   const savedStrategyId = savedLedger?.snapshot?.strategy?.id || savedLedger?.strategyId;
+  if (strategyId === BtcDirectMoveBot.STRATEGY.id) {
+    if (savedLedger && savedStrategyId === strategyId
+      && savedLedger.historyResetRequestId === BtcDirectMoveBot.RESET_REQUEST_ID) {
+      bot.restoreLedger(savedLedger);
+      await bot.flushLedger();
+      return 'restored';
+    }
+    const archive = savedLedger
+      ? await (async () => {
+        if (!bot.ledgerStore?.archive) {
+          throw new Error('Cannot replace this strategy without a complete paper-ledger archive.');
+        }
+        return bot.ledgerStore.archive(savedLedger);
+      })()
+      : null;
+    bot.resetPaperHistory(savedLedger, archive, BtcDirectMoveBot.RESET_REQUEST_ID);
+    await bot.flushLedger();
+    return savedLedger ? 'reset' : 'fresh';
+  }
   if (strategyId === BtcPrewindowLadderBot.STRATEGY.id) {
     if (savedLedger && savedStrategyId === strategyId
       && savedLedger.historyResetRequestId === BtcPrewindowLadderBot.RESET_REQUEST_ID) {
@@ -270,7 +290,7 @@ async function main() {
     return;
   }
 
-  const Bot = BtcOneMinutePatternBot;
+  const Bot = BtcDirectMoveBot;
   const startServer = require('./server');
   const fs = require('node:fs');
   const path = require('node:path');
@@ -290,7 +310,7 @@ async function main() {
   bot.start();
   const server = startServer(bot, process.env.PORT || 3000);
 
-  console.log('MODE: PAPER ONLY -- Previous closed 5m candle selects UP for green or DOWN for red. At 0:30, 1:00, and 1:30, buy 200 on that side when its best ask is strictly below $0.40; at 2:30 force any remaining scheduled buys regardless of price. The separate recovery monitor runs from 2:30 until window close and triggers one opposite-side buy if the selected-side best bid falls below $0.40, sized for filled base-entry costs plus $10 net. Use visible asks and market taker fees. Existing paper history is preserved; no live orders are submitted.');
+  console.log('MODE: PAPER ONLY -- Configured BTC direct-move strategy. One $10 notional taker entry per 5-minute window after 100 seconds, subject to configured BTC path, Bollinger, R-squared, market, time, and sample filters. Positions are held to official settlement. Previous paper history was archived and the $5,000 ledger reset; no live orders are submitted.');
 
   let stopping = false;
   const shutdown = async () => {
@@ -320,5 +340,6 @@ module.exports = {
   restoreOrResetLedger, HISTORY_RESET_REQUEST_ID, BOX_HISTORY_RESET_REQUEST_ID,
   WICK_HISTORY_RESET_REQUEST_ID, PRICE_RECOVERY_RESET_REQUEST_ID,
   BTC_ONE_MINUTE_PATTERN_RESET_REQUEST_ID: BtcOneMinutePatternBot.RESET_REQUEST_ID,
+  BTC_DIRECT_MOVE_RESET_REQUEST_ID: BtcDirectMoveBot.RESET_REQUEST_ID,
   BTC_PREWINDOW_LADDER_RESET_REQUEST_ID: BtcPrewindowLadderBot.RESET_REQUEST_ID,
 };

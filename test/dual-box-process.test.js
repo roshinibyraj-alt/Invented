@@ -2,12 +2,12 @@
 const test=require('node:test'),assert=require('node:assert/strict');
 const fs=require('node:fs'),os=require('node:os'),path=require('node:path'),net=require('node:net');
 const {spawn}=require('node:child_process');
-test('real process archives prior BTC history, resets the new pattern ledger, and restores cleanly', async t => {
+test('real process archives prior BTC history, resets the direct-move ledger, and restores cleanly', async t => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'prewindow-ladder-start-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const file = path.join(dir, 'ledger.json');
   const now = Date.now(), start = Math.floor(now / 300000) * 300000 - 300000;
-  const Bot = require('../btc-one-minute-pattern-bot');
+  const Bot = require('../btc-direct-move-bot');
   const oldTrade = {
     id: 'legacy-trade-archived', strategyId: 'invented-btc5m-buzzer-ladder-v6',
     side: 'UP', windowStart: start, windowEnd: start + 300000, timeframe: '5m',
@@ -51,12 +51,9 @@ test('real process archives prior BTC history, resets the new pattern ledger, an
     }
     assert.ok(state, `HTTP startup timed out: ${output}`);
     assert.equal(state.strategy.id, Bot.STRATEGY.id);
-    assert.match(state.strategy.schedule, /same paper strategy runs every day/i);
-    assert.match(state.strategy.entryRule, /At 30, 60, and 90 seconds/i);
-    assert.match(state.strategy.entryRule, /best ask is strictly below \$0\.40/i);
-    assert.match(state.strategy.recoveryRule, /Starting 2 minutes 30 seconds/i);
-    assert.equal(state.strategy.maxBuysPerWindow, 3);
-    assert.equal(state.strategy.maxSharesPerWindow, 600);
+    assert.match(state.strategy.entryRule, /From 100 to 240 seconds/i);
+    assert.match(state.strategy.sizing, /\$10 notional stake/i);
+    assert.match(state.strategy.execution, /visible CLOB asks/i);
     assert.equal(state.strategy.liveTradingEnabled, false);
     assert.equal(state.accounts['5m'].cash, 5000);
     assert.equal(state.accounts['5m'].initialCapital, 5000);

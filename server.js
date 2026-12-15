@@ -5,7 +5,7 @@ const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 
-const PAIRED_HTML = fs.readFileSync(path.join(__dirname, 'public', 'btc-one-minute-pattern-dashboard.html'));
+const PAIRED_HTML = fs.readFileSync(path.join(__dirname, 'public', 'btc-direct-move-dashboard.html'));
 function hasValidBearerToken(req, expectedToken) {
   const header = req.headers.authorization || '';
   const match = /^Bearer ([^\s]+)$/i.exec(header);
@@ -83,7 +83,8 @@ function compactDashboardState(state) {
       'activeOrders',
     ]),
     positions: (sourceAccount.positions || []).map(position => pick(position, [
-      'id', 'side', 'rungId', 'shares', 'entryPrice', 'cost', 'unrealizedPnl',
+      'id', 'side', 'rungId', 'shares', 'initialShares', 'entryPrice', 'cost',
+      'entryFees', 'unrealizedPnl',
       'status', 'windowStart', 'takeProfitOrderId', 'takeProfitPrice',
       'signalMinute', 'signalStage', 'signalSide', 'isRecovery', 'recoveryTargetProfit', 'entryReason',
     ])),
@@ -124,12 +125,21 @@ function compactDashboardState(state) {
       'id', 'name', 'warning', 'schedule', 'entryRule', 'stageShares', 'recoveryRule',
       'entryPriceThreshold', 'recoveryMonitorStartSeconds', 'recoveryTargetProfit',
       'maxBuysPerWindow', 'maxSharesPerWindow', 'maxBaseSharesPerWindow',
+      'source', 'liveTradingEnabled', 'sizing', 'execution', 'exitRule', 'config',
+    ]),
+    model: pick(state.model, [
+      'status', 'direction', 'btcStartPrice', 'btcPrice', 'btcMovePct',
+      'recentMovePct', 'trendMovePct', 'bbPosition', 'rangePosition',
+      'pathR2', 'tickSamples', 'oddsSamples', 'source',
     ]),
     status: state.status,
     lastError: state.lastError || null,
     accounts: { '5m': compactAccount },
     currentWindow: {
       title: sourceWindow.title,
+      marketId: sourceWindow.marketId,
+      slug: sourceWindow.slug,
+      secondsElapsed: sourceWindow.secondsElapsed,
       secondsRemaining: sourceWindow.secondsRemaining,
       start: sourceWindow.start,
       end: sourceWindow.end,
@@ -138,6 +148,8 @@ function compactDashboardState(state) {
       largeShareSide: sourceWindow.largeShareSide,
       smallShareSide: sourceWindow.smallShareSide,
       signalSide: sourceWindow.signalSide,
+      btc: sourceWindow.btc,
+      initialAsks: sourceWindow.initialAsks,
       previousCandle: sourceWindow.previousCandle,
       directionReason: sourceWindow.directionReason,
       entries: (sourceWindow.entries || []).map(entry => pick(entry, [
@@ -168,7 +180,7 @@ function compactDashboardState(state) {
       entryStatus: sourceWindow.entryStatus,
       status: sourceWindow.status,
       scheduleStatus: sourceWindow.scheduleStatus,
-      decision: pick(sourceWindow.decision, ['reason']),
+      decision: sourceWindow.decision,
       buzzer: compactBuzzer,
       quotes: compactQuotes,
       orders: compactOrders,

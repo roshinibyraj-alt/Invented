@@ -198,7 +198,7 @@ test('history export requires a bearer token and returns paginated no-cache data
   assert.deepEqual(calls, [{ offset: 100, limit: 10 }]);
 });
 
-test('root and paired routes serve the timed-entry and monitored-recovery dashboard', async t => {
+test('root and paired routes serve the configured direct-move dashboard', async t => {
   const server = startServer({ snapshot: () => ({}) }, 0);
   await new Promise(resolve => server.once('listening', resolve));
   t.after(() => new Promise(resolve => server.close(resolve)));
@@ -208,33 +208,21 @@ test('root and paired routes serve the timed-entry and monitored-recovery dashbo
   const paired = await (await fetch(`${base}/paired`)).text();
   assert.equal(response.status, 200);
   assert.equal(html, paired);
-  assert.match(html, /BTC 5-minute · Timed Entries/i);
-  assert.match(html, /At 0:30, 1:00, and 1:30/i);
-  assert.match(html, /At 2:30, force any remaining buys regardless of price/i);
-  assert.match(html, /recovery monitor remains active from 2:30 until close/i);
-  assert.match(html, /opposite-side recovery/i);
-  assert.match(html, /\bBid\b/i);
-  assert.match(html, /\bAsk\b/i);
-  assert.match(html, /Selected side/i);
-  assert.match(html, /visible ask depth and taker fees/i);
+  assert.match(html, /BTC 5-minute paper bot/i);
+  assert.match(html, /Configured direct BTC-move strategy/i);
+  assert.match(html, /One fixed \$10 notional paper taker buy/i);
+  assert.match(html, /Bollinger range, path R²/i);
+  assert.match(html, /Hold to official settlement/i);
   assert.match(html, /PAPER ONLY/i);
-  assert.doesNotMatch(html, /Buzzer Underdog Ladder|final 60 seconds|0\.85 limit sell/i);
+  assert.doesNotMatch(html, /Timed Entries and Recovery|final 60 seconds|0\.85 limit sell/i);
   assert.match(html, /color-scheme:\s*dark/i);
   assert.match(html, /viewport/);
   assert.match(html, /paper only/i);
   assert.doesNotMatch(html, /Shadow test|SHADOW ONLY|shadowCutoffComparison|triggerPriceShadow/i);
-  assert.match(html, /tradingSchedule/);
-  assert.match(html, /minuteEntries/);
-  assert.ok(html.indexOf('id="positions"') < html.indexOf('Current BTC 5-minute window'));
-  assert.ok(html.indexOf('id="positions"') < html.indexOf('Previous 5-minute candle'));
-  assert.match(html, /class="positionCandleGrid"/);
-  assert.ok(html.indexOf('id="positions"') < html.indexOf('id="windowActions"'));
-  assert.match(html, /floating P&amp;L/);
-  assert.match(html, /No fresh mark/);
-  assert.match(html, /<summary><b>Entry details/);
-  assert.match(html, /older positions/);
-  assert.match(html, /Net floating P&amp;L/);
-  assert.ok(html.indexOf('Current BTC 5-minute window') < html.indexOf('Base buys'));
+  assert.ok(html.indexOf('id="positions"') < html.indexOf('id="chart"'));
+  assert.match(html, /mobile-first|grid-template-columns:repeat\(2/);
+  assert.match(html, /id="btcMove"/);
+  assert.match(html, /id="equity"/);
 });
 
 test('unknown dashboard paths still return 404', async t => {

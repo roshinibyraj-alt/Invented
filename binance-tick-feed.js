@@ -29,6 +29,7 @@ class BinanceTickFeed {
     this.currentMinuteCandle = null;
     this.candles = [];
     this.recentTrades = [];
+    this.priceHistory = [];
     this.socket = null;
     this.retryTimer = null;
     this.historyTimer = null;
@@ -41,6 +42,7 @@ class BinanceTickFeed {
     if (!this.stopped) return;
     this.stopped = false;
     await Promise.all([this.refreshHistory(), this.refreshMinuteHistory()]);
+    if (this.stopped) return;
     this.connect();
     this.historyTimer = setInterval(() => {
       this.refreshHistory().catch((error) => this.setError(error));
@@ -183,6 +185,12 @@ class BinanceTickFeed {
       this.price = price;
       this.tickAt = tickAt;
       const quantity = Number(message.q);
+      this.priceHistory.push({ at: tickAt, price });
+      const cutoff = tickAt - WINDOW_MS - 60_000;
+      while (this.priceHistory.length && this.priceHistory[0].at < cutoff) this.priceHistory.shift();
+      if (this.priceHistory.length > 25_000) {
+        this.priceHistory = this.priceHistory.filter((_, index) => index % 2 === 0);
+      }
       if (quantity > 0 && typeof message.m === 'boolean') {
         this.recentTrades.push({
           price,

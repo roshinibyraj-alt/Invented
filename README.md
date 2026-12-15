@@ -1,22 +1,21 @@
-# BTC 5-minute timed-entry recovery paper bot
+# BTC 5-minute configured direct-move paper bot
 
-The service runs a paper-only BTC 5-minute strategy. It does not sign or submit live Polymarket orders.
+The service runs a paper-only adaptation of the configured direct BTC-move mode from `jinwovo/polymarket-btc-updown-jury-bot`. It does not connect to a wallet, sign, or submit live Polymarket orders.
 
 ## Active strategy
 
-- The same rules run every day; there is no separate weekend mode or weekday time window.
-- A green previous closed 5-minute candle selects UP; a red candle selects DOWN.
-- At 0:30, 1:00, and 1:30 after the window opens, buy 200 shares on the selected side if its best ask is strictly below $0.40. At 2:30, buy any remaining scheduled entries regardless of price, using visible asks, taker fees, available depth, and paper cash. Base entries total no more than 600 shares.
-- Starting at 2:30, monitor the selected side's best bid until the window closes. The first bid strictly below $0.40 triggers one opposite-side recovery buy.
-- Size recovery from visible opposite-side ask depth and current variable taker fees so that it covers filled base-entry costs and fees plus a $10 net target if the opposite side wins. Skip it if the $5,000 paper balance cannot fund the target.
-- Open shares have no take-profit or stop-loss and settle using the official market outcome.
-- Strategy updates preserve the current paper ledger, positions, and history.
+- BTC's move from the current 5-minute window open selects UP or DOWN. The source's configured range-position override is retained.
+- The entry window starts at 100 seconds and ends at 240 seconds; DOWN entries stop at 200 seconds. At least 30 seconds must remain.
+- At most one entry is allowed per window. The configured fixed stake is $10 notional.
+- Entry filters include the configured minimum BTC and CLOB samples, ask difference, entry-price range, ask drift, 20-second BTC movement, 75-second trend alignment, Bollinger position, and price-path R² thresholds.
+- Paper buys consume visible CLOB ask depth and deduct the market's taker fee. The position is held to official resolution: $1 per winning share or $0 per losing share.
+- The old paper ledger is archived before the new strategy starts with a clean $5,000 balance.
 
-The mobile-first dashboard shows the previous 5-minute candle, the timed entry schedule, recovery-monitor status, positions, history, and an equity chart.
+The mobile-first dashboard shows the BTC move, current signal, filter measurements, best asks, open positions, history, and equity chart.
 
 ### Paper-fill limitations
 
-Paper fills use visible ask depth but do not model order-book queue position or guarantee actual fills. Candle-color patterns are an experiment, not evidence of a predictive edge.
+Paper fills use the visible asks returned by the CLOB book and apply the configured fee formula. They do not guarantee an equivalent live fill. The source project describes additional jury behavior in its README; this service follows its configured direct-move mode instead.
 
 ## Run
 
@@ -29,7 +28,7 @@ npm start
 
 Set `PAPER_LEDGER_PATH` to persistent storage (Railway volume mounted at `/data`). `PORT` defaults to 3000. Setting `LIVE_TRADING=true` refuses startup. Dashboard `/`; state `/api/state`; health `/api/healthz`.
 
-The app uses Polymarket's public CLOB market stream and Binance BTC spot candles. It only simulates paper orders.
+The app uses Polymarket's public market data, visible CLOB books, and Binance BTC spot data. It only simulates paper orders.
 
 ## Protected full-history export
 

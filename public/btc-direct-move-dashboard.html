@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0a101b">
+  <title>BTC Direct-Move Paper Bot</title>
+  <style>
+    :root{color-scheme:dark;--bg:#0a101b;--panel:#121d2b;--panel2:#172538;--line:#293b50;--text:#f1f5f9;--muted:#9aacc0;--green:#55d6a1;--red:#ff7887;--amber:#f5c76b;--blue:#7fb3ff}
+    *{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 20% 0,#17263a 0,var(--bg) 50%);color:var(--text);font:500 14px/1.45 system-ui,-apple-system,Segoe UI,sans-serif}
+    main{max-width:900px;margin:auto;padding:14px 12px 28px}.top{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;margin:3px 0 13px}
+    h1{font-size:clamp(21px,6vw,29px);line-height:1.12;margin:0;font-weight:850;letter-spacing:-.03em}h2{font-size:16px;margin:0;font-weight:800}h3{font-size:14px;margin:0}
+    .sub,.muted{color:var(--muted)}.sub{font-size:12px}.badge{display:inline-flex;align-items:center;border:1px solid var(--line);border-radius:99px;padding:5px 9px;font-size:10px;font-weight:850;letter-spacing:.06em;background:#0e1928;color:var(--muted);white-space:nowrap}
+    .badge.good{color:var(--green);border-color:#266a56}.badge.warn{color:var(--amber);border-color:#765d2c}.badge.bad{color:var(--red);border-color:#7e3945}
+    .card{background:linear-gradient(145deg,var(--panel2),var(--panel));border:1px solid var(--line);border-radius:16px;padding:13px;margin-bottom:9px;box-shadow:0 12px 32px #0002}
+    .metrics{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;margin-bottom:9px}.metric{background:#0d1826;border:1px solid var(--line);border-radius:12px;padding:10px;min-width:0}.metric label{display:block;color:var(--muted);font-size:10px;font-weight:800;text-transform:uppercase;letter-spacing:.06em}.metric strong{display:block;font-size:clamp(16px,4.6vw,23px);font-weight:850;margin-top:3px;overflow-wrap:anywhere}
+    .green{color:var(--green)}.red{color:var(--red)}.amber{color:var(--amber)}.blue{color:var(--blue)}
+    .head{display:flex;align-items:flex-start;justify-content:space-between;gap:8px;margin-bottom:10px}.signal{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.tile{background:#0c1724;border:1px solid var(--line);border-radius:12px;padding:10px;min-width:0}.tile label{display:block;color:var(--muted);font-size:10px;font-weight:800;text-transform:uppercase;letter-spacing:.06em}.tile strong{display:block;font-size:15px;margin-top:3px;overflow-wrap:anywhere}
+    .notice{padding:10px 11px;border-radius:11px;background:#0c1724;border:1px solid var(--line);color:#d8e3ef;font-size:13px}.notice.good{border-color:#266a56;background:#10241f}.notice.warn{border-color:#765d2c;background:#241f15}.notice.bad{border-color:#7e3945;background:#27171c}
+    .book{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:9px 0}.bookSide{padding:10px;border:1px solid var(--line);border-radius:12px;background:#0c1724}.bookSide b{display:block;font-size:11px;color:var(--muted)}.bookSide strong{font-size:20px}
+    .filters{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;margin-top:8px}.filter{display:flex;justify-content:space-between;gap:8px;padding:7px 8px;border-radius:9px;background:#0c1724;border:1px solid var(--line);font-size:11px}.filter b{font-variant-numeric:tabular-nums}
+    .list{display:grid;gap:7px}.row{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:9px 0;border-bottom:1px solid #26374b}.row:last-child{border:0}.rowMain{min-width:0}.rowMain b{display:block;overflow-wrap:anywhere}.rowMain small{display:block;color:var(--muted);margin-top:2px}.empty{color:var(--muted);padding:12px 0;text-align:center}
+    details>summary{cursor:pointer;font-weight:800;list-style:none;display:flex;justify-content:space-between;align-items:center}details>summary::-webkit-details-marker{display:none}details>summary:after{content:"+";color:var(--muted);font-size:18px}details[open]>summary:after{content:"−"}details[open]>summary{padding-bottom:10px;border-bottom:1px solid var(--line);margin-bottom:10px}
+    .chart{width:100%;height:170px;display:block;background:#0c1724;border:1px solid var(--line);border-radius:12px}.foot{color:var(--muted);font-size:11px;text-align:center;padding:5px 3px 14px}
+    @media(min-width:680px){main{padding:22px 18px 36px}.metrics{grid-template-columns:repeat(4,minmax(0,1fr))}.cols{display:grid;grid-template-columns:1.1fr .9fr;gap:9px}.chart{height:210px}}
+  </style>
+</head>
+<body>
+<main>
+  <header class="top">
+    <div><h1>BTC 5-minute paper bot</h1><div class="sub" id="strategyName">Configured direct BTC-move strategy</div></div>
+    <div id="status" class="badge warn">CONNECTING</div>
+  </header>
+
+  <section class="metrics">
+    <div class="metric"><label>Settled balance</label><strong id="balance">—</strong></div>
+    <div class="metric"><label>Realized P&amp;L</label><strong id="realized">—</strong></div>
+    <div class="metric"><label>Cash available</label><strong id="cash">—</strong></div>
+    <div class="metric"><label>Wins / losses</label><strong id="record">—</strong></div>
+  </section>
+
+  <section class="card">
+    <div class="head"><div><h2 id="windowTitle">Finding current BTC window</h2><div id="windowClock" class="sub">—</div></div><span id="signal" class="badge">NO SIGNAL</span></div>
+    <div class="signal">
+      <div class="tile"><label>BTC at window open</label><strong id="btcStart">—</strong></div>
+      <div class="tile"><label>Current BTC</label><strong id="btcNow">—</strong></div>
+      <div class="tile"><label>BTC move</label><strong id="btcMove">—</strong></div>
+      <div class="tile"><label>Entry timing</label><strong id="entryTiming">—</strong></div>
+    </div>
+    <div class="book">
+      <div class="bookSide"><b>UP best ask</b><strong id="upAsk">—</strong></div>
+      <div class="bookSide"><b>DOWN best ask</b><strong id="downAsk">—</strong></div>
+    </div>
+    <div id="decision" class="notice warn">Waiting for feed data.</div>
+    <details style="margin-top:10px">
+      <summary>Signal checks</summary>
+      <div class="filters">
+        <div class="filter"><span>20s BTC move</span><b id="recentMove">—</b></div>
+        <div class="filter"><span>75s BTC move</span><b id="trendMove">—</b></div>
+        <div class="filter"><span>Bollinger position</span><b id="bb">—</b></div>
+        <div class="filter"><span>Path R²</span><b id="r2">—</b></div>
+        <div class="filter"><span>BTC tick samples</span><b id="ticks">—</b></div>
+        <div class="filter"><span>CLOB samples</span><b id="odds">—</b></div>
+      </div>
+    </details>
+  </section>
+
+  <section class="card">
+    <div class="head"><h2>Open positions</h2><span id="openCount" class="badge">0</span></div>
+    <div id="positions" class="list"><div class="empty">No open positions</div></div>
+  </section>
+
+  <section class="card">
+    <div class="head"><h2>Paper equity</h2><span id="equity" class="badge">—</span></div>
+    <svg id="chart" class="chart" viewBox="0 0 900 190" role="img" aria-label="Paper equity chart">
+      <path id="area" fill="#63b8a0" fill-opacity=".14"></path>
+      <path id="line" fill="none" stroke="#63b8a0" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"></path>
+    </svg>
+  </section>
+
+  <div class="cols">
+    <section class="card"><details open><summary>Recent trades</summary><div id="history" class="list"><div class="empty">No settled trades yet</div></details></section>
+    <section class="card"><details><summary>Strategy rules and activity</summary>
+      <div class="list" style="margin-top:10px">
+        <div class="row"><div class="rowMain"><b>Direction</b><small>BTC move from the current 5-minute window open; the configured range-position override may select an extreme.</small></div></div>
+        <div class="row"><div class="rowMain"><b>Entry</b><small>One fixed $10 notional paper taker buy per window, between 100–240 seconds. DOWN entries end at 200 seconds.</small></div></div>
+        <div class="row"><div class="rowMain"><b>Filters</b><small>Configured Bollinger range, path R², BTC movement, odds, ask drift, sample, and time gates.</small></div></div>
+        <div class="row"><div class="rowMain"><b>Exit</b><small>Hold to official settlement; winners pay $1 per share and losers $0. Market taker fees are deducted on entry.</small></div></div>
+        <div id="events" class="list"><div class="empty">No activity yet</div></div>
+      </div>
+    </details></section>
+  </div>
+  <div class="foot">PAPER ONLY · $5,000 starting ledger · No wallet signing or live orders · Previous ledger archived before reset</div>
+</main>
+<script>
+  const $=id=>document.getElementById(id);
+  const n=v=>v==null||v===''||!Number.isFinite(Number(v))?null:Number(v);
+  const money=v=>n(v)==null?'—':'$'+n(v).toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2});
+  const usd=v=>n(v)==null?'—':'$'+n(v).toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2});
+  const pct=v=>n(v)==null?'—':(n(v)>=0?'+':'')+n(v).toFixed(4)+'%';
+  const price=v=>n(v)==null?'—':'$'+n(v).toFixed(3);
+  const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  const when=v=>v?new Date(Number(v)).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit',second:'2-digit'}):'—';
+  function draw(points){
+    const valid=(points||[]).filter(p=>n(p?.at)!=null&&n(p?.equity)!=null).sort((a,b)=>a.at-b.at);
+    if(valid.length<2){$('line').setAttribute('d','');$('area').setAttribute('d','');return}
+    const values=valid.map(p=>Number(p.equity)),min=Math.min(...values),max=Math.max(...values),pad=Math.max((max-min)*.12,1),lo=min-pad,hi=max+pad;
+    const x0=32,x1=868,y0=16,y1=170,span=Math.max(1,valid.at(-1).at-valid[0].at);
+    const xy=valid.map(p=>({x:x0+(p.at-valid[0].at)/span*(x1-x0),y:y1-(p.equity-lo)/(hi-lo)*(y1-y0)}));
+    const d=xy.map((p,i)=>`${i?'L':'M'} ${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join(' ');
+    $('line').setAttribute('d',d);$('area').setAttribute('d',`${d} L ${xy.at(-1).x} ${y1} L ${xy[0].x} ${y1} Z`);
+  }
+  function render(s){
+    const a=s.accounts?.['5m']||{},w=s.currentWindow||{},m=s.model||w.btc||{};
+    $('strategyName').textContent=s.strategy?.name||'BTC direct-move paper strategy';
+    $('status').textContent=s.status||'UNKNOWN';$('status').className='badge '+(s.status==='RUNNING'?'good':'warn');
+    $('balance').textContent=money(a.settledBalance);$('realized').textContent=money(a.realizedPnl);
+    $('realized').className=(n(a.realizedPnl)||0)>=0?'green':'red';$('cash').textContent=money(a.cash);
+    $('record').textContent=`${a.wins||0} / ${a.losses||0}`;
+    $('windowTitle').textContent=w.title||'Finding current BTC window';
+    $('windowClock').textContent=w.start?`${Math.floor(w.secondsElapsed/60)}:${String(w.secondsElapsed%60).padStart(2,'0')} elapsed · ${w.secondsRemaining}s left`:'—';
+    const side=w.signalSide||m.direction;
+    $('signal').textContent=side||'NO SIGNAL';$('signal').className='badge '+(side==='UP'?'good':side==='DOWN'?'bad':'warn');
+    $('btcStart').textContent=n(m.btcStartPrice)==null?'—':'$'+Number(m.btcStartPrice).toLocaleString();
+    $('btcNow').textContent=n(m.btcPrice)==null?'—':'$'+Number(m.btcPrice).toLocaleString();
+    $('btcMove').textContent=pct(m.btcMovePct);$('btcMove').className=(n(m.btcMovePct)||0)>=0?'green':'red';
+    $('entryTiming').textContent=w.secondsElapsed==null?'—':`${w.secondsElapsed}s / 100–240s`;
+    $('upAsk').textContent=price(w.quotes?.UP?.bestAsk);$('downAsk').textContent=price(w.quotes?.DOWN?.bestAsk);
+    const d=w.decision||{};$('decision').textContent=d.reason||w.status||'Waiting for BTC and CLOB data';
+    $('decision').className='notice '+(d.status==='FILLED'?'good':d.status==='FILTERED'?'warn':'');
+    $('recentMove').textContent=pct(m.recentMovePct);$('trendMove').textContent=pct(m.trendMovePct);
+    $('bb').textContent=n(m.bbPosition)==null?'—':Number(m.bbPosition).toFixed(3);
+    $('r2').textContent=n(m.pathR2)==null?'—':Number(m.pathR2).toFixed(3);
+    $('ticks').textContent=`${m.tickSamples||0} / 100`;$('odds').textContent=`${m.oddsSamples||0} / 16`;
+    $('openCount').textContent=String(a.positions?.length||0);
+    $('positions').innerHTML=(a.positions||[]).length?(a.positions||[]).map(p=>`<div class="row"><div class="rowMain"><b>${esc(p.side)} · ${Number(p.shares||0).toFixed(3)} shares</b><small>Entry ${price(p.entryPrice)} · ${money(p.cost)} notional · fee ${money(p.entryFees)}</small></div><span class="${(n(p.unrealizedPnl)||0)>=0?'green':'red'}">${money(p.unrealizedPnl)}</span></div>`).join(''):'<div class="empty">No open positions</div>';
+    $('equity').textContent=money(a.equity);draw(a.equityCurve);
+    $('history').innerHTML=(a.history||[]).length?(a.history||[]).slice(0,12).map(p=>`<div class="row"><div class="rowMain"><b>${esc(p.side)} · ${Number(p.initialShares||p.shares||0).toFixed(3)} shares · ${esc(p.winner||'—')} settled</b><small>${when(p.closedAt)} · entry ${price(p.entryPrice)}</small></div><span class="${(n(p.pnl)||0)>=0?'green':'red'}">${money(p.pnl)}</span></div>`).join(''):'<div class="empty">No settled trades yet</div>';
+    $('events').innerHTML=(s.events||[]).slice(0,6).map(e=>`<div class="row"><div class="rowMain"><small>${when(e.at)} · ${esc(e.message)}</small></div></div>`).join('')||'<div class="empty">No activity yet</div>';
+  }
+  async function refresh(){
+    try{const r=await fetch('/api/dashboard-state',{cache:'no-store'});if(!r.ok)throw new Error('Dashboard state unavailable');render(await r.json())}
+    catch(e){$('status').textContent='RECONNECTING';$('status').className='badge bad'}
+  }
+  refresh();setInterval(refresh,2000);
+</script>
+</body>
+</html>
