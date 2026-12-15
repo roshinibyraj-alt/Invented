@@ -4,6 +4,12 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const BtcDirectMoveBot = require('../btc-direct-move-bot');
 
+test('configured direction and Bollinger thresholds use the requested relaxed values', () => {
+  assert.equal(BtcDirectMoveBot.STRATEGY.config.upBoundaryMovePct, 0.015);
+  assert.equal(BtcDirectMoveBot.STRATEGY.config.downBoundaryMovePct, 0.015);
+  assert.equal(BtcDirectMoveBot.STRATEGY.config.minimumDirectBollingerPosition, 0.75);
+});
+
 test('configured BTC-move filters create one fee-aware paper entry from visible asks', async () => {
   const windowStart = 1_800_000_000_000;
   let now = windowStart;
