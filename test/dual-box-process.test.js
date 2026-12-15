@@ -2,14 +2,15 @@
 const test=require('node:test'),assert=require('node:assert/strict');
 const fs=require('node:fs'),os=require('node:os'),path=require('node:path'),net=require('node:net');
 const {spawn}=require('node:child_process');
-test('real process archives prior BTC history, resets the direct-move ledger, and restores cleanly', async t => {
+test('real process archives the prior direct-move history, resets the model ledger, and restores cleanly', async t => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'prewindow-ladder-start-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const file = path.join(dir, 'ledger.json');
   const now = Date.now(), start = Math.floor(now / 300000) * 300000 - 300000;
-  const Bot = require('../btc-direct-move-bot');
+  const Bot = require('../hf-sample-swing-bot');
+  const PreviousBot = require('../btc-direct-move-bot');
   const oldTrade = {
-    id: 'legacy-trade-archived', strategyId: 'invented-btc5m-buzzer-ladder-v6',
+    id: 'legacy-trade-archived', strategyId: PreviousBot.STRATEGY.id,
     side: 'UP', windowStart: start, windowEnd: start + 300000, timeframe: '5m',
     shares: 100, initialShares: 100, cost: 50, initialCost: 50, entryPrice: 0.5,
     entryFees: 1.25, exitFees: 0, fees: 1.25, proceeds: 100, payout: 100,
@@ -18,7 +19,7 @@ test('real process archives prior BTC history, resets the direct-move ledger, an
   };
   fs.writeFileSync(file, JSON.stringify({
     strategyId: oldTrade.strategyId,
-    historyResetRequestId: 'btc5m-buzzer-reset-20261212-v6',
+    historyResetRequestId: PreviousBot.RESET_REQUEST_ID,
     ledgerReset: { at: 1234, initialCapital: 5000 },
     accounts: { '5m': { initialCapital: 5000, cash: 5048.75,
       positions: [], history: [oldTrade], equityCurve: [] } },
@@ -51,10 +52,11 @@ test('real process archives prior BTC history, resets the direct-move ledger, an
     }
     assert.ok(state, `HTTP startup timed out: ${output}`);
     assert.equal(state.strategy.id, Bot.STRATEGY.id);
-    assert.match(state.strategy.entryRule, /From 100 to 240 seconds/i);
-    assert.match(state.strategy.sizing, /\$10 notional stake/i);
+    assert.match(state.strategy.entryRule, /first midpoint at or below \$0\.35/i);
+    assert.match(state.strategy.sizing, /Up to \$10 notional per side/i);
     assert.match(state.strategy.execution, /visible CLOB asks/i);
     assert.equal(state.strategy.liveTradingEnabled, false);
+    assert.equal(state.model.type, 'EXPERIMENTAL_SAMPLE_TRAINED_LIGHTGBM');
     assert.equal(state.accounts['5m'].cash, 5000);
     assert.equal(state.accounts['5m'].initialCapital, 5000);
     assert.equal(state.accounts['5m'].history.length, 0);

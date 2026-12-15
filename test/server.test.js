@@ -198,7 +198,7 @@ test('history export requires a bearer token and returns paginated no-cache data
   assert.deepEqual(calls, [{ offset: 100, limit: 10 }]);
 });
 
-test('root and paired routes serve the configured direct-move dashboard', async t => {
+test('root and paired routes serve the sample-trained probability dashboard', async t => {
   const server = startServer({ snapshot: () => ({}) }, 0);
   await new Promise(resolve => server.once('listening', resolve));
   t.after(() => new Promise(resolve => server.close(resolve)));
@@ -208,11 +208,12 @@ test('root and paired routes serve the configured direct-move dashboard', async 
   const paired = await (await fetch(`${base}/paired`)).text();
   assert.equal(response.status, 200);
   assert.equal(html, paired);
-  assert.match(html, /BTC 5-minute paper bot/i);
-  assert.match(html, /Configured direct BTC-move strategy/i);
-  assert.match(html, /One fixed \$10 notional paper taker buy/i);
-  assert.match(html, /Bollinger range, path R²/i);
-  assert.match(html, /Hold to official settlement/i);
+  assert.match(html, /BTC 5-minute probability bot/i);
+  assert.match(html, /Experimental sample-trained model/i);
+  assert.match(html, /first midpoint ≤ \$0\.35/i);
+  assert.match(html, /probability ≥ 63%/i);
+  assert.match(html, /Hold each fill to official market settlement/i);
+  assert.match(html, /41-market holdout produced no signals/i);
   assert.match(html, /PAPER ONLY/i);
   assert.doesNotMatch(html, /Timed Entries and Recovery|final 60 seconds|0\.85 limit sell/i);
   assert.match(html, /color-scheme:\s*dark/i);
@@ -221,7 +222,8 @@ test('root and paired routes serve the configured direct-move dashboard', async 
   assert.doesNotMatch(html, /Shadow test|SHADOW ONLY|shadowCutoffComparison|triggerPriceShadow/i);
   assert.ok(html.indexOf('id="positions"') < html.indexOf('id="chart"'));
   assert.match(html, /mobile-first|grid-template-columns:repeat\(2/);
-  assert.match(html, /id="btcMove"/);
+  assert.match(html, /id="upProbability"/);
+  assert.match(html, /id="downProbability"/);
   assert.match(html, /id="equity"/);
 });
 

@@ -23,15 +23,15 @@ function makeStubBot() {
   };
 }
 
-test('paper startup banner describes the configured direct BTC-move strategy', () => {
+test('paper startup banner describes the sample-trained BTC probability strategy', () => {
   const source = fs.readFileSync(require.resolve('../index'), 'utf8');
-  assert.match(source, /Configured BTC direct-move strategy/i);
-  assert.match(source, /One \$10 notional taker entry per 5-minute window after 100 seconds/i);
-  assert.match(source, /Bollinger, R-squared, market, time, and sample filters/i);
+  assert.match(source, /Experimental sample-trained LightGBM model scores UP and DOWN independently/i);
+  assert.match(source, /first midpoint is <= \$0\.35/i);
+  assert.match(source, /P\(midpoint reaches \$0\.75 before expiry\) >= 0\.63/i);
+  assert.match(source, /The \$0\.75 level is not an exit/i);
   assert.match(source, /held to official settlement/i);
-  assert.match(source, /paper history was archived and the \$5,000 ledger reset/i);
-  assert.match(source, /No live orders are submitted/i);
-  assert.doesNotMatch(source, /opposite-side recovery/i);
+  assert.match(source, /No wallet signing or live orders are enabled/i);
+  assert.doesNotMatch(source, /Configured BTC direct-move strategy/i);
 });
 
 test('one-minute pattern archives the old ledger, resets to $5,000 once, then restores', async () => {

@@ -1,21 +1,22 @@
-# BTC 5-minute configured direct-move paper bot
+# BTC 5-minute sample-trained probability paper prototype
 
-The service runs a paper-only adaptation of the configured direct BTC-move mode from `jinwovo/polymarket-btc-updown-jury-bot`. It does not connect to a wallet, sign, or submit live Polymarket orders.
+The service runs a paper-only BTC UP/DOWN prediction prototype based on `philippotiger/btc-5min-polymarket-predictor`. It does not connect to a wallet, sign, or submit live Polymarket orders.
 
 ## Active strategy
 
-- BTC's move from the current 5-minute window open selects UP or DOWN. The source's configured range-position override is retained.
-- The entry window starts at 100 seconds and ends at 240 seconds; DOWN entries stop at 200 seconds. At least 30 seconds must remain.
-- At most one entry is allowed per window. The configured fixed stake is $10 notional.
-- Entry filters include the configured minimum BTC and CLOB samples, ask difference, entry-price range, ask drift, 20-second BTC movement, 75-second trend alignment, Bollinger position, and price-path R² thresholds.
-- Paper buys consume visible CLOB ask depth and deduct the market's taker fee. The position is held to official resolution: $1 per winning share or $0 per losing share.
-- The old paper ledger is archived before the new strategy starts with a clean $5,000 balance.
+- The LightGBM classifier estimates whether an outcome-token midpoint reaches $0.75 before expiry. The $0.75 value is a prediction target, not a take-profit.
+- UP and DOWN are scored independently. On a side's first midpoint at or below $0.35, the bot places a simulated taker buy only when its probability is at least 0.63.
+- Each side can enter once per 5-minute market, with up to $10 notional from a shared $5,000 paper balance.
+- Paper buys consume visible CLOB ask depth and apply the market fee schedule. Filled positions are held to official resolution: $1 per winning share or $0 per losing share.
+- The former paper ledger is archived once before the new strategy starts with a clean $5,000 balance.
 
-The mobile-first dashboard shows the BTC move, current signal, filter measurements, best asks, open positions, history, and equity chart.
+The mobile-first dashboard shows current UP/DOWN probabilities, entry prices, open positions, settlement history, the equity chart, and validation results.
 
-### Paper-fill limitations
+### Experimental model limitations
 
-Paper fills use the visible asks returned by the CLOB book and apply the configured fee formula. They do not guarantee an equivalent live fill. The source project describes additional jury behavior in its README; this service follows its configured direct-move mode instead.
+The public repository did not contain trained model weights, so this prototype was retrained on its included sample (266 markets and 205 entry snapshots). A chronological 41-market holdout produced 0.642 ROC-AUC and no predictions at the 0.63 threshold. This does not support the upstream repository's advertised 85% precision claim. UP/DOWN mirroring and this service's reconstructed live features have not been validated against the upstream data collector. Do not use the paper results as a live-performance estimate.
+
+Paper taker fills use only visible CLOB asks and the detected market fee schedule. They do not guarantee equivalent live execution.
 
 ## Run
 
