@@ -23,11 +23,11 @@ function makeStubBot() {
   };
 }
 
-test('paper startup banner describes the price-rung BTC strategy', () => {
+test('paper startup banner describes opposite-side market buys for each BTC price rung', () => {
   const source = fs.readFileSync(require.resolve('../index'), 'utf8');
-  assert.match(source, /five 100-share resting price-rung orders for UP and DOWN/i);
-  assert.match(source, /At 4:00 cancel unfilled orders/i);
-  assert.match(source, /monitor held-side bids through the final minute/i);
+  assert.match(source, /immediately market-buys 100 shares of the opposite side/i);
+  assert.match(source, /Stop entries at 4:00/i);
+  assert.match(source, /preserve final-minute exit and resolution rules/i);
   assert.match(source, /No wallet signing or live orders are enabled/i);
   assert.doesNotMatch(source, /Configured BTC direct-move strategy/i);
 });

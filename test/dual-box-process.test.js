@@ -52,9 +52,9 @@ test('real process archives prior direct-move history, resets the price-rung led
     }
     assert.ok(state, `HTTP startup timed out: ${output}`);
     assert.equal(state.strategy.id, Bot.STRATEGY.id);
-    assert.match(state.strategy.entryRule, /100-share resting limit buy/i);
+    assert.match(state.strategy.entryRule, /immediately buy 100 shares of the opposite side at market/i);
     assert.match(state.strategy.sizing, /100 shares per rung/i);
-    assert.match(state.strategy.execution, /fresh best ask/i);
+    assert.match(state.strategy.execution, /fresh visible asks/i);
     assert.equal(state.strategy.liveTradingEnabled, false);
     assert.equal(state.model.type, 'CLOB_PRICE_RUNG_LADDER');
     assert.equal(state.accounts['5m'].cash, 5000);

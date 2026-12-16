@@ -28,7 +28,7 @@ test('dashboard state route serves the same live strategy snapshot', async t => 
   assert.equal(response.headers.get('cache-control'), 'no-store');
 });
 
-test('compact dashboard state includes price-rung orders, phase and exit state', async t => {
+test('compact dashboard state includes opposite-side market buys, phase and exit state', async t => {
   const server = startServer({ snapshot: () => ({
     now: 1000,
     mode: 'PAPER',
@@ -43,12 +43,13 @@ test('compact dashboard state includes price-rung orders, phase and exit state',
     } },
     currentWindow: {
       title: 'BTC Up or Down', secondsElapsed: 65, secondsRemaining: 235,
-      phase: 'LADDER_ACTIVE', crossedAboveNinety: true, exitTriggered: false,
+      phase: 'POSITIONS_OPEN', crossedAboveNinety: true, exitTriggered: false,
       exitReason: null,
       quotes: { UP: { bestAsk: 0.55, bestBid: 0.54 }, DOWN: { bestAsk: 0.45, bestBid: 0.44 } },
-      restingOrders: [{ id: 'order-1', side: 'UP', rungId: 'R1', triggerPrice: 0.5,
-        limitPrice: 0.4, requestedShares: 100, filledShares: 0, remainingShares: 100,
-        status: 'OPEN', averageFillPrice: null }],
+      marketOrders: [{ id: 'order-1', type: 'MARKET', signalSide: 'UP', side: 'DOWN',
+        rungId: 'R1', triggerPrice: 0.5, triggerSidePrice: 0.5, marketPrice: 0.3,
+        requestedShares: 100, filledShares: 100, remainingShares: 0,
+        status: 'FILLED', averageFillPrice: 0.3, fees: 0.8 }],
     },
     events: [],
     persistence: { enabled: true },
@@ -57,9 +58,11 @@ test('compact dashboard state includes price-rung orders, phase and exit state',
   t.after(() => new Promise(resolve => server.close(resolve)));
   const response = await fetch(`http://127.0.0.1:${server.address().port}/api/dashboard-state`);
   const state = await response.json();
-  assert.equal(state.currentWindow.phase, 'LADDER_ACTIVE');
-  assert.equal(state.currentWindow.restingOrders[0].triggerPrice, 0.5);
-  assert.equal(state.currentWindow.restingOrders[0].limitPrice, 0.4);
+  assert.equal(state.currentWindow.phase, 'POSITIONS_OPEN');
+  assert.equal(state.currentWindow.marketOrders[0].signalSide, 'UP');
+  assert.equal(state.currentWindow.marketOrders[0].side, 'DOWN');
+  assert.equal(state.currentWindow.marketOrders[0].triggerPrice, 0.5);
+  assert.equal(state.currentWindow.marketOrders[0].averageFillPrice, 0.3);
   assert.equal(state.currentWindow.crossedAboveNinety, true);
   assert.equal(state.accounts['5m'].reservedCash, 40);
   assert.equal(state.accounts['5m'].positions[0].rungId, 'R1');
@@ -247,8 +250,8 @@ test('root and paired routes serve the price-rung ladder dashboard', async t => 
   const paired = await (await fetch(`${base}/paired`)).text();
   assert.equal(response.status, 200);
   assert.equal(html, paired);
-  assert.match(html, /BTC 5-minute price-rung bot/i);
-  assert.match(html, /Current-window orders/i);
+  assert.match(html, /BTC 5-minute opposite-rung bot/i);
+  assert.match(html, /Current-window market buys/i);
   assert.match(html, /id="floatingPnl"/);
   assert.match(html, /id="tradeCount"/);
   assert.doesNotMatch(html, /<details[^>]*>\s*<summary>Current window rungs/i);
@@ -286,21 +289,25 @@ test('dashboard renders active and filled rungs, closed trades, and floating P&L
     accounts: { '5m': {
       settledBalance: 5020, equity: 5018, realizedPnl: 20, unrealizedPnl: -2,
       wins: 1, losses: 0, activeOrders: 1, reservedCash: 40,
-      positions: [{ side: 'UP', rungId: 'R5', shares: 100, entryPrice: 0.8,
+      positions: [{ side: 'DOWN', signalSide: 'UP', triggerPrice: 0.9,
+        rungId: 'R5', shares: 100, entryPrice: 0.8,
         status: 'OPEN', mark: { bid: 0.78 }, unrealizedPnl: -2 }],
-      history: [{ side: 'UP', rungId: 'R5', shares: 100, initialShares: 100,
+      history: [{ side: 'DOWN', signalSide: 'UP', triggerPrice: 0.9,
+        rungId: 'R5', shares: 100, initialShares: 100,
         status: 'RESOLVED', entryPrice: 0.8, exitPrice: 1, pnl: 20, closedAt: Date.now() }],
       totalClosed: 1, equityCurve: [],
     } },
     currentWindow: {
       title: 'BTC Up or Down', start: Date.now(), secondsElapsed: 90, secondsRemaining: 210,
-      phase: 'LADDER_ACTIVE', crossedAboveNinety: false, exitTriggered: false,
+      phase: 'POSITIONS_OPEN', crossedAboveNinety: false, exitTriggered: false,
       quotes: { UP: { bestAsk: 0.8, bestBid: 0.78 }, DOWN: { bestAsk: 0.4, bestBid: 0.39 } },
-      restingOrders: [
-        { side: 'DOWN', rungId: 'R1', limitPrice: 0.4, triggerPrice: 0.5, requestedShares: 100,
-          filledShares: 0, status: 'OPEN', averageFillPrice: null },
-        { side: 'UP', rungId: 'R5', limitPrice: 0.8, triggerPrice: 0.9, requestedShares: 100,
-          filledShares: 100, status: 'FILLED', averageFillPrice: 0.8 },
+      marketOrders: [
+        { side: 'DOWN', signalSide: 'UP', rungId: 'R1', type: 'MARKET', triggerPrice: 0.5,
+          triggerSidePrice: 0.5, requestedShares: 100, filledShares: 40,
+          status: 'PARTIALLY_FILLED', averageFillPrice: 0.4, fees: 0.4 },
+        { side: 'UP', signalSide: 'DOWN', rungId: 'R5', type: 'MARKET', triggerPrice: 0.9,
+          triggerSidePrice: 0.9, requestedShares: 100, filledShares: 100,
+          status: 'FILLED', averageFillPrice: 0.8, fees: 0.8 },
       ],
     },
     events: [],
@@ -317,10 +324,12 @@ test('dashboard renders active and filled rungs, closed trades, and floating P&L
   };
   vm.runInNewContext(script, context);
   await new Promise(resolve => setTimeout(resolve, 0));
-  assert.match(elements.get('rungs').innerHTML, /open/);
+  assert.match(elements.get('rungs').innerHTML, /buy DOWN · MARKET/);
+  assert.match(elements.get('rungs').innerHTML, /partially filled/);
   assert.match(elements.get('rungs').innerHTML, /filled/);
-  assert.match(elements.get('rungs').innerHTML, /fill \$0\.800/);
+  assert.match(elements.get('rungs').innerHTML, /avg \$0\.800/);
   assert.match(elements.get('positions').innerHTML, /\$-2\.00/);
+  assert.match(elements.get('positions').innerHTML, /Signal UP ≥ \$0\.900/);
   assert.equal(elements.get('floatingPnl').textContent, '$-2.00');
   assert.match(elements.get('history').innerHTML, /RESOLVED/);
   assert.match(elements.get('history').innerHTML, /\$20\.00/);

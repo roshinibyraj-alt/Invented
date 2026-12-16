@@ -3,7 +3,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const PriceRungLadderBot = require('../price-rung-ladder-bot');
-const HfSampleSwingBot = require('../hf-sample-swing-bot');
 const { restoreOrResetLedger } = require('../index');
 
 const START = 1_800_000_000_000;
@@ -37,69 +36,115 @@ function makeBot() {
   return { bot, market, setNow, setQuote, get now() { return now; } };
 }
 
-test('waits one minute, then places each qualifying rung once for both sides', () => {
+test('waits one minute, then a reached side rung buys 100 opposite shares at market once', () => {
   const { bot, setNow, setQuote, now: startNow } = makeBot();
   setNow(59);
-  setQuote('UP', 0.95, 0.94);
-  setQuote('DOWN', 0.75, 0.74);
+  setQuote('UP', 0.70, 0.69);
+  setQuote('DOWN', 0.31, 0.30);
   bot.consider('5m', startNow + 59_000);
   assert.equal(bot.stateFor(START).orders.length, 0);
 
   setNow(60);
-  setQuote('UP', 0.95, 0.94);
-  setQuote('DOWN', 0.75, 0.74);
+  setQuote('UP', 0.70, 0.69);
+  setQuote('DOWN', 0.31, 0.30);
   bot.consider('5m', startNow + 60_000);
   const state = bot.stateFor(START);
-  assert.equal(state.orders.filter((order) => order.side === 'UP').length, 5);
-  assert.equal(state.orders.filter((order) => order.side === 'DOWN').length, 3);
-  assert.deepEqual(
-    state.orders.filter((order) => order.side === 'UP').map((order) => order.limitPrice),
-    [0.4, 0.5, 0.6, 0.7, 0.8],
-  );
+  assert.equal(state.orders.length, 3);
+  assert.deepEqual(state.orders.map((order) => order.triggerPrice), [0.50, 0.60, 0.70]);
+  assert.ok(state.orders.every((order) => order.signalSide === 'UP' && order.side === 'DOWN'));
+  assert.ok(state.orders.every((order) => order.type === 'MARKET'
+    && order.timeInForce === 'IOC' && order.status === 'FILLED'));
+  assert.deepEqual(bot.accounts['5m'].positions.map((position) => position.side), ['DOWN', 'DOWN', 'DOWN']);
+  assert.ok(bot.accounts['5m'].positions.every((position) => position.entryPrice === 0.31));
+  assert.equal(bot.accounts['5m'].cash, 4907);
   bot.consider('5m', startNow + 60_000);
-  assert.equal(state.orders.length, 8, 'same price conditions do not duplicate rung orders');
-});
-
-test('confirms a resting buy one cent below its limit but records the exact rung price without fees', () => {
-  const { bot, setNow, setQuote } = makeBot();
-  setNow(60);
-  setQuote('UP', 0.95, 0.94);
-  setQuote('DOWN', 0.50, 0.49);
-  bot.consider('5m', START + 60_000);
+  assert.equal(state.orders.length, 3, 'same price conditions do not duplicate rung attempts');
 
   setNow(61);
-  setQuote('UP', 0.79, 0.78, START + 61_000, 100);
+  setQuote('UP', 0.70, 0.69, START + 61_000);
   setQuote('DOWN', 0.50, 0.49, START + 61_000);
   bot.consider('5m', START + 61_000);
-  const account = bot.accounts['5m'];
-  const position = account.positions.find((item) => item.rungId === 'R5');
-  const order = bot.stateFor(START).orders.find((item) => item.side === 'UP' && item.rungId === 'R5');
-  assert.ok(position);
-  assert.equal(position.initialShares, 100);
-  assert.equal(position.entryPrice, 0.8);
-  assert.equal(position.entryFees, 0);
-  assert.equal(account.cash, 4920);
-  assert.equal(order.status, 'FILLED');
-  assert.equal(order.averageFillPrice, 0.8);
-  assert.equal(order.fills[0].evidencePrice, 0.79);
+  const downSignal = state.orders.find((order) => order.signalSide === 'DOWN');
+  assert.equal(downSignal.rungId, 'R1');
+  assert.equal(downSignal.side, 'UP');
+  assert.equal(downSignal.averageFillPrice, 0.70);
+});
+
+test('applies every rung at or below a $0.90 trigger to an opposite-side market buy', () => {
+  const { bot, setNow, setQuote } = makeBot();
+  setNow(60);
+  setQuote('UP', 0.90, 0.89);
+  setQuote('DOWN', 0.10, 0.09);
+  bot.consider('5m', START + 60_000);
+
+  const orders = bot.stateFor(START).orders;
+  assert.equal(orders.length, 5);
+  assert.deepEqual(orders.map((order) => order.triggerPrice), [0.50, 0.60, 0.70, 0.80, 0.90]);
+  assert.ok(orders.every((order) => order.signalSide === 'UP' && order.side === 'DOWN'));
+  assert.ok(orders.every((order) => order.filledShares === 100 && order.averageFillPrice === 0.10));
+  assert.equal(bot.accounts['5m'].positions.reduce((sum, position) => sum + position.initialShares, 0), 500);
+});
+
+test('market buys sweep opposite asks, charge taker fees, and share visible depth across rungs', () => {
+  const { bot, setNow, setQuote } = makeBot();
+  const market = bot.records['5m'].market;
+  market.feesEnabled = true;
+  market.feeSchedule = { rate: 0.05, exponent: 1 };
+  setNow(60);
+  setQuote('UP', 0.70, 0.69);
+  setQuote('DOWN', 0.30, 0.29, START + 60_000, 40);
+  bot.records['5m'].quotes.DOWN.asks = [
+    { price: 0.30, size: 40 },
+    { price: 0.31, size: 1000 },
+  ];
+  bot.consider('5m', START + 60_000);
+
+  const orders = bot.stateFor(START).orders;
+  assert.equal(orders.length, 3);
+  assert.equal(orders[0].averageFillPrice, 0.306);
+  assert.equal(orders[0].fees, 1.0617);
+  assert.equal(orders[1].averageFillPrice, 0.31);
+  assert.equal(orders[1].fees, 1.0695);
+  assert.equal(orders[2].averageFillPrice, 0.31);
+  assert.equal(orders[2].fees, 1.0695);
+  assert.ok(Math.abs(bot.accounts['5m'].cash - 4904.1993) < 1e-8);
+  assert.ok(bot.accounts['5m'].positions.every((position) => position.entryFees > 0));
+});
+
+test('cancels an unfilled market-order remainder and does not reuse observed depth', () => {
+  const { bot, setNow, setQuote } = makeBot();
+  setNow(60);
+  setQuote('UP', 0.60, 0.59);
+  setQuote('DOWN', 0.30, 0.29, START + 60_000, 40);
+  bot.consider('5m', START + 60_000);
+  const orders = bot.stateFor(START).orders;
+  assert.equal(orders.length, 2);
+  assert.equal(orders[0].status, 'PARTIALLY_FILLED');
+  assert.equal(orders[0].filledShares, 40);
+  assert.equal(orders[0].remainingShares, 60);
+  assert.equal(orders[1].status, 'SKIPPED_NO_LIQUIDITY_OR_CASH');
+  bot.consider('5m', START + 60_000);
+  assert.equal(orders.length, 2);
+  assert.equal(bot.accounts['5m'].positions.reduce((sum, position) => sum + position.shares, 0), 40);
 });
 
 test('at 4:00 starts exit monitoring but waits below $0.50 before selling', () => {
   const { bot, setNow, setQuote } = makeBot();
   setNow(60);
-  setQuote('UP', 0.75, 0.74);
-  setQuote('DOWN', 0.50, 0.49);
+  setQuote('UP', 0.55, 0.54);
+  setQuote('DOWN', 0.31, 0.30);
   bot.consider('5m', START + 60_000);
 
   setNow(61);
-  setQuote('UP', 0.59, 0.58, START + 61_000, 100);
-  setQuote('DOWN', 0.50, 0.49, START + 61_000);
+  setQuote('UP', 0.40, 0.39, START + 61_000);
+  setQuote('DOWN', 0.31, 0.30, START + 61_000);
   bot.consider('5m', START + 61_000);
   assert.equal(bot.accounts['5m'].positions.length, 1);
+  assert.equal(bot.accounts['5m'].positions[0].side, 'DOWN');
 
   setNow(240);
-  setQuote('UP', 0.85, 0.49, START + 240_000, 1000, 100);
-  setQuote('DOWN', 0.50, 0.49, START + 240_000);
+  setQuote('UP', 0.85, 0.84, START + 240_000);
+  setQuote('DOWN', 0.31, 0.49, START + 240_000, 1000, 100);
   bot.consider('5m', START + 240_000);
   const state = bot.stateFor(START);
   assert.equal(state.exitTriggered, true);
@@ -107,53 +152,53 @@ test('at 4:00 starts exit monitoring but waits below $0.50 before selling', () =
   assert.equal(bot.accounts['5m'].positions.length, 1);
   assert.equal(bot.accounts['5m'].history.length, 0);
   assert.equal(state.status, 'WAITING_FOR_EXIT_PRICE_BAND');
-  assert.ok(state.orders.filter((order) => order.status === 'CANCELLED_AT_4_MINUTES').length > 0);
 
   setNow(241);
-  setQuote('UP', 0.85, 0.50, START + 241_000, 1000, 100);
-  setQuote('DOWN', 0.50, 0.49, START + 241_000);
+  setQuote('UP', 0.85, 0.84, START + 241_000);
+  setQuote('DOWN', 0.31, 0.50, START + 241_000, 1000, 100);
   bot.consider('5m', START + 241_000);
   assert.equal(bot.accounts['5m'].positions.length, 0);
   assert.equal(bot.accounts['5m'].history.length, 1);
   assert.equal(bot.accounts['5m'].history[0].status, 'SOLD');
   assert.equal(bot.accounts['5m'].history[0].exitPrice, 0.5);
-  assert.equal(bot.accounts['5m'].history[0].pnl, -10);
+  assert.equal(bot.accounts['5m'].history[0].pnl, 19);
 });
 
 test('after a $0.90 crossing, waits below $0.50 and sells at the inclusive $0.90 boundary', () => {
   const { bot, setNow, setQuote } = makeBot();
   setNow(60);
-  setQuote('UP', 0.95, 0.94);
-  setQuote('DOWN', 0.50, 0.49);
+  setQuote('UP', 0.70, 0.69);
+  setQuote('DOWN', 0.31, 0.30);
   bot.consider('5m', START + 60_000);
   setNow(61);
-  setQuote('UP', 0.79, 0.78, START + 61_000, 100);
-  setQuote('DOWN', 0.50, 0.49, START + 61_000);
+  setQuote('UP', 0.75, 0.74, START + 61_000);
+  setQuote('DOWN', 0.31, 0.30, START + 61_000);
   bot.consider('5m', START + 61_000);
-  assert.equal(bot.accounts['5m'].positions.length, 1);
+  assert.equal(bot.accounts['5m'].positions.length, 3);
 
   setNow(240);
-  setQuote('UP', 0.95, 0.94, START + 240_000, 1000, 100);
-  setQuote('DOWN', 0.50, 0.49, START + 240_000);
+  setQuote('UP', 0.95, 0.94, START + 240_000);
+  setQuote('DOWN', 0.31, 0.30, START + 240_000);
   bot.consider('5m', START + 240_000);
   assert.equal(bot.stateFor(START).crossedAboveNinety, true);
   assert.equal(bot.stateFor(START).exitTriggered, false);
-  assert.equal(bot.accounts['5m'].positions.length, 1);
+  assert.equal(bot.accounts['5m'].positions.length, 3);
 
   setNow(270);
-  setQuote('UP', 0.50, 0.49, START + 270_000, 1000, 100);
-  setQuote('DOWN', 0.50, 0.49, START + 270_000);
+  setQuote('UP', 0.50, 0.49, START + 270_000);
+  setQuote('DOWN', 0.31, 0.49, START + 270_000);
   bot.consider('5m', START + 270_000);
   assert.equal(bot.stateFor(START).exitTriggered, false);
-  assert.equal(bot.accounts['5m'].positions.length, 1);
+  assert.equal(bot.accounts['5m'].positions.length, 3);
   assert.equal(bot.stateFor(START).status, 'WAITING_FOR_EXIT_PRICE_BAND');
 
   setNow(271);
-  setQuote('UP', 0.91, 0.90, START + 271_000, 1000, 100);
-  setQuote('DOWN', 0.50, 0.49, START + 271_000);
+  setQuote('UP', 0.91, 0.90, START + 271_000);
+  setQuote('DOWN', 0.31, 0.90, START + 271_000, 1000, 1000);
   bot.consider('5m', START + 271_000);
   assert.equal(bot.stateFor(START).exitTriggered, true);
   assert.equal(bot.accounts['5m'].positions.length, 0);
+  assert.equal(bot.accounts['5m'].history.length, 3);
   assert.equal(bot.accounts['5m'].history[0].exitPrice, 0.9);
   assert.match(bot.accounts['5m'].history[0].exitReason, /\$0\.50–\$0\.90/);
 });
@@ -166,7 +211,7 @@ test('reset archives the current model ledger, starts clean at $5,000 and restor
     async save(ledger) { saved = structuredClone(ledger); },
   };
   const oldLedger = {
-    strategyId: HfSampleSwingBot.STRATEGY.id,
+    strategyId: 'invented-btc5m-price-rung-ladder-v1',
     accounts: { '5m': { initialCapital: 5000, cash: 4200, positions: [], history: [{ id: 'old-trade' }], equityCurve: [] } },
   };
   const bot = new PriceRungLadderBot({ ledgerStore: store, now: () => START });
@@ -184,7 +229,7 @@ test('reset archives the current model ledger, starts clean at $5,000 and restor
 
   const paperTestLedger = {
     strategyId: PriceRungLadderBot.STRATEGY.id,
-    historyResetRequestId: 'invented-btc5m-price-rung-ladder-reset-20261216-v2',
+    historyResetRequestId: 'invented-btc5m-price-rung-ladder-reset-20261216-v3',
     accounts: {
       '5m': {
         initialCapital: 5000,

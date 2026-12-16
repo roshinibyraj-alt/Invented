@@ -83,7 +83,8 @@ function compactDashboardState(state) {
       'activeOrders',
     ]),
     positions: (sourceAccount.positions || []).map(position => pick(position, [
-      'id', 'side', 'rungId', 'orderId', 'shares', 'initialShares', 'entryPrice', 'cost',
+      'id', 'side', 'signalSide', 'triggerPrice', 'rungId', 'orderId',
+      'shares', 'initialShares', 'entryPrice', 'cost',
       'entryFees', 'exitFees', 'unrealizedPnl', 'mark',
       'status', 'windowStart', 'exitPrice', 'exitReason',
       'signalMinute', 'signalStage', 'signalSide', 'isRecovery', 'recoveryTargetProfit', 'entryReason',
@@ -91,7 +92,8 @@ function compactDashboardState(state) {
       'modelTargetReached', 'modelTargetReachedAt', 'signalReason',
     ])),
     history: (sourceAccount.history || []).slice(0, 12).map(trade => pick(trade, [
-      'id', 'side', 'rungId', 'status', 'pnl', 'initialShares', 'shares',
+      'id', 'side', 'signalSide', 'triggerPrice', 'rungId', 'status',
+      'pnl', 'initialShares', 'shares',
       'entryPrice', 'exitPrice', 'winner', 'closedAt', 'exitReason', 'signalMinute', 'signalStage', 'isRecovery',
       'signalProbability', 'signalThreshold', 'signalTriggerMidpoint', 'targetLevel',
       'modelTargetReached', 'modelTargetReachedAt', 'settlementWinner',
@@ -117,9 +119,25 @@ function compactDashboardState(state) {
       lastTrade: pick(quote.lastTrade, ['price', 'at']),
     };
   }
-  const compactOrders = (sourceWindow.orders || []).map(order => pick(order, [
-    'id', 'type', 'side', 'rungId', 'status', 'requestedShares', 'filledShares',
-    'remainingShares', 'limitPrice', 'averageFillPrice', 'fees', 'reason',
+  const compactOrders = (sourceWindow.marketOrders || sourceWindow.orders || sourceWindow.restingOrders || [])
+    .map(order => pick(order, [
+    'id', 'type', 'timeInForce', 'side', 'signalSide', 'rungId', 'triggerPrice',
+    'triggerSidePrice', 'marketPrice', 'status', 'requestedShares', 'filledShares',
+    'remainingShares', 'limitPrice', 'averageFillPrice', 'fees', 'reservedCash',
+    'placedAt', 'completedAt', 'filledAt', 'cancelledAt', 'cancelReason',
+    'fills', 'reason',
+  ]));
+  const compactRestingOrders = (sourceWindow.restingOrders || []).map(order => pick(order, [
+    'id', 'type', 'side', 'signalSide', 'minute', 'stageId', 'rungId',
+    'triggerPrice', 'status', 'requestedShares', 'filledShares',
+    'remainingShares', 'limitPrice', 'averageFillPrice', 'fees',
+    'reservedCash', 'placedAt', 'filledAt', 'cancelledAt',
+    'cancelReason', 'reason', 'fills',
+  ]));
+  const compactActiveOrders = (sourceWindow.activeOrders || []).map(order => pick(order, [
+    'id', 'side', 'signalSide', 'minute', 'status', 'requestedShares',
+    'filledShares', 'remainingShares', 'limitPrice', 'averageFillPrice',
+    'reservedCash',
   ]));
 
   return {
@@ -177,18 +195,10 @@ function compactDashboardState(state) {
       nextEntry: sourceWindow.nextEntry,
       nextStage: sourceWindow.nextStage,
       reservedCash: sourceWindow.reservedCash,
-      restingOrders: (sourceWindow.restingOrders || []).map(order => pick(order, [
-        'id', 'type', 'side', 'signalSide', 'minute', 'stageId', 'rungId',
-        'triggerPrice', 'status', 'requestedShares', 'filledShares',
-        'remainingShares', 'limitPrice', 'averageFillPrice', 'fees',
-        'reservedCash', 'placedAt', 'filledAt', 'cancelledAt',
-        'cancelReason', 'reason', 'fills',
-      ])),
-      activeOrders: (sourceWindow.activeOrders || []).map(order => pick(order, [
-        'id', 'side', 'signalSide', 'minute', 'status', 'requestedShares',
-        'filledShares', 'remainingShares', 'limitPrice', 'averageFillPrice',
-        'reservedCash',
-      ])),
+      marketOrders: compactOrders,
+      orders: compactOrders,
+      restingOrders: compactRestingOrders,
+      activeOrders: compactActiveOrders,
       entryStatus: sourceWindow.entryStatus,
       status: sourceWindow.status,
       phase: sourceWindow.phase,
@@ -200,7 +210,6 @@ function compactDashboardState(state) {
       decision: sourceWindow.decision,
       buzzer: compactBuzzer,
       quotes: compactQuotes,
-      orders: compactOrders,
     },
     events: (state.events || []).slice(0, 8).map(event => pick(event, ['at', 'message', 'type'])),
     persistence: pick(state.persistence, ['enabled', 'lastSavedAt', 'error']),

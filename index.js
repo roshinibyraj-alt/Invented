@@ -25,9 +25,11 @@ async function restoreOrResetLedger(bot, savedLedger, strategyId) {
       await bot.flushLedger();
       return 'restored';
     }
+    const previousStrategyIds = PriceRungLadderBot.PREVIOUS_STRATEGY_IDS
+      || [PriceRungLadderBot.PREVIOUS_STRATEGY_ID];
     if (savedLedger && ![
       strategyId,
-      PriceRungLadderBot.PREVIOUS_STRATEGY_ID,
+      ...previousStrategyIds,
       BtcDirectMoveBot.STRATEGY.id,
     ].includes(savedStrategyId)) {
       throw new Error(`Cannot replace the unexpected paper ledger (${savedStrategyId || 'unknown strategy'}); the ledger was left untouched.`);
@@ -360,7 +362,7 @@ async function main() {
   bot.start();
   const server = startServer(bot, process.env.PORT || 3000);
 
-  console.log('MODE: PAPER ONLY -- Independently place five 100-share resting price-rung orders for UP and DOWN after 1:00. At 4:00 cancel unfilled orders, exit if neither side crossed above $0.90, otherwise monitor held-side bids through the final minute. No wallet signing or live orders are enabled.');
+  console.log('MODE: PAPER ONLY -- After 1:00, each UP/DOWN price rung at $0.50/$0.60/$0.70/$0.80/$0.90 immediately market-buys 100 shares of the opposite side. Stop entries at 4:00; preserve final-minute exit and resolution rules. No wallet signing or live orders are enabled.');
 
   let stopping = false;
   const shutdown = async () => {

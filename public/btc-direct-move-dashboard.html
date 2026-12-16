@@ -37,7 +37,7 @@
 <body>
 <main>
   <header class="top">
-    <div><h1>BTC 5-minute price-rung bot</h1><div class="sub" id="strategyName">Two-sided paper limit ladder</div></div>
+    <div><h1>BTC 5-minute opposite-rung bot</h1><div class="sub" id="strategyName">Paper market buys on the opposite side</div></div>
     <div id="status" class="badge warn">CONNECTING</div>
   </header>
 
@@ -59,13 +59,13 @@
     <div class="filters">
       <div class="filter"><span>Window phase</span><b id="phase">—</b></div>
       <div class="filter"><span>$0.90 crossed before 4:00</span><b id="highGate">—</b></div>
-      <div class="filter"><span>Open resting orders</span><b id="activeOrderCount">0</b></div>
-      <div class="filter"><span>Reserved cash</span><b id="reservedCash">—</b></div>
+      <div class="filter"><span>Market attempts this window</span><b id="activeOrderCount">0</b></div>
+      <div class="filter"><span>Available cash</span><b id="reservedCash">—</b></div>
     </div>
     <div class="subtle" id="exitStatus" style="margin-top:9px">No exit triggered.</div>
     <div style="margin-top:12px">
-      <div class="head"><h3>Current-window orders</h3><span id="orderSummary" class="badge">0 open · 0 filled</span></div>
-      <div id="rungs" class="list"><div class="empty">No rung orders placed yet</div></div>
+      <div class="head"><h3>Current-window market buys</h3><span id="orderSummary" class="badge">0 attempts</span></div>
+      <div id="rungs" class="list"><div class="empty">No rung trigger yet</div></div>
     </div>
   </section>
 
@@ -90,9 +90,9 @@
   <div class="cols">
     <section class="card"><details><summary>Strategy rules and activity</summary>
       <div class="list" style="margin-top:10px">
-        <div class="row"><div class="rowMain"><b>Entry</b><small>Wait 1:00. When either best ask is strictly above $0.50/$0.60/$0.70/$0.80/$0.90, place one 100-share resting buy at $0.40/$0.50/$0.60/$0.70/$0.80 respectively.</small></div></div>
-        <div class="row"><div class="rowMain"><b>Fill</b><small>Confirm a buy when a fresh best ask reaches at least $0.01 below its limit. Use visible asks to confirm shares, but record fills exactly at the posted rung price; no resting-buy fee is modeled.</small></div></div>
-        <div class="row"><div class="rowMain"><b>At 4:00</b><small>Stop placing buys and cancel unfilled orders. Monitor exits, but sell only when each held-side best bid is between $0.50 and $0.90.</small></div></div>
+        <div class="row"><div class="rowMain"><b>Entry</b><small>Wait 1:00. At each $0.50/$0.60/$0.70/$0.80/$0.90 rung, when one side's best ask reaches or exceeds the rung, immediately buy 100 shares on the opposite side at market. Each trigger-side rung can fire once per window.</small></div></div>
+        <div class="row"><div class="rowMain"><b>Market fill</b><small>Sweep visible asks on the opposite token and record the actual fill prices. Apply the current taker-fee schedule; cancel any unfilled market-order remainder immediately.</small></div></div>
+        <div class="row"><div class="rowMain"><b>At 4:00</b><small>Stop new entries. Monitor exits, but sell only when each held-side best bid is between $0.50 and $0.90.</small></div></div>
         <div class="row"><div class="rowMain"><b>Final minute</b><small>If a held-side best bid is below $0.50, keep the position and wait for it to recover into the $0.50–$0.90 range. Prices above $0.90 remain open.</small></div></div>
         <div class="row"><div class="rowMain"><b>Safety</b><small>Paper-only. No wallet signing or live orders are enabled. Actual book depth and queue position can differ from this simulation.</small></div></div>
         <div id="events" class="list"><div class="empty">No activity yet</div></div>
@@ -119,8 +119,8 @@
   }
   function render(s){
     const a=s.accounts?.['5m']||{},w=s.currentWindow||{};
-    const orders=w.restingOrders||[];
-    $('strategyName').textContent=s.strategy?.name||'Two-sided paper limit ladder';
+    const orders=w.marketOrders||[];
+    $('strategyName').textContent=s.strategy?.name||'Opposite-side market rung ladder';
     $('status').textContent=s.status||'UNKNOWN';$('status').className='badge '+(s.status==='RUNNING'?'good':'warn');
     $('balance').textContent=money(a.settledBalance);$('realized').textContent=money(a.realizedPnl);
     $('realized').className=(n(a.realizedPnl)||0)>=0?'green':'red';$('equityTop').textContent=money(a.equity);
@@ -136,12 +136,12 @@
     $('decision').textContent=d.reason||w.status||'Waiting for market data.';
     $('phase').textContent=String(w.phase||w.status||'—').replaceAll('_',' ');
     $('highGate').textContent=w.crossedAboveNinety?'YES':'NO';
-    $('activeOrderCount').textContent=String(a.activeOrders||0);
-    const openOrders=orders.filter(o=>['OPEN','PARTIALLY_FILLED'].includes(o.status)).length;
+    $('activeOrderCount').textContent=String(orders.length);
     const filledOrders=orders.filter(o=>o.status==='FILLED').length;
     const partialOrders=orders.filter(o=>o.status==='PARTIALLY_FILLED').length;
-    $('orderSummary').textContent=`${openOrders} open · ${filledOrders} filled${partialOrders?` · ${partialOrders} partial`:''}`;
-    $('reservedCash').textContent=money(a.reservedCash||0);
+    const skippedOrders=orders.filter(o=>o.status==='SKIPPED_NO_LIQUIDITY_OR_CASH').length;
+    $('orderSummary').textContent=`${filledOrders} filled${partialOrders?` · ${partialOrders} partial`:''}${skippedOrders?` · ${skippedOrders} skipped`:''}`;
+    $('reservedCash').textContent=money(a.availableCash);
     $('exitStatus').textContent=w.exitTriggered
       ? `Exit active: ${w.exitReason||'selling within the $0.50–$0.90 bid range'}`
       : w.phase==='WAITING_FOR_EXIT_PRICE_BAND'
@@ -150,14 +150,14 @@
     $('rungs').innerHTML=orders.length?orders.map(o=>{
       const fillCount=Number(o.filledShares||0).toFixed(2);
       const status=String(o.status||'').replaceAll('_',' ').toLowerCase();
-      const fillPrice=n(o.averageFillPrice)==null?'':` · fill ${price(o.averageFillPrice)}`;
-      return `<div class="row"><div class="rowMain"><b>${esc(o.side)} · ${esc(o.rungId)} · limit ${price(o.limitPrice)}</b><small>Trigger ${price(o.triggerPrice)} · ${fillCount}/${Number(o.requestedShares||100).toFixed(0)} shares${fillPrice} · ${esc(status)}</small></div><span class="badge">${esc(status)}</span></div>`;
-    }).join(''):'<div class="empty">No rung orders placed yet</div>';
+      const fillPrice=n(o.averageFillPrice)==null?'no fill':`avg ${price(o.averageFillPrice)}`;
+      return `<div class="row"><div class="rowMain"><b>Signal ${esc(o.signalSide)} ${price(o.triggerSidePrice)} ≥ ${price(o.triggerPrice)} → buy ${esc(o.side)} · MARKET</b><small>${fillCount}/${Number(o.requestedShares||100).toFixed(0)} shares · ${fillPrice} · fees ${money(o.fees)} · ${esc(status)}</small></div><span class="badge">${esc(status)}</span></div>`;
+    }).join(''):'<div class="empty">No rung trigger yet</div>';
     $('openCount').textContent=String(a.positions?.length||0);
-    $('positions').innerHTML=(a.positions||[]).length?(a.positions||[]).map(p=>{const pnl=n(p.unrealizedPnl);return `<div class="row"><div class="rowMain"><b>${esc(p.side)} · ${esc(p.rungId||'—')} · ${Number(p.shares||0).toFixed(2)} shares</b><small>Entry ${price(p.entryPrice)} · ${esc(p.status||'OPEN')} · ${p.exitReason?esc(p.exitReason):'Current bid '+price(p.mark?.bid)}</small></div><span class="${pnl==null?'amber':pnl>=0?'green':'red'}">${pnl==null?'Unpriced':money(pnl)}</span></div>`}).join(''):'<div class="empty">No open positions</div>';
+    $('positions').innerHTML=(a.positions||[]).length?(a.positions||[]).map(p=>{const pnl=n(p.unrealizedPnl);return `<div class="row"><div class="rowMain"><b>${esc(p.side)} · ${esc(p.rungId||'—')} · ${Number(p.shares||0).toFixed(2)} shares</b><small>Signal ${esc(p.signalSide||'—')} ≥ ${price(p.triggerPrice)} · Entry ${price(p.entryPrice)} · ${esc(p.status||'OPEN')} · ${p.exitReason?esc(p.exitReason):'Current bid '+price(p.mark?.bid)}</small></div><span class="${pnl==null?'amber':pnl>=0?'green':'red'}">${pnl==null?'Unpriced':money(pnl)}</span></div>`}).join(''):'<div class="empty">No open positions</div>';
     $('equity').textContent=money(a.equity);draw(a.equityCurve);
     $('tradeCount').textContent=`${a.totalClosed||0} closed`;
-    $('history').innerHTML=(a.history||[]).length?(a.history||[]).slice(0,5).map(p=>`<div class="row"><div class="rowMain"><b>${esc(p.side)} · ${esc(p.rungId||'—')} · ${Number(p.initialShares||p.shares||0).toFixed(2)} shares · ${esc(p.status||'CLOSED')}</b><small>${when(p.closedAt)} · Entry ${price(p.entryPrice)} · Exit ${price(p.exitPrice)}${p.winner?' · '+esc(p.winner)+' settled':''}</small></div><span class="${(n(p.pnl)||0)>=0?'green':'red'}">${money(p.pnl)}</span></div>`).join(''):'<div class="empty">No closed trades yet</div>';
+    $('history').innerHTML=(a.history||[]).length?(a.history||[]).slice(0,5).map(p=>`<div class="row"><div class="rowMain"><b>${esc(p.side)} · ${esc(p.rungId||'—')} · ${Number(p.initialShares||p.shares||0).toFixed(2)} shares · ${esc(p.status||'CLOSED')}</b><small>Signal ${esc(p.signalSide||'—')} ≥ ${price(p.triggerPrice)} · ${when(p.closedAt)} · Entry ${price(p.entryPrice)} · Exit ${price(p.exitPrice)}${p.winner?' · '+esc(p.winner)+' settled':''}</small></div><span class="${(n(p.pnl)||0)>=0?'green':'red'}">${money(p.pnl)}</span></div>`).join(''):'<div class="empty">No closed trades yet</div>';
     $('events').innerHTML=(s.events||[]).slice(0,6).map(e=>`<div class="row"><div class="rowMain"><small>${when(e.at)} · ${esc(e.message)}</small></div></div>`).join('')||'<div class="empty">No activity yet</div>';
   }
   async function refresh(){

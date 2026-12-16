@@ -4,48 +4,46 @@ const HfSampleSwingBot = require('./hf-sample-swing-bot');
 const { CalibratedBot } = require('./calibrated-bot');
 
 const STARTING_CAPITAL = 5000;
-const RESET_REQUEST_ID = 'invented-btc5m-price-rung-ladder-reset-20261216-v3';
+const RESET_REQUEST_ID = 'invented-btc5m-price-rung-ladder-reset-20261216-v4';
 const SIDES = Object.freeze(['UP', 'DOWN']);
 const ENTRY_START_SECONDS = 60;
 const ENTRY_CUTOFF_SECONDS = 240;
 const WINDOW_SECONDS = 300;
 const SHARES_PER_RUNG = 100;
-const FILL_TICK = 0.01;
 const EXIT_BID_FLOOR = 0.50;
 const EXIT_BID = 0.90;
 const RUNGS = Object.freeze([
-  { trigger: 0.50, limit: 0.40 },
-  { trigger: 0.60, limit: 0.50 },
-  { trigger: 0.70, limit: 0.60 },
-  { trigger: 0.80, limit: 0.70 },
-  { trigger: 0.90, limit: 0.80 },
+  { trigger: 0.50 },
+  { trigger: 0.60 },
+  { trigger: 0.70 },
+  { trigger: 0.80 },
+  { trigger: 0.90 },
 ]);
 
 const STRATEGY = Object.freeze({
-  id: 'invented-btc5m-price-rung-ladder-v1',
-  name: 'BTC 5m · two-sided price-rung ladder',
+  id: 'invented-btc5m-opposite-market-rung-ladder-v2',
+  name: 'BTC 5m · opposite-side market rung ladder',
   mode: 'PAPER',
   liveTradingEnabled: false,
   timeframes: ['5m'],
   source: 'Polymarket CLOB best-ask and best-bid observations',
-  entryRule: 'After 1:00, each side independently places one 100-share resting limit buy at each rung whose best ask is strictly above its trigger: $0.50→$0.40, $0.60→$0.50, $0.70→$0.60, $0.80→$0.70, and $0.90→$0.80.',
-  sizing: '100 shares per rung, per side, per 5-minute market; available paper cash is reserved for open orders.',
-  execution: 'Paper resting buys are eligible when a fresh best ask reaches at least $0.01 below the rung limit; visible asks confirm available shares, which are recorded at the exact posted limit with no maker fee.',
-  exitRule: 'Stop placing entries and cancel unfilled rungs at 4:00. During the final minute, sell each position only when its best bid is between $0.50 and $0.90 inclusive; below $0.50, keep monitoring and wait for recovery into the range. Remaining shares settle at official resolution.',
+  entryRule: 'After 1:00, when either side best ask reaches or exceeds $0.50/$0.60/$0.70/$0.80/$0.90, immediately buy 100 shares of the opposite side at market. Each trigger-side rung can fire once per window.',
+  sizing: '100 shares per rung, per trigger side, per 5-minute market; market buys use available paper cash.',
+  execution: 'Paper market buys sweep fresh visible asks on the opposite token, record actual available ask prices and apply the market taker fee schedule. Any unfilled remainder is canceled immediately.',
+  exitRule: 'Stop new entries at 4:00. During the final minute, sell each position only when its best bid is between $0.50 and $0.90 inclusive; below $0.50, keep monitoring and wait for recovery into the range. Remaining shares settle at official resolution.',
   config: Object.freeze({
     entryStartSeconds: ENTRY_START_SECONDS,
     entryCutoffSeconds: ENTRY_CUTOFF_SECONDS,
     windowSeconds: WINDOW_SECONDS,
     sharesPerRung: SHARES_PER_RUNG,
-    fillBelowLimitBy: FILL_TICK,
     exitBestBidMin: EXIT_BID_FLOOR,
     exitBestBid: EXIT_BID,
-    priceReference: 'best ask for triggers and buy-fill confirmation; best bid for exits',
-    fees: 'zero on modeled resting buys; current market taker fee schedule on exits',
+    priceReference: 'best ask on trigger side; opposite-side visible asks for market buys; best bid for exits',
+    fees: 'current market taker fee schedule on market buys and exits',
     rungs: RUNGS,
     maxRungsPerSidePerWindow: RUNGS.length,
   }),
-  warning: 'Paper-only simulation. Resting-order fills are inferred from fresh visible asks and depth; queue position and unobserved trades are not available.',
+  warning: 'Paper-only simulation. Market buys sweep currently visible opposite-side asks; real execution may differ because of latency, changing depth, and market impact.',
 });
 
 function emptyAccount() {
@@ -77,7 +75,8 @@ function validLevel(level) {
 }
 
 function restingOrderActive(order) {
-  return order && ['OPEN', 'PARTIALLY_FILLED'].includes(order.status)
+  return order?.type === 'RESTING_LIMIT'
+    && ['OPEN', 'PARTIALLY_FILLED'].includes(order.status)
     && Number(order.remainingShares) > 1e-7;
 }
 
@@ -183,69 +182,149 @@ class PriceRungLadderBot extends HfSampleSwingBot {
 
   placeTriggeredOrders(state, market, record, now, elapsed) {
     if (elapsed < ENTRY_START_SECONDS || elapsed >= ENTRY_CUTOFF_SECONDS || state.exitTriggered) return;
-    const account = this.accounts['5m'];
-    for (const side of SIDES) {
-      const q = record.quotes?.[side];
-      if (!this.freshAskQuote(record, market, side, now)) {
-        state.sides[side].status = 'WAITING_FOR_FRESH_BOOK';
+    for (const signalSide of SIDES) {
+      const signalQuote = record.quotes?.[signalSide];
+      if (!this.freshAskQuote(record, market, signalSide, now)) {
+        state.sides[signalSide].status = 'WAITING_FOR_FRESH_BOOK';
         continue;
       }
-      const ask = Number(q.bestAsk);
-      state.sides[side].lastBestAsk = ask;
-      state.sides[side].lastBestBid = Number(q.bestBid);
-      state.sides[side].lastQuoteAt = q.updatedAt;
-      state.sides[side].status = 'MONITORING_PRICE_RUNGS';
+      const ask = Number(signalQuote.bestAsk);
+      state.sides[signalSide].lastBestAsk = ask;
+      state.sides[signalSide].lastBestBid = Number(signalQuote.bestBid);
+      state.sides[signalSide].lastQuoteAt = signalQuote.updatedAt;
+      state.sides[signalSide].status = 'MONITORING_PRICE_RUNGS';
       for (let index = 0; index < RUNGS.length; index += 1) {
         const rung = RUNGS[index];
         const rungId = `R${index + 1}`;
         const exists = state.orders.some((order) =>
-          order.side === side && order.rungId === rungId);
-        if (exists || !(ask > rung.trigger)) continue;
-        const reservedByOthers = this.reservedCash();
-        const available = Math.max(0, account.cash - reservedByOthers);
-        const reserveRequired = SHARES_PER_RUNG * rung.limit;
-        if (available + 1e-7 < reserveRequired) {
-          state.orders.push({
-            id: `plr-${market.start}-${side}-${rungId}`,
-            strategyId: STRATEGY.id,
-            side,
-            rungId,
-            triggerPrice: rung.trigger,
-            limitPrice: rung.limit,
-            requestedShares: SHARES_PER_RUNG,
-            filledShares: 0,
-            remainingShares: SHARES_PER_RUNG,
-            averageFillPrice: null,
-            fills: [],
-            status: 'SKIPPED_INSUFFICIENT_CASH',
-            placedAt: now,
-            reason: `Needed $${reserveRequired.toFixed(2)} collateral; only $${available.toFixed(2)} was free.`,
-          });
-          this.log(`${side} ${rungId} not placed because paper cash could not reserve $${reserveRequired.toFixed(2)}.`);
-          this.dirty = true;
+          order.signalSide === signalSide && order.rungId === rungId);
+        if (exists || ask + 1e-9 < rung.trigger) continue;
+        const buySide = signalSide === 'UP' ? 'DOWN' : 'UP';
+        if (!this.freshAskQuote(record, market, buySide, now)) {
+          state.sides[signalSide].status = 'WAITING_FOR_OPPOSITE_BOOK';
           continue;
         }
-        state.orders.push({
-          id: `plr-${market.start}-${side}-${rungId}`,
-          strategyId: STRATEGY.id,
-          side,
-          rungId,
-          triggerPrice: rung.trigger,
-          limitPrice: rung.limit,
-          requestedShares: SHARES_PER_RUNG,
-          filledShares: 0,
-          remainingShares: SHARES_PER_RUNG,
-          averageFillPrice: null,
-          fills: [],
-          status: 'OPEN',
-          placedAt: now,
-          reason: `Best ask $${ask.toFixed(3)} exceeded the $${rung.trigger.toFixed(2)} trigger.`,
-        });
-        state.sides[side].ordersPlaced += 1;
-        this.log(`${side} ${rungId}: placed a paper resting buy for 100 shares at $${rung.limit.toFixed(2)} after the ask exceeded $${rung.trigger.toFixed(2)}.`);
-        this.dirty = true;
+        this.executeMarketBuy(state, market, record, signalSide, buySide, rung, rungId, now);
       }
     }
+  }
+
+  executeMarketBuy(state, market, record, signalSide, buySide, rung, rungId, now) {
+    const account = this.accounts['5m'];
+    const quote = record.quotes?.[buySide];
+    const order = {
+      id: `pm-${market.start}-${signalSide}-${rungId}`,
+      type: 'MARKET',
+      timeInForce: 'IOC',
+      strategyId: STRATEGY.id,
+      side: buySide,
+      signalSide,
+      rungId,
+      triggerPrice: rung.trigger,
+      triggerSidePrice: Number(record.quotes[signalSide].bestAsk),
+      marketPrice: Number(quote?.bestAsk),
+      requestedShares: SHARES_PER_RUNG,
+      filledShares: 0,
+      remainingShares: SHARES_PER_RUNG,
+      averageFillPrice: null,
+      fees: 0,
+      fills: [],
+      status: 'SKIPPED_NO_LIQUIDITY_OR_CASH',
+      placedAt: now,
+      reason: '',
+    };
+    state.orders.push(order);
+    state.sides[signalSide].ordersPlaced += 1;
+
+    const levels = Array.isArray(quote?.asks)
+      ? this.depthPool(state, buySide, 'asks', quote.asks).sort((a, b) => a.price - b.price)
+      : [];
+    const fee = this.takerFeeRate(market);
+    let position = null;
+    for (const level of levels) {
+      if (order.remainingShares <= 1e-7 || level.available <= 1e-7) continue;
+      const price = Number(level.price);
+      const feePerShare = fee.rate * Math.pow(price * (1 - price), fee.exponent);
+      const affordableShares = Math.max(0, account.cash) / (price + feePerShare);
+      const shares = Math.min(order.remainingShares, Number(level.available), affordableShares);
+      if (shares <= 1e-7) continue;
+
+      const cost = shares * price;
+      const feeAmount = Number((shares * feePerShare).toFixed(5));
+      if (cost + feeAmount > account.cash + 1e-7) continue;
+      level.available -= shares;
+      level.ledger.available = Math.max(0, level.ledger.available - shares);
+      account.cash -= cost + feeAmount;
+      order.filledShares += shares;
+      order.remainingShares = Math.max(0, order.requestedShares - order.filledShares);
+      order.fees += feeAmount;
+      order.fills.push({ price, shares, fee: feeAmount, at: now, liquidity: 'TAKER' });
+
+      if (!position) {
+        position = {
+          id: `plp-${market.start}-${signalSide}-${rungId}`,
+          strategyId: STRATEGY.id,
+          orderId: order.id,
+          rungId,
+          signalSide,
+          triggerPrice: rung.trigger,
+          timeframe: '5m',
+          marketId: market.id,
+          marketSlug: market.slug,
+          title: market.title,
+          tokenId: market.tokens[buySide],
+          side: buySide,
+          windowStart: Number(market.start),
+          windowEnd: Number(market.end),
+          initialShares: 0,
+          shares: 0,
+          entryPrice: 0,
+          cost: 0,
+          initialCost: 0,
+          fees: 0,
+          entryFees: 0,
+          exitFees: 0,
+          feeRate: fee.rate,
+          feeExponent: fee.exponent,
+          proceeds: 0,
+          payout: 0,
+          sales: [],
+          openedAt: now,
+          mark: null,
+          status: 'OPEN',
+          signalReason: `${signalSide} best ask reached $${rung.trigger.toFixed(2)}; immediately bought ${buySide} at market.`,
+        };
+        account.positions.unshift(position);
+      }
+      position.initialShares += shares;
+      position.shares += shares;
+      position.cost += cost;
+      position.initialCost = position.cost;
+      position.entryFees += feeAmount;
+      position.fees += feeAmount;
+      position.entryPrice = position.cost / position.initialShares;
+      position.lastFillAt = now;
+      position.mark = this.mark(position, quote, now);
+      this.dirty = true;
+    }
+
+    order.remainingShares = Math.max(0, order.requestedShares - order.filledShares);
+    order.completedAt = now;
+    order.averageFillPrice = order.filledShares > 0
+      ? order.fills.reduce((sum, fill) => sum + fill.price * fill.shares, 0) / order.filledShares
+      : null;
+    if (order.filledShares > 0) {
+      order.status = order.remainingShares > 1e-7 ? 'PARTIALLY_FILLED' : 'FILLED';
+      order.reason = order.status === 'FILLED'
+        ? `Bought ${buySide} by sweeping visible asks after ${signalSide} reached $${rung.trigger.toFixed(2)}.`
+        : `Bought ${order.filledShares.toFixed(2)} shares of ${buySide}; the unfilled IOC remainder was canceled.`;
+      position.status = order.status;
+      this.log(`${signalSide} ${rungId} triggered a ${buySide} market buy: ${order.filledShares.toFixed(2)} shares at $${order.averageFillPrice.toFixed(3)} average, $${order.fees.toFixed(5)} taker fees.`);
+    } else {
+      order.reason = 'The opposite-side market buy had no executable visible ask depth within available paper cash; no shares were bought.';
+      this.log(`${signalSide} ${rungId} reached $${rung.trigger.toFixed(2)}, but the opposite-side market buy had no executable depth or available cash.`);
+    }
+    this.dirty = true;
   }
 
   depthPool(state, side, bookSide, levels) {
@@ -270,106 +349,6 @@ class PriceRungLadderBot extends HfSampleSwingBot {
       previous.available = 0;
     }
     return pool;
-  }
-
-  fillEligibleOrders(state, market, record, now) {
-    const account = this.accounts['5m'];
-    const pending = state.orders
-      .filter(restingOrderActive)
-      .sort((a, b) => Number(b.limitPrice) - Number(a.limitPrice)
-        || Number(a.placedAt) - Number(b.placedAt));
-    for (const order of pending) {
-      const q = record.quotes?.[order.side];
-      if (!this.freshAskQuote(record, market, order.side, now)
-        || Number(q.bestAsk) > Number(order.limitPrice) - FILL_TICK + 1e-9) continue;
-      const levels = this.depthPool(state, order.side, 'asks', q.asks)
-        .filter((level) => level.price <= Number(order.limitPrice) - FILL_TICK + 1e-9)
-        .sort((a, b) => a.price - b.price);
-      let position = account.positions.find((candidate) =>
-        candidate.orderId === order.id && candidate.marketId === market.id);
-      for (const level of levels) {
-        if (order.remainingShares <= 1e-7) break;
-        const reservedByOthers = this.reservedCash() - order.remainingShares * order.limitPrice;
-        const spendableForOrder = Math.max(0, account.cash - Math.max(0, reservedByOthers));
-        const fillPrice = Number(order.limitPrice);
-        const shares = Math.min(
-          Number(order.remainingShares),
-          Number(level.available),
-          spendableForOrder / fillPrice,
-        );
-        if (shares <= 1e-7) continue;
-        const cost = shares * fillPrice;
-        level.available -= shares;
-        level.ledger.available = Math.max(0, level.ledger.available - shares);
-        account.cash -= cost;
-        order.filledShares += shares;
-        order.remainingShares = Math.max(0, order.requestedShares - order.filledShares);
-        order.fills.push({
-          price: fillPrice,
-          evidencePrice: level.price,
-          shares,
-          at: now,
-          liquidity: 'RESTING_LIMIT',
-        });
-        const priorShares = position?.initialShares || 0;
-        const priorCost = position?.cost || 0;
-        if (!position) {
-          position = {
-            id: `plp-${market.start}-${order.side}-${order.rungId}`,
-            strategyId: STRATEGY.id,
-            orderId: order.id,
-            rungId: order.rungId,
-            timeframe: '5m',
-            marketId: market.id,
-            marketSlug: market.slug,
-            title: market.title,
-            tokenId: market.tokens[order.side],
-            side: order.side,
-            windowStart: Number(market.start),
-            windowEnd: Number(market.end),
-            initialShares: 0,
-            shares: 0,
-            entryPrice: 0,
-            cost: 0,
-            initialCost: 0,
-            fees: 0,
-            entryFees: 0,
-            exitFees: 0,
-            feeRate: this.takerFeeRate(market).rate,
-            feeExponent: this.takerFeeRate(market).exponent,
-            proceeds: 0,
-            payout: 0,
-            sales: [],
-            openedAt: now,
-            mark: null,
-            status: 'OPEN',
-            signalReason: `Best ask reached $${(order.limitPrice - FILL_TICK).toFixed(2)} or lower for ${order.rungId}.`,
-          };
-          account.positions.unshift(position);
-        }
-        position.initialShares = priorShares + shares;
-        position.shares = Number(position.shares || 0) + shares;
-        position.cost = priorCost + cost;
-        position.initialCost = position.cost;
-        position.entryPrice = position.cost / position.initialShares;
-        position.lastFillAt = now;
-        position.mark = this.mark(position, q, now);
-        order.averageFillPrice = order.fills.reduce((sum, fill) =>
-          sum + fill.price * fill.shares, 0) / order.filledShares;
-        if (order.remainingShares <= 1e-7) {
-          order.remainingShares = 0;
-          order.status = 'FILLED';
-          order.filledAt = now;
-        } else {
-          order.status = 'PARTIALLY_FILLED';
-        }
-        order.positionId = position.id;
-        this.dirty = true;
-      }
-      if (order.filledShares > 0) {
-        this.log(`${order.side} ${order.rungId}: filled ${order.filledShares.toFixed(2)} of 100 shares at an average $${order.averageFillPrice.toFixed(3)}; resting-buy fees $0.`);
-      }
-    }
   }
 
   takerFeeRate(market) {
@@ -523,7 +502,7 @@ class PriceRungLadderBot extends HfSampleSwingBot {
       });
       if (!state.crossedAboveNinety) {
         this.triggerExit(state,
-          'At 4:00 neither side had crossed above $0.90; cancel remaining buys and monitor exits only in the $0.50–$0.90 best-bid range.',
+          'At 4:00 neither side had crossed above $0.90; stop new entries and monitor exits only in the $0.50–$0.90 best-bid range.',
           now);
       } else if (remaining <= 60 && positionsInExitBand) {
         this.triggerExit(state,
@@ -558,14 +537,11 @@ class PriceRungLadderBot extends HfSampleSwingBot {
     }
 
     this.placeTriggeredOrders(state, market, record, now, elapsed);
-    this.fillEligibleOrders(state, market, record, now);
-    state.status = state.orders.some(restingOrderActive)
-      ? 'LADDER_ACTIVE'
-      : state.orders.some((order) => order.filledShares > 0)
-        ? 'POSITIONS_OPEN'
-        : 'MONITORING_RUNGS';
+    state.status = state.orders.some((order) => order.filledShares > 0)
+      ? 'POSITIONS_OPEN'
+      : 'MONITORING_RUNGS';
     this.setDecision(state, state.status,
-      'Monitoring both best asks for the five price-rung triggers; each rung can place once per side this window.',
+      'Monitoring both best asks for five triggers; each reached rung immediately buys 100 shares on the opposite side at market.',
       { elapsedSeconds: Math.floor(elapsed) });
     record.status = state.status;
     this.updateMarks(account, market, record, now);
@@ -692,7 +668,7 @@ class PriceRungLadderBot extends HfSampleSwingBot {
       crossedAboveNinetyAt: state?.crossedAboveNinetyAt || null,
       exitTriggered: !!state?.exitTriggered,
       exitReason: state?.exitReason || null,
-      restingOrders: (state?.orders || []).map((order) => ({ ...order })),
+      marketOrders: (state?.orders || []).map((order) => ({ ...order })),
       quotes: Object.fromEntries(SIDES.map((side) => {
         const q = record.quotes?.[side];
         return [side, q ? {
@@ -737,5 +713,9 @@ PriceRungLadderBot.STRATEGY = STRATEGY;
 PriceRungLadderBot.STARTING_CAPITAL = STARTING_CAPITAL;
 PriceRungLadderBot.RESET_REQUEST_ID = RESET_REQUEST_ID;
 PriceRungLadderBot.PREVIOUS_STRATEGY_ID = HfSampleSwingBot.STRATEGY.id;
+PriceRungLadderBot.PREVIOUS_STRATEGY_IDS = Object.freeze([
+  HfSampleSwingBot.STRATEGY.id,
+  'invented-btc5m-price-rung-ladder-v1',
+]);
 
 module.exports = PriceRungLadderBot;
