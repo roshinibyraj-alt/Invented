@@ -60,7 +60,7 @@ test('waits one minute, then places each qualifying rung once for both sides', (
   assert.equal(state.orders.length, 8, 'same price conditions do not duplicate rung orders');
 });
 
-test('confirms a resting buy one cent below its limit and uses visible ask depth without buy fees', () => {
+test('confirms a resting buy one cent below its limit but records the exact rung price without fees', () => {
   const { bot, setNow, setQuote } = makeBot();
   setNow(60);
   setQuote('UP', 0.95, 0.94);
@@ -76,11 +76,12 @@ test('confirms a resting buy one cent below its limit and uses visible ask depth
   const order = bot.stateFor(START).orders.find((item) => item.side === 'UP' && item.rungId === 'R5');
   assert.ok(position);
   assert.equal(position.initialShares, 100);
-  assert.equal(position.entryPrice, 0.79);
+  assert.equal(position.entryPrice, 0.8);
   assert.equal(position.entryFees, 0);
-  assert.equal(account.cash, 4921);
+  assert.equal(account.cash, 4920);
   assert.equal(order.status, 'FILLED');
-  assert.equal(order.averageFillPrice, 0.79);
+  assert.equal(order.averageFillPrice, 0.8);
+  assert.equal(order.fills[0].evidencePrice, 0.79);
 });
 
 test('at 4:00 exits positions if neither side crossed above $0.90 and cancels open rungs', () => {
@@ -107,7 +108,7 @@ test('at 4:00 exits positions if neither side crossed above $0.90 and cancels op
   assert.equal(bot.accounts['5m'].history.length, 1);
   assert.equal(bot.accounts['5m'].history[0].status, 'SOLD');
   assert.equal(bot.accounts['5m'].history[0].exitPrice, 0.8);
-  assert.equal(bot.accounts['5m'].history[0].pnl, 21);
+  assert.equal(bot.accounts['5m'].history[0].pnl, 20);
   assert.ok(state.orders.filter((order) => order.status === 'CANCELLED_AT_4_MINUTES').length > 0);
 });
 
@@ -163,4 +164,24 @@ test('reset archives the current model ledger, starts clean at $5,000 and restor
   const restarted = new PriceRungLadderBot({ ledgerStore: store, now: () => START + 1 });
   assert.equal(await restoreOrResetLedger(restarted, saved, PriceRungLadderBot.STRATEGY.id), 'restored');
   assert.equal(archived.accounts['5m'].history.length, 1, 'restart does not archive the prior ledger twice');
+
+  const paperTestLedger = {
+    strategyId: PriceRungLadderBot.STRATEGY.id,
+    historyResetRequestId: 'invented-btc5m-price-rung-ladder-reset-20261216-v1',
+    accounts: {
+      '5m': {
+        initialCapital: 5000,
+        cash: 4853,
+        positions: [{ id: 'test-fill', side: 'UP', shares: 100, entryPrice: 0.39 }],
+        history: [],
+        equityCurve: [],
+      },
+    },
+  };
+  const corrected = new PriceRungLadderBot({ ledgerStore: store, now: () => START + 2 });
+  assert.equal(await restoreOrResetLedger(corrected, paperTestLedger, PriceRungLadderBot.STRATEGY.id), 'reset');
+  assert.equal(archived.accounts['5m'].positions[0].id, 'test-fill');
+  assert.equal(saved.accounts['5m'].cash, 5000);
+  assert.deepEqual(saved.accounts['5m'].positions, []);
+  assert.equal(saved.historyResetRequestId, PriceRungLadderBot.RESET_REQUEST_ID);
 });

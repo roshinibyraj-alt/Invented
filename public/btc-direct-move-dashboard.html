@@ -86,7 +86,7 @@
     <section class="card"><details><summary>Strategy rules and activity</summary>
       <div class="list" style="margin-top:10px">
         <div class="row"><div class="rowMain"><b>Entry</b><small>Wait 1:00. When either best ask is strictly above $0.50/$0.60/$0.70/$0.80/$0.90, place one 100-share resting buy at $0.40/$0.50/$0.60/$0.70/$0.80 respectively.</small></div></div>
-        <div class="row"><div class="rowMain"><b>Fill</b><small>Confirm a buy when a fresh best ask reaches at least $0.01 below its limit. Use visible ask depth and the observed ask price; no resting-buy fee is modeled.</small></div></div>
+        <div class="row"><div class="rowMain"><b>Fill</b><small>Confirm a buy when a fresh best ask reaches at least $0.01 below its limit. Use visible asks to confirm shares, but record fills exactly at the posted rung price; no resting-buy fee is modeled.</small></div></div>
         <div class="row"><div class="rowMain"><b>At 4:00</b><small>Stop placing buys and cancel unfilled orders. If neither side crossed above $0.90, sell all open positions at visible bids.</small></div></div>
         <div class="row"><div class="rowMain"><b>Final minute</b><small>If a side crossed $0.90 before 4:00, hold to settlement unless a held side’s best bid falls below $0.90; then sell all at visible bids.</small></div></div>
         <div class="row"><div class="rowMain"><b>Safety</b><small>Paper-only. No wallet signing or live orders are enabled. Actual book depth and queue position can differ from this simulation.</small></div></div>

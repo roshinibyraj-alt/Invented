@@ -4,7 +4,7 @@ const HfSampleSwingBot = require('./hf-sample-swing-bot');
 const { CalibratedBot } = require('./calibrated-bot');
 
 const STARTING_CAPITAL = 5000;
-const RESET_REQUEST_ID = 'invented-btc5m-price-rung-ladder-reset-20261216-v1';
+const RESET_REQUEST_ID = 'invented-btc5m-price-rung-ladder-reset-20261216-v2';
 const SIDES = Object.freeze(['UP', 'DOWN']);
 const ENTRY_START_SECONDS = 60;
 const ENTRY_CUTOFF_SECONDS = 240;
@@ -29,7 +29,7 @@ const STRATEGY = Object.freeze({
   source: 'Polymarket CLOB best-ask and best-bid observations',
   entryRule: 'After 1:00, each side independently places one 100-share resting limit buy at each rung whose best ask is strictly above its trigger: $0.50→$0.40, $0.60→$0.50, $0.70→$0.60, $0.80→$0.70, and $0.90→$0.80.',
   sizing: '100 shares per rung, per side, per 5-minute market; available paper cash is reserved for open orders.',
-  execution: 'Paper resting buys are eligible when a fresh best ask reaches at least $0.01 below the rung limit; fills use visible ask depth at the observed ask and charge no maker fee.',
+  execution: 'Paper resting buys are eligible when a fresh best ask reaches at least $0.01 below the rung limit; visible asks confirm available shares, which are recorded at the exact posted limit with no maker fee.',
   exitRule: 'Stop placing entries and cancel unfilled rungs at 4:00. If neither side crossed above $0.90 by then, sell all open positions. Otherwise monitor held-side best bids throughout the final minute and sell all if any falls below $0.90; remaining shares settle at official resolution.',
   config: Object.freeze({
     entryStartSeconds: ENTRY_START_SECONDS,
@@ -289,19 +289,26 @@ class PriceRungLadderBot extends HfSampleSwingBot {
         if (order.remainingShares <= 1e-7) break;
         const reservedByOthers = this.reservedCash() - order.remainingShares * order.limitPrice;
         const spendableForOrder = Math.max(0, account.cash - Math.max(0, reservedByOthers));
+        const fillPrice = Number(order.limitPrice);
         const shares = Math.min(
           Number(order.remainingShares),
           Number(level.available),
-          spendableForOrder / level.price,
+          spendableForOrder / fillPrice,
         );
         if (shares <= 1e-7) continue;
-        const cost = shares * level.price;
+        const cost = shares * fillPrice;
         level.available -= shares;
         level.ledger.available = Math.max(0, level.ledger.available - shares);
         account.cash -= cost;
         order.filledShares += shares;
         order.remainingShares = Math.max(0, order.requestedShares - order.filledShares);
-        order.fills.push({ price: level.price, shares, at: now, liquidity: 'RESTING_LIMIT' });
+        order.fills.push({
+          price: fillPrice,
+          evidencePrice: level.price,
+          shares,
+          at: now,
+          liquidity: 'RESTING_LIMIT',
+        });
         const priorShares = position?.initialShares || 0;
         const priorCost = position?.cost || 0;
         if (!position) {
