@@ -31,7 +31,7 @@
     .validation{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;margin-top:9px}
     .validation .filter{font-size:10px}
     .subtle{font-size:11px;color:var(--muted)}
-    @media(min-width:680px){main{padding:22px 18px 36px}.metrics{grid-template-columns:repeat(4,minmax(0,1fr))}.cols{display:grid;grid-template-columns:1.1fr .9fr;gap:9px}.chart{height:210px}}
+    @media(min-width:680px){main{padding:22px 18px 36px}.metrics{grid-template-columns:repeat(5,minmax(0,1fr))}.cols{display:grid;grid-template-columns:1fr;gap:9px}.chart{height:210px}}
   </style>
 </head>
 <body>
@@ -45,6 +45,7 @@
     <div class="metric"><label>Settled balance</label><strong id="balance">—</strong></div>
     <div class="metric"><label>Total equity</label><strong id="equityTop">—</strong></div>
     <div class="metric"><label>Realized P&amp;L</label><strong id="realized">—</strong></div>
+    <div class="metric"><label>Floating P&amp;L</label><strong id="floatingPnl">—</strong></div>
     <div class="metric"><label>Wins / losses</label><strong id="record">—</strong></div>
   </section>
 
@@ -62,15 +63,20 @@
       <div class="filter"><span>Reserved cash</span><b id="reservedCash">—</b></div>
     </div>
     <div class="subtle" id="exitStatus" style="margin-top:9px">No exit triggered.</div>
-    <details style="margin-top:10px">
-      <summary>Current window rungs</summary>
-      <div id="rungs" class="list"><div class="empty">No rung activity yet</div></div>
-    </details>
+    <div style="margin-top:12px">
+      <div class="head"><h3>Current-window orders</h3><span id="orderSummary" class="badge">0 open · 0 filled</span></div>
+      <div id="rungs" class="list"><div class="empty">No rung orders placed yet</div></div>
+    </div>
   </section>
 
   <section class="card">
     <div class="head"><h2>Open positions</h2><span id="openCount" class="badge">0</span></div>
     <div id="positions" class="list"><div class="empty">No open positions</div></div>
+  </section>
+
+  <section class="card">
+    <div class="head"><h2>Recent trades</h2><span id="tradeCount" class="badge">0 closed</span></div>
+    <div id="history" class="list"><div class="empty">No closed trades yet</div></div>
   </section>
 
   <section class="card">
@@ -82,7 +88,6 @@
   </section>
 
   <div class="cols">
-    <section class="card"><details open><summary>Recent trades</summary><div id="history" class="list"><div class="empty">No closed trades yet</div></div></details></section>
     <section class="card"><details><summary>Strategy rules and activity</summary>
       <div class="list" style="margin-top:10px">
         <div class="row"><div class="rowMain"><b>Entry</b><small>Wait 1:00. When either best ask is strictly above $0.50/$0.60/$0.70/$0.80/$0.90, place one 100-share resting buy at $0.40/$0.50/$0.60/$0.70/$0.80 respectively.</small></div></div>
@@ -120,6 +125,8 @@
     $('balance').textContent=money(a.settledBalance);$('realized').textContent=money(a.realizedPnl);
     $('realized').className=(n(a.realizedPnl)||0)>=0?'green':'red';$('equityTop').textContent=money(a.equity);
     $('record').textContent=`${a.wins||0} / ${a.losses||0}`;
+    $('floatingPnl').textContent=n(a.unrealizedPnl)==null?'Unpriced':money(a.unrealizedPnl);
+    $('floatingPnl').className=n(a.unrealizedPnl)==null?'amber':(n(a.unrealizedPnl)>=0?'green':'red');
     $('windowTitle').textContent=w.title||'Finding current BTC window';
     $('windowClock').textContent=w.start?`${Math.floor(w.secondsElapsed/60)}:${String(w.secondsElapsed%60).padStart(2,'0')} elapsed · ${w.secondsRemaining}s left`:'—';
     $('signal').textContent='PAPER';$('signal').className='badge good';
@@ -130,6 +137,10 @@
     $('phase').textContent=String(w.phase||w.status||'—').replaceAll('_',' ');
     $('highGate').textContent=w.crossedAboveNinety?'YES':'NO';
     $('activeOrderCount').textContent=String(a.activeOrders||0);
+    const openOrders=orders.filter(o=>['OPEN','PARTIALLY_FILLED'].includes(o.status)).length;
+    const filledOrders=orders.filter(o=>o.status==='FILLED').length;
+    const partialOrders=orders.filter(o=>o.status==='PARTIALLY_FILLED').length;
+    $('orderSummary').textContent=`${openOrders} open · ${filledOrders} filled${partialOrders?` · ${partialOrders} partial`:''}`;
     $('reservedCash').textContent=money(a.reservedCash||0);
     $('exitStatus').textContent=w.exitTriggered
       ? `Exit active: ${w.exitReason||'selling at visible bids'}`
@@ -137,12 +148,14 @@
     $('rungs').innerHTML=orders.length?orders.map(o=>{
       const fillCount=Number(o.filledShares||0).toFixed(2);
       const status=String(o.status||'').replaceAll('_',' ').toLowerCase();
-      return `<div class="row"><div class="rowMain"><b>${esc(o.side)} · ${esc(o.rungId)} · limit ${price(o.limitPrice)}</b><small>Trigger ${price(o.triggerPrice)} · ${fillCount}/${Number(o.requestedShares||100).toFixed(0)} shares · ${esc(status)}</small></div><span class="badge">${price(o.averageFillPrice)}</span></div>`;
+      const fillPrice=n(o.averageFillPrice)==null?'':` · fill ${price(o.averageFillPrice)}`;
+      return `<div class="row"><div class="rowMain"><b>${esc(o.side)} · ${esc(o.rungId)} · limit ${price(o.limitPrice)}</b><small>Trigger ${price(o.triggerPrice)} · ${fillCount}/${Number(o.requestedShares||100).toFixed(0)} shares${fillPrice} · ${esc(status)}</small></div><span class="badge">${esc(status)}</span></div>`;
     }).join(''):'<div class="empty">No rung orders placed yet</div>';
     $('openCount').textContent=String(a.positions?.length||0);
-    $('positions').innerHTML=(a.positions||[]).length?(a.positions||[]).map(p=>`<div class="row"><div class="rowMain"><b>${esc(p.side)} · ${esc(p.rungId||'—')} · ${Number(p.shares||0).toFixed(2)} shares</b><small>Entry ${price(p.entryPrice)} · ${esc(p.status||'OPEN')} · ${p.exitReason?esc(p.exitReason):'Current bid '+price(p.mark?.bid)}</small></div><span class="${(n(p.unrealizedPnl)||0)>=0?'green':'red'}">${money(p.unrealizedPnl)}</span></div>`).join(''):'<div class="empty">No open positions</div>';
+    $('positions').innerHTML=(a.positions||[]).length?(a.positions||[]).map(p=>{const pnl=n(p.unrealizedPnl);return `<div class="row"><div class="rowMain"><b>${esc(p.side)} · ${esc(p.rungId||'—')} · ${Number(p.shares||0).toFixed(2)} shares</b><small>Entry ${price(p.entryPrice)} · ${esc(p.status||'OPEN')} · ${p.exitReason?esc(p.exitReason):'Current bid '+price(p.mark?.bid)}</small></div><span class="${pnl==null?'amber':pnl>=0?'green':'red'}">${pnl==null?'Unpriced':money(pnl)}</span></div>`}).join(''):'<div class="empty">No open positions</div>';
     $('equity').textContent=money(a.equity);draw(a.equityCurve);
-    $('history').innerHTML=(a.history||[]).length?(a.history||[]).slice(0,12).map(p=>`<div class="row"><div class="rowMain"><b>${esc(p.side)} · ${esc(p.rungId||'—')} · ${Number(p.initialShares||p.shares||0).toFixed(2)} shares · ${esc(p.status||'CLOSED')}</b><small>${when(p.closedAt)} · Entry ${price(p.entryPrice)} · Exit ${price(p.exitPrice)}${p.winner?' · '+esc(p.winner)+' settled':''}</small></div><span class="${(n(p.pnl)||0)>=0?'green':'red'}">${money(p.pnl)}</span></div>`).join(''):'<div class="empty">No closed trades yet</div>';
+    $('tradeCount').textContent=`${a.totalClosed||0} closed`;
+    $('history').innerHTML=(a.history||[]).length?(a.history||[]).slice(0,5).map(p=>`<div class="row"><div class="rowMain"><b>${esc(p.side)} · ${esc(p.rungId||'—')} · ${Number(p.initialShares||p.shares||0).toFixed(2)} shares · ${esc(p.status||'CLOSED')}</b><small>${when(p.closedAt)} · Entry ${price(p.entryPrice)} · Exit ${price(p.exitPrice)}${p.winner?' · '+esc(p.winner)+' settled':''}</small></div><span class="${(n(p.pnl)||0)>=0?'green':'red'}">${money(p.pnl)}</span></div>`).join(''):'<div class="empty">No closed trades yet</div>';
     $('events').innerHTML=(s.events||[]).slice(0,6).map(e=>`<div class="row"><div class="rowMain"><small>${when(e.at)} · ${esc(e.message)}</small></div></div>`).join('')||'<div class="empty">No activity yet</div>';
   }
   async function refresh(){

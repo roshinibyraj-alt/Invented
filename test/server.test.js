@@ -2,6 +2,8 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const vm = require('node:vm');
 const startServer = require('../server');
 
 test('state endpoint returns the current strategy with no cache', async t => {
@@ -246,6 +248,10 @@ test('root and paired routes serve the price-rung ladder dashboard', async t => 
   assert.equal(response.status, 200);
   assert.equal(html, paired);
   assert.match(html, /BTC 5-minute price-rung bot/i);
+  assert.match(html, /Current-window orders/i);
+  assert.match(html, /id="floatingPnl"/);
+  assert.match(html, /id="tradeCount"/);
+  assert.doesNotMatch(html, /<details[^>]*>\s*<summary>Current window rungs/i);
   assert.match(html, /Wait 1:00/i);
   assert.match(html, /If neither side crossed above \$0\.90/i);
   assert.match(html, /PAPER ONLY/i);
@@ -254,12 +260,70 @@ test('root and paired routes serve the price-rung ladder dashboard', async t => 
   assert.match(html, /viewport/);
   assert.match(html, /paper only/i);
   assert.doesNotMatch(html, /Shadow test|SHADOW ONLY|shadowCutoffComparison|triggerPriceShadow/i);
+  assert.ok(html.indexOf('id="rungs"') < html.indexOf('id="positions"'));
   assert.ok(html.indexOf('id="positions"') < html.indexOf('id="chart"'));
+  assert.ok(html.indexOf('id="history"') < html.indexOf('id="chart"'));
   assert.match(html, /mobile-first|grid-template-columns:repeat\(2/);
   assert.match(html, /id="rungs"/);
   assert.match(html, /id="upPrice"/);
   assert.match(html, /id="downPrice"/);
   assert.match(html, /id="equity"/);
+});
+
+test('dashboard renders active and filled rungs, closed trades, and floating P&L', async () => {
+  const html = fs.readFileSync(require.resolve('../public/btc-direct-move-dashboard.html'), 'utf8');
+  const script = html.match(/<script>([\s\S]*?)<\/script>/)[1];
+  const elements = new Map();
+  const document = {
+    getElementById(id) {
+      if (!elements.has(id)) elements.set(id, { textContent: '', innerHTML: '', className: '', setAttribute() {} });
+      return elements.get(id);
+    },
+  };
+  const sample = {
+    status: 'RUNNING',
+    strategy: { name: 'Price rungs' },
+    accounts: { '5m': {
+      settledBalance: 5020, equity: 5018, realizedPnl: 20, unrealizedPnl: -2,
+      wins: 1, losses: 0, activeOrders: 1, reservedCash: 40,
+      positions: [{ side: 'UP', rungId: 'R5', shares: 100, entryPrice: 0.8,
+        status: 'OPEN', mark: { bid: 0.78 }, unrealizedPnl: -2 }],
+      history: [{ side: 'UP', rungId: 'R5', shares: 100, initialShares: 100,
+        status: 'RESOLVED', entryPrice: 0.8, exitPrice: 1, pnl: 20, closedAt: Date.now() }],
+      totalClosed: 1, equityCurve: [],
+    } },
+    currentWindow: {
+      title: 'BTC Up or Down', start: Date.now(), secondsElapsed: 90, secondsRemaining: 210,
+      phase: 'LADDER_ACTIVE', crossedAboveNinety: false, exitTriggered: false,
+      quotes: { UP: { bestAsk: 0.8, bestBid: 0.78 }, DOWN: { bestAsk: 0.4, bestBid: 0.39 } },
+      restingOrders: [
+        { side: 'DOWN', rungId: 'R1', limitPrice: 0.4, triggerPrice: 0.5, requestedShares: 100,
+          filledShares: 0, status: 'OPEN', averageFillPrice: null },
+        { side: 'UP', rungId: 'R5', limitPrice: 0.8, triggerPrice: 0.9, requestedShares: 100,
+          filledShares: 100, status: 'FILLED', averageFillPrice: 0.8 },
+      ],
+    },
+    events: [],
+  };
+  const context = {
+    document,
+    fetch: async () => ({ ok: true, json: async () => sample }),
+    setInterval: () => 0,
+    Date,
+    Number,
+    Math,
+    String,
+    console,
+  };
+  vm.runInNewContext(script, context);
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.match(elements.get('rungs').innerHTML, /open/);
+  assert.match(elements.get('rungs').innerHTML, /filled/);
+  assert.match(elements.get('rungs').innerHTML, /fill \$0\.800/);
+  assert.match(elements.get('positions').innerHTML, /\$-2\.00/);
+  assert.equal(elements.get('floatingPnl').textContent, '$-2.00');
+  assert.match(elements.get('history').innerHTML, /RESOLVED/);
+  assert.match(elements.get('history').innerHTML, /\$20\.00/);
 });
 
 test('unknown dashboard paths still return 404', async t => {
