@@ -2,12 +2,12 @@
 const test=require('node:test'),assert=require('node:assert/strict');
 const fs=require('node:fs'),os=require('node:os'),path=require('node:path'),net=require('node:net');
 const {spawn}=require('node:child_process');
-test('real process archives the prior direct-move history, resets the model ledger, and restores cleanly', async t => {
+test('real process archives prior direct-move history, resets the price-rung ledger, and restores cleanly', async t => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'prewindow-ladder-start-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const file = path.join(dir, 'ledger.json');
   const now = Date.now(), start = Math.floor(now / 300000) * 300000 - 300000;
-  const Bot = require('../hf-sample-swing-bot');
+    const Bot = require('../price-rung-ladder-bot');
   const PreviousBot = require('../btc-direct-move-bot');
   const oldTrade = {
     id: 'legacy-trade-archived', strategyId: PreviousBot.STRATEGY.id,
@@ -52,11 +52,11 @@ test('real process archives the prior direct-move history, resets the model ledg
     }
     assert.ok(state, `HTTP startup timed out: ${output}`);
     assert.equal(state.strategy.id, Bot.STRATEGY.id);
-    assert.match(state.strategy.entryRule, /first midpoint at or below \$0\.35/i);
-    assert.match(state.strategy.sizing, /Up to \$10 notional per side/i);
-    assert.match(state.strategy.execution, /visible CLOB asks/i);
+    assert.match(state.strategy.entryRule, /100-share resting limit buy/i);
+    assert.match(state.strategy.sizing, /100 shares per rung/i);
+    assert.match(state.strategy.execution, /fresh best ask/i);
     assert.equal(state.strategy.liveTradingEnabled, false);
-    assert.equal(state.model.type, 'EXPERIMENTAL_SAMPLE_TRAINED_LIGHTGBM');
+    assert.equal(state.model.type, 'CLOB_PRICE_RUNG_LADDER');
     assert.equal(state.accounts['5m'].cash, 5000);
     assert.equal(state.accounts['5m'].initialCapital, 5000);
     assert.equal(state.accounts['5m'].history.length, 0);

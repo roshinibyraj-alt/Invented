@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#0a101b">
-  <title>BTC 5m Probability Paper Prototype</title>
+  <title>BTC 5m Price-Rung Paper Bot</title>
   <style>
     :root{color-scheme:dark;--bg:#0a101b;--panel:#121d2b;--panel2:#172538;--line:#293b50;--text:#f1f5f9;--muted:#9aacc0;--green:#55d6a1;--red:#ff7887;--amber:#f5c76b;--blue:#7fb3ff}
     *{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 20% 0,#17263a 0,var(--bg) 50%);color:var(--text);font:500 14px/1.45 system-ui,-apple-system,Segoe UI,sans-serif}
@@ -37,7 +37,7 @@
 <body>
 <main>
   <header class="top">
-    <div><h1>BTC 5-minute probability bot</h1><div class="sub" id="strategyName">Experimental sample-trained paper prototype</div></div>
+    <div><h1>BTC 5-minute price-rung bot</h1><div class="sub" id="strategyName">Two-sided paper limit ladder</div></div>
     <div id="status" class="badge warn">CONNECTING</div>
   </header>
 
@@ -50,26 +50,21 @@
 
   <section class="card">
     <div class="head"><div><h2 id="windowTitle">Finding current BTC window</h2><div id="windowClock" class="sub">—</div></div><span id="signal" class="badge">PAPER</span></div>
-    <div class="model-alert">Experimental sample-trained model. The repository had no trained weights; the included sample is small. Its 41-market holdout produced no signals at the 63% threshold. Do not treat the repository’s advertised accuracy as this bot’s performance.</div>
     <div class="subtle" id="decision">Waiting for feed data.</div>
-    <div class="sideScores">
-      <div class="sideScore"><h3>UP · P(reach 0.75)</h3><strong id="upProbability" class="prob">—</strong><small id="upDetail">Waiting for quotes</small></div>
-      <div class="sideScore"><h3>DOWN · P(reach 0.75)</h3><strong id="downProbability" class="prob">—</strong><small id="downDetail">Waiting for quotes</small></div>
-    </div>
     <div class="book">
-      <div class="bookSide"><b>UP midpoint / ask</b><strong id="upPrice">—</strong></div>
-      <div class="bookSide"><b>DOWN midpoint / ask</b><strong id="downPrice">—</strong></div>
+      <div class="bookSide"><b>UP · best ask / bid</b><strong id="upPrice">—</strong></div>
+      <div class="bookSide"><b>DOWN · best ask / bid</b><strong id="downPrice">—</strong></div>
     </div>
-    <div class="subtle" id="modelRule">Entry: first midpoint ≤ $0.35 and probability ≥ 63%; $10 notional at visible ask; hold to settlement.</div>
+    <div class="filters">
+      <div class="filter"><span>Window phase</span><b id="phase">—</b></div>
+      <div class="filter"><span>$0.90 crossed before 4:00</span><b id="highGate">—</b></div>
+      <div class="filter"><span>Open resting orders</span><b id="activeOrderCount">0</b></div>
+      <div class="filter"><span>Reserved cash</span><b id="reservedCash">—</b></div>
+    </div>
+    <div class="subtle" id="exitStatus" style="margin-top:9px">No exit triggered.</div>
     <details style="margin-top:10px">
-      <summary>Prototype validation</summary>
-      <div class="validation">
-        <div class="filter"><span>Out-of-time ROC-AUC</span><b id="validationAuc">—</b></div>
-        <div class="filter"><span>Holdout markets</span><b id="validationMarkets">—</b></div>
-        <div class="filter"><span>Signals at 63%</span><b id="validationSignals">—</b></div>
-        <div class="filter"><span>Live book stream</span><b id="streamStatus">—</b></div>
-      </div>
-      <div class="subtle" style="margin-top:8px">UP/DOWN mirroring and live feature reconstruction are not validated against the source collector. The $0.75 level measures the predicted event; it is not a take-profit.</div>
+      <summary>Current window rungs</summary>
+      <div id="rungs" class="list"><div class="empty">No rung activity yet</div></div>
     </details>
   </section>
 
@@ -87,24 +82,24 @@
   </section>
 
   <div class="cols">
-    <section class="card"><details open><summary>Recent trades</summary><div id="history" class="list"><div class="empty">No settled trades yet</div></details></section>
+    <section class="card"><details open><summary>Recent trades</summary><div id="history" class="list"><div class="empty">No closed trades yet</div></div></details></section>
     <section class="card"><details><summary>Strategy rules and activity</summary>
       <div class="list" style="margin-top:10px">
-        <div class="row"><div class="rowMain"><b>Model target</b><small>Predict whether each outcome-token midpoint reaches $0.75 before expiry. This is a probability label, not an exit order.</small></div></div>
-        <div class="row"><div class="rowMain"><b>Entry</b><small>Score UP and DOWN separately. On the first midpoint at or below $0.35, enter only if model probability is at least 63%.</small></div></div>
-        <div class="row"><div class="rowMain"><b>Execution</b><small>Paper taker buy at visible ask depth, up to $10 notional per side and market fees. No live orders are possible.</small></div></div>
-        <div class="row"><div class="rowMain"><b>Exit</b><small>Hold each fill to official market settlement. The $0.75 target never triggers a sale.</small></div></div>
+        <div class="row"><div class="rowMain"><b>Entry</b><small>Wait 1:00. When either best ask is strictly above $0.50/$0.60/$0.70/$0.80/$0.90, place one 100-share resting buy at $0.40/$0.50/$0.60/$0.70/$0.80 respectively.</small></div></div>
+        <div class="row"><div class="rowMain"><b>Fill</b><small>Confirm a buy when a fresh best ask reaches at least $0.01 below its limit. Use visible ask depth and the observed ask price; no resting-buy fee is modeled.</small></div></div>
+        <div class="row"><div class="rowMain"><b>At 4:00</b><small>Stop placing buys and cancel unfilled orders. If neither side crossed above $0.90, sell all open positions at visible bids.</small></div></div>
+        <div class="row"><div class="rowMain"><b>Final minute</b><small>If a side crossed $0.90 before 4:00, hold to settlement unless a held side’s best bid falls below $0.90; then sell all at visible bids.</small></div></div>
+        <div class="row"><div class="rowMain"><b>Safety</b><small>Paper-only. No wallet signing or live orders are enabled. Actual book depth and queue position can differ from this simulation.</small></div></div>
         <div id="events" class="list"><div class="empty">No activity yet</div></div>
       </div>
     </details></section>
   </div>
-  <div class="foot">PAPER ONLY · $5,000 starting ledger · No wallet signing or live orders · Old ledger archived · Experimental sample-trained model</div>
+  <div class="foot">PAPER ONLY · $5,000 fresh ledger · Previous history archived · No wallet signing or live orders</div>
 </main>
 <script>
   const $=id=>document.getElementById(id);
   const n=v=>v==null||v===''||!Number.isFinite(Number(v))?null:Number(v);
   const money=v=>n(v)==null?'—':'$'+n(v).toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2});
-  const percent=v=>n(v)==null?'—':(n(v)*100).toFixed(1)+'%';
   const price=v=>n(v)==null?'—':'$'+n(v).toFixed(3);
   const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const when=v=>v?new Date(Number(v)).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit',second:'2-digit'}):'—';
@@ -118,46 +113,36 @@
     $('line').setAttribute('d',d);$('area').setAttribute('d',`${d} L ${xy.at(-1).x} ${y1} L ${xy[0].x} ${y1} Z`);
   }
   function render(s){
-    const a=s.accounts?.['5m']||{},w=s.currentWindow||{},m=s.model||{};
-    const scores=w.sideScores||m.sideScores||{};
-    $('strategyName').textContent=s.strategy?.name||'Experimental sample-trained paper prototype';
+    const a=s.accounts?.['5m']||{},w=s.currentWindow||{};
+    const orders=w.restingOrders||[];
+    $('strategyName').textContent=s.strategy?.name||'Two-sided paper limit ladder';
     $('status').textContent=s.status||'UNKNOWN';$('status').className='badge '+(s.status==='RUNNING'?'good':'warn');
     $('balance').textContent=money(a.settledBalance);$('realized').textContent=money(a.realizedPnl);
     $('realized').className=(n(a.realizedPnl)||0)>=0?'green':'red';$('equityTop').textContent=money(a.equity);
     $('record').textContent=`${a.wins||0} / ${a.losses||0}`;
     $('windowTitle').textContent=w.title||'Finding current BTC window';
     $('windowClock').textContent=w.start?`${Math.floor(w.secondsElapsed/60)}:${String(w.secondsElapsed%60).padStart(2,'0')} elapsed · ${w.secondsRemaining}s left`:'—';
-    const signal=w.signalSide;
-    $('signal').textContent=signal||'PAPER';$('signal').className='badge '+(signal==='UP'?'good':signal==='DOWN'?'bad':signal==='BOTH'?'warn':'');
-    const sideDetail=(side)=>{
-      const v=scores[side]||{};
-      const quote=w.quotes?.[side]||{};
-      const status=v.status||'Waiting for quotes';
-      const age=v.lastScoredAt?` · scored ${when(v.lastScoredAt)}`:'';
-      return `${status.replaceAll('_',' ').toLowerCase()} · ask ${price(quote.bestAsk)}${age}`;
-    };
-    $('upProbability').textContent=percent(scores.UP?.probability);
-    $('downProbability').textContent=percent(scores.DOWN?.probability);
-    $('upProbability').className='prob '+(n(scores.UP?.probability)>=Number(m.threshold||.63)?'green':'blue');
-    $('downProbability').className='prob '+(n(scores.DOWN?.probability)>=Number(m.threshold||.63)?'green':'blue');
-    $('upDetail').textContent=sideDetail('UP');
-    $('downDetail').textContent=sideDetail('DOWN');
-    const midpoint=(side)=>{
-      const q=w.quotes?.[side]||{};
-      return q.bestBid==null||q.bestAsk==null?null:(Number(q.bestBid)+Number(q.bestAsk))/2;
-    };
-    $('upPrice').textContent=`${price(midpoint('UP'))} / ${price(w.quotes?.UP?.bestAsk)}`;
-    $('downPrice').textContent=`${price(midpoint('DOWN'))} / ${price(w.quotes?.DOWN?.bestAsk)}`;
+    $('signal').textContent='PAPER';$('signal').className='badge good';
+    $('upPrice').textContent=`${price(w.quotes?.UP?.bestAsk)} / ${price(w.quotes?.UP?.bestBid)}`;
+    $('downPrice').textContent=`${price(w.quotes?.DOWN?.bestAsk)} / ${price(w.quotes?.DOWN?.bestBid)}`;
     const d=w.decision||{};
     $('decision').textContent=d.reason||w.status||'Waiting for market data.';
-    $('validationAuc').textContent=n(m.validation?.rocAuc)==null?'—':Number(m.validation.rocAuc).toFixed(3);
-    $('validationMarkets').textContent=m.validation?.markets??'—';
-    $('validationSignals').textContent=m.validation?.signalsAtThreshold??'—';
-    $('streamStatus').textContent=m.streamStatus?.status||s.marketStream?.status||'—';
+    $('phase').textContent=String(w.phase||w.status||'—').replaceAll('_',' ');
+    $('highGate').textContent=w.crossedAboveNinety?'YES':'NO';
+    $('activeOrderCount').textContent=String(a.activeOrders||0);
+    $('reservedCash').textContent=money(a.reservedCash||0);
+    $('exitStatus').textContent=w.exitTriggered
+      ? `Exit active: ${w.exitReason||'selling at visible bids'}`
+      : 'No exit triggered.';
+    $('rungs').innerHTML=orders.length?orders.map(o=>{
+      const fillCount=Number(o.filledShares||0).toFixed(2);
+      const status=String(o.status||'').replaceAll('_',' ').toLowerCase();
+      return `<div class="row"><div class="rowMain"><b>${esc(o.side)} · ${esc(o.rungId)} · limit ${price(o.limitPrice)}</b><small>Trigger ${price(o.triggerPrice)} · ${fillCount}/${Number(o.requestedShares||100).toFixed(0)} shares · ${esc(status)}</small></div><span class="badge">${price(o.averageFillPrice)}</span></div>`;
+    }).join(''):'<div class="empty">No rung orders placed yet</div>';
     $('openCount').textContent=String(a.positions?.length||0);
-    $('positions').innerHTML=(a.positions||[]).length?(a.positions||[]).map(p=>`<div class="row"><div class="rowMain"><b>${esc(p.side)} · ${Number(p.shares||0).toFixed(3)} shares</b><small>Entry ${price(p.entryPrice)} · P ${percent(p.signalProbability)} · ${p.modelTargetReached?'$0.75 target reached':'holding to settlement'}</small></div><span class="${(n(p.unrealizedPnl)||0)>=0?'green':'red'}">${money(p.unrealizedPnl)}</span></div>`).join(''):'<div class="empty">No open positions</div>';
+    $('positions').innerHTML=(a.positions||[]).length?(a.positions||[]).map(p=>`<div class="row"><div class="rowMain"><b>${esc(p.side)} · ${esc(p.rungId||'—')} · ${Number(p.shares||0).toFixed(2)} shares</b><small>Entry ${price(p.entryPrice)} · ${esc(p.status||'OPEN')} · ${p.exitReason?esc(p.exitReason):'Current bid '+price(p.mark?.bid)}</small></div><span class="${(n(p.unrealizedPnl)||0)>=0?'green':'red'}">${money(p.unrealizedPnl)}</span></div>`).join(''):'<div class="empty">No open positions</div>';
     $('equity').textContent=money(a.equity);draw(a.equityCurve);
-    $('history').innerHTML=(a.history||[]).length?(a.history||[]).slice(0,12).map(p=>`<div class="row"><div class="rowMain"><b>${esc(p.side)} · ${Number(p.initialShares||p.shares||0).toFixed(3)} shares · ${esc(p.winner||'—')} settled</b><small>${when(p.closedAt)} · P ${percent(p.signalProbability)} · $0.75 ${p.modelTargetReached?'reached':'not reached'}</small></div><span class="${(n(p.pnl)||0)>=0?'green':'red'}">${money(p.pnl)}</span></div>`).join(''):'<div class="empty">No settled trades yet</div>';
+    $('history').innerHTML=(a.history||[]).length?(a.history||[]).slice(0,12).map(p=>`<div class="row"><div class="rowMain"><b>${esc(p.side)} · ${esc(p.rungId||'—')} · ${Number(p.initialShares||p.shares||0).toFixed(2)} shares · ${esc(p.status||'CLOSED')}</b><small>${when(p.closedAt)} · Entry ${price(p.entryPrice)} · Exit ${price(p.exitPrice)}${p.winner?' · '+esc(p.winner)+' settled':''}</small></div><span class="${(n(p.pnl)||0)>=0?'green':'red'}">${money(p.pnl)}</span></div>`).join(''):'<div class="empty">No closed trades yet</div>';
     $('events').innerHTML=(s.events||[]).slice(0,6).map(e=>`<div class="row"><div class="rowMain"><small>${when(e.at)} · ${esc(e.message)}</small></div></div>`).join('')||'<div class="empty">No activity yet</div>';
   }
   async function refresh(){

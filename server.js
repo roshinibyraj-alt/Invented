@@ -83,16 +83,16 @@ function compactDashboardState(state) {
       'activeOrders',
     ]),
     positions: (sourceAccount.positions || []).map(position => pick(position, [
-      'id', 'side', 'rungId', 'shares', 'initialShares', 'entryPrice', 'cost',
-      'entryFees', 'unrealizedPnl',
-      'status', 'windowStart', 'takeProfitOrderId', 'takeProfitPrice',
+      'id', 'side', 'rungId', 'orderId', 'shares', 'initialShares', 'entryPrice', 'cost',
+      'entryFees', 'exitFees', 'unrealizedPnl', 'mark',
+      'status', 'windowStart', 'exitPrice', 'exitReason',
       'signalMinute', 'signalStage', 'signalSide', 'isRecovery', 'recoveryTargetProfit', 'entryReason',
       'signalProbability', 'signalThreshold', 'signalTriggerMidpoint', 'targetLevel',
       'modelTargetReached', 'modelTargetReachedAt', 'signalReason',
     ])),
     history: (sourceAccount.history || []).slice(0, 12).map(trade => pick(trade, [
       'id', 'side', 'rungId', 'status', 'pnl', 'initialShares', 'shares',
-      'entryPrice', 'winner', 'closedAt', 'signalMinute', 'signalStage', 'isRecovery',
+      'entryPrice', 'exitPrice', 'winner', 'closedAt', 'exitReason', 'signalMinute', 'signalStage', 'isRecovery',
       'signalProbability', 'signalThreshold', 'signalTriggerMidpoint', 'targetLevel',
       'modelTargetReached', 'modelTargetReachedAt', 'settlementWinner',
     ])),
@@ -113,7 +113,7 @@ function compactDashboardState(state) {
     const quote = sourceWindow.quotes?.[side];
     if (!quote) continue;
     compactQuotes[side] = {
-      ...pick(quote, ['bestBid', 'bestAsk']),
+      ...pick(quote, ['bestBid', 'bestAsk', 'updatedAt', 'exchangeAt']),
       lastTrade: pick(quote.lastTrade, ['price', 'at']),
     };
   }
@@ -178,9 +178,11 @@ function compactDashboardState(state) {
       nextStage: sourceWindow.nextStage,
       reservedCash: sourceWindow.reservedCash,
       restingOrders: (sourceWindow.restingOrders || []).map(order => pick(order, [
-        'id', 'type', 'side', 'signalSide', 'minute', 'stageId', 'status',
-        'requestedShares', 'filledShares', 'remainingShares', 'limitPrice',
-        'averageFillPrice', 'fees', 'reservedCash', 'reason',
+        'id', 'type', 'side', 'signalSide', 'minute', 'stageId', 'rungId',
+        'triggerPrice', 'status', 'requestedShares', 'filledShares',
+        'remainingShares', 'limitPrice', 'averageFillPrice', 'fees',
+        'reservedCash', 'placedAt', 'filledAt', 'cancelledAt',
+        'cancelReason', 'reason', 'fills',
       ])),
       activeOrders: (sourceWindow.activeOrders || []).map(order => pick(order, [
         'id', 'side', 'signalSide', 'minute', 'status', 'requestedShares',
@@ -189,6 +191,11 @@ function compactDashboardState(state) {
       ])),
       entryStatus: sourceWindow.entryStatus,
       status: sourceWindow.status,
+      phase: sourceWindow.phase,
+      crossedAboveNinety: sourceWindow.crossedAboveNinety,
+      crossedAboveNinetyAt: sourceWindow.crossedAboveNinetyAt,
+      exitTriggered: sourceWindow.exitTriggered,
+      exitReason: sourceWindow.exitReason,
       scheduleStatus: sourceWindow.scheduleStatus,
       decision: sourceWindow.decision,
       buzzer: compactBuzzer,

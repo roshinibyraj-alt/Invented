@@ -26,6 +26,43 @@ test('dashboard state route serves the same live strategy snapshot', async t => 
   assert.equal(response.headers.get('cache-control'), 'no-store');
 });
 
+test('compact dashboard state includes price-rung orders, phase and exit state', async t => {
+  const server = startServer({ snapshot: () => ({
+    now: 1000,
+    mode: 'PAPER',
+    status: 'RUNNING',
+    strategy: { id: 'price-rung-test', name: 'Price rungs', liveTradingEnabled: false },
+    accounts: { '5m': {
+      initialCapital: 5000, cash: 4900, settledBalance: 5000, realizedPnl: 0,
+      equity: 5000, reservedCash: 40, availableCash: 4860, activeOrders: 1,
+      positions: [{ id: 'position-1', side: 'UP', rungId: 'R1', shares: 100,
+        initialShares: 100, entryPrice: 0.39, mark: { bid: 0.38 }, unrealizedPnl: -1 }],
+      history: [], equityCurve: [],
+    } },
+    currentWindow: {
+      title: 'BTC Up or Down', secondsElapsed: 65, secondsRemaining: 235,
+      phase: 'LADDER_ACTIVE', crossedAboveNinety: true, exitTriggered: false,
+      exitReason: null,
+      quotes: { UP: { bestAsk: 0.55, bestBid: 0.54 }, DOWN: { bestAsk: 0.45, bestBid: 0.44 } },
+      restingOrders: [{ id: 'order-1', side: 'UP', rungId: 'R1', triggerPrice: 0.5,
+        limitPrice: 0.4, requestedShares: 100, filledShares: 0, remainingShares: 100,
+        status: 'OPEN', averageFillPrice: null }],
+    },
+    events: [],
+    persistence: { enabled: true },
+  }) }, 0);
+  await new Promise(resolve => server.once('listening', resolve));
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  const response = await fetch(`http://127.0.0.1:${server.address().port}/api/dashboard-state`);
+  const state = await response.json();
+  assert.equal(state.currentWindow.phase, 'LADDER_ACTIVE');
+  assert.equal(state.currentWindow.restingOrders[0].triggerPrice, 0.5);
+  assert.equal(state.currentWindow.restingOrders[0].limitPrice, 0.4);
+  assert.equal(state.currentWindow.crossedAboveNinety, true);
+  assert.equal(state.accounts['5m'].reservedCash, 40);
+  assert.equal(state.accounts['5m'].positions[0].rungId, 'R1');
+});
+
 test('compact dashboard state keeps chart extrema and avoids returning the full paper ledger', async t => {
   const equityCurve = Array.from({ length: 1500 }, (_, index) => ({
     at: 1000 + index * 1000,
@@ -198,7 +235,7 @@ test('history export requires a bearer token and returns paginated no-cache data
   assert.deepEqual(calls, [{ offset: 100, limit: 10 }]);
 });
 
-test('root and paired routes serve the sample-trained probability dashboard', async t => {
+test('root and paired routes serve the price-rung ladder dashboard', async t => {
   const server = startServer({ snapshot: () => ({}) }, 0);
   await new Promise(resolve => server.once('listening', resolve));
   t.after(() => new Promise(resolve => server.close(resolve)));
@@ -208,12 +245,9 @@ test('root and paired routes serve the sample-trained probability dashboard', as
   const paired = await (await fetch(`${base}/paired`)).text();
   assert.equal(response.status, 200);
   assert.equal(html, paired);
-  assert.match(html, /BTC 5-minute probability bot/i);
-  assert.match(html, /Experimental sample-trained model/i);
-  assert.match(html, /first midpoint ≤ \$0\.35/i);
-  assert.match(html, /probability ≥ 63%/i);
-  assert.match(html, /Hold each fill to official market settlement/i);
-  assert.match(html, /41-market holdout produced no signals/i);
+  assert.match(html, /BTC 5-minute price-rung bot/i);
+  assert.match(html, /Wait 1:00/i);
+  assert.match(html, /If neither side crossed above \$0\.90/i);
   assert.match(html, /PAPER ONLY/i);
   assert.doesNotMatch(html, /Timed Entries and Recovery|final 60 seconds|0\.85 limit sell/i);
   assert.match(html, /color-scheme:\s*dark/i);
@@ -222,8 +256,9 @@ test('root and paired routes serve the sample-trained probability dashboard', as
   assert.doesNotMatch(html, /Shadow test|SHADOW ONLY|shadowCutoffComparison|triggerPriceShadow/i);
   assert.ok(html.indexOf('id="positions"') < html.indexOf('id="chart"'));
   assert.match(html, /mobile-first|grid-template-columns:repeat\(2/);
-  assert.match(html, /id="upProbability"/);
-  assert.match(html, /id="downProbability"/);
+  assert.match(html, /id="rungs"/);
+  assert.match(html, /id="upPrice"/);
+  assert.match(html, /id="downPrice"/);
   assert.match(html, /id="equity"/);
 });
 

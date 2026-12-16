@@ -23,13 +23,11 @@ function makeStubBot() {
   };
 }
 
-test('paper startup banner describes the sample-trained BTC probability strategy', () => {
+test('paper startup banner describes the price-rung BTC strategy', () => {
   const source = fs.readFileSync(require.resolve('../index'), 'utf8');
-  assert.match(source, /Experimental sample-trained LightGBM model scores UP and DOWN independently/i);
-  assert.match(source, /first midpoint is <= \$0\.35/i);
-  assert.match(source, /P\(midpoint reaches \$0\.75 before expiry\) >= 0\.63/i);
-  assert.match(source, /The \$0\.75 level is not an exit/i);
-  assert.match(source, /held to official settlement/i);
+  assert.match(source, /five 100-share resting price-rung orders for UP and DOWN/i);
+  assert.match(source, /At 4:00 cancel unfilled orders/i);
+  assert.match(source, /monitor held-side bids through the final minute/i);
   assert.match(source, /No wallet signing or live orders are enabled/i);
   assert.doesNotMatch(source, /Configured BTC direct-move strategy/i);
 });

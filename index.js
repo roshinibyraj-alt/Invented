@@ -9,6 +9,7 @@ const PostOpenThresholdBot = require('./post-open-threshold-bot');
 const BtcOneMinutePatternBot = require('./btc-one-minute-pattern-bot');
 const BtcDirectMoveBot = require('./btc-direct-move-bot');
 const HfSampleSwingBot = require('./hf-sample-swing-bot');
+const PriceRungLadderBot = require('./price-rung-ladder-bot');
 const BtcPrewindowLadderBot = require('./btc-prewindow-ladder-bot');
 const WICK_STRATEGY_ID = WickReclaimBot.STRATEGY.id;
 const WICK_HISTORY_RESET_REQUEST_ID = WickReclaimBot.RESET_REQUEST_ID;
@@ -17,6 +18,32 @@ const PRICE_RECOVERY_RESET_REQUEST_ID = PostOpenThresholdBot.RESET_REQUEST_ID;
 const PREVIOUS_PRICE_RECOVERY_STRATEGY_ID = PostOpenThresholdBot.PREVIOUS_STRATEGY_ID;
 async function restoreOrResetLedger(bot, savedLedger, strategyId) {
   const savedStrategyId = savedLedger?.snapshot?.strategy?.id || savedLedger?.strategyId;
+  if (strategyId === PriceRungLadderBot.STRATEGY.id) {
+    if (savedLedger && savedStrategyId === strategyId
+      && savedLedger.historyResetRequestId === PriceRungLadderBot.RESET_REQUEST_ID) {
+      bot.restoreLedger(savedLedger);
+      await bot.flushLedger();
+      return 'restored';
+    }
+    if (savedLedger && ![
+      strategyId,
+      PriceRungLadderBot.PREVIOUS_STRATEGY_ID,
+      BtcDirectMoveBot.STRATEGY.id,
+    ].includes(savedStrategyId)) {
+      throw new Error(`Cannot replace the unexpected paper ledger (${savedStrategyId || 'unknown strategy'}); the ledger was left untouched.`);
+    }
+    const archive = savedLedger
+      ? await (async () => {
+        if (!bot.ledgerStore?.archive) {
+          throw new Error('Cannot replace this strategy without a complete paper-ledger archive.');
+        }
+        return bot.ledgerStore.archive(savedLedger);
+      })()
+      : null;
+    bot.resetPaperHistory(savedLedger, archive, PriceRungLadderBot.RESET_REQUEST_ID);
+    await bot.flushLedger();
+    return savedLedger ? 'reset' : 'fresh';
+  }
   if (strategyId === HfSampleSwingBot.STRATEGY.id) {
     if (savedLedger && savedStrategyId === strategyId
       && savedLedger.historyResetRequestId === HfSampleSwingBot.RESET_REQUEST_ID) {
@@ -313,7 +340,7 @@ async function main() {
     return;
   }
 
-  const Bot = HfSampleSwingBot;
+  const Bot = PriceRungLadderBot;
   const startServer = require('./server');
   const fs = require('node:fs');
   const path = require('node:path');
@@ -333,7 +360,7 @@ async function main() {
   bot.start();
   const server = startServer(bot, process.env.PORT || 3000);
 
-  console.log('MODE: PAPER ONLY -- Experimental sample-trained LightGBM model scores UP and DOWN independently. A side may buy at visible asks when its first midpoint is <= $0.35 and P(midpoint reaches $0.75 before expiry) >= 0.63. The $0.75 level is not an exit; positions are held to official settlement. No wallet signing or live orders are enabled.');
+  console.log('MODE: PAPER ONLY -- Independently place five 100-share resting price-rung orders for UP and DOWN after 1:00. At 4:00 cancel unfilled orders, exit if neither side crossed above $0.90, otherwise monitor held-side bids through the final minute. No wallet signing or live orders are enabled.');
 
   let stopping = false;
   const shutdown = async () => {
