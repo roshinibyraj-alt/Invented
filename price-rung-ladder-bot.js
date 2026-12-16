@@ -4,13 +4,14 @@ const HfSampleSwingBot = require('./hf-sample-swing-bot');
 const { CalibratedBot } = require('./calibrated-bot');
 
 const STARTING_CAPITAL = 5000;
-const RESET_REQUEST_ID = 'invented-btc5m-price-rung-ladder-reset-20261216-v2';
+const RESET_REQUEST_ID = 'invented-btc5m-price-rung-ladder-reset-20261216-v3';
 const SIDES = Object.freeze(['UP', 'DOWN']);
 const ENTRY_START_SECONDS = 60;
 const ENTRY_CUTOFF_SECONDS = 240;
 const WINDOW_SECONDS = 300;
 const SHARES_PER_RUNG = 100;
 const FILL_TICK = 0.01;
+const EXIT_BID_FLOOR = 0.50;
 const EXIT_BID = 0.90;
 const RUNGS = Object.freeze([
   { trigger: 0.50, limit: 0.40 },
@@ -30,13 +31,14 @@ const STRATEGY = Object.freeze({
   entryRule: 'After 1:00, each side independently places one 100-share resting limit buy at each rung whose best ask is strictly above its trigger: $0.50→$0.40, $0.60→$0.50, $0.70→$0.60, $0.80→$0.70, and $0.90→$0.80.',
   sizing: '100 shares per rung, per side, per 5-minute market; available paper cash is reserved for open orders.',
   execution: 'Paper resting buys are eligible when a fresh best ask reaches at least $0.01 below the rung limit; visible asks confirm available shares, which are recorded at the exact posted limit with no maker fee.',
-  exitRule: 'Stop placing entries and cancel unfilled rungs at 4:00. If neither side crossed above $0.90 by then, sell all open positions. Otherwise monitor held-side best bids throughout the final minute and sell all if any falls below $0.90; remaining shares settle at official resolution.',
+  exitRule: 'Stop placing entries and cancel unfilled rungs at 4:00. During the final minute, sell each position only when its best bid is between $0.50 and $0.90 inclusive; below $0.50, keep monitoring and wait for recovery into the range. Remaining shares settle at official resolution.',
   config: Object.freeze({
     entryStartSeconds: ENTRY_START_SECONDS,
     entryCutoffSeconds: ENTRY_CUTOFF_SECONDS,
     windowSeconds: WINDOW_SECONDS,
     sharesPerRung: SHARES_PER_RUNG,
     fillBelowLimitBy: FILL_TICK,
+    exitBestBidMin: EXIT_BID_FLOOR,
     exitBestBid: EXIT_BID,
     priceReference: 'best ask for triggers and buy-fill confirmation; best bid for exits',
     fees: 'zero on modeled resting buys; current market taker fee schedule on exits',
@@ -405,6 +407,7 @@ class PriceRungLadderBot extends HfSampleSwingBot {
         || !Array.isArray(q.bids) || !q.bids.length) continue;
       const fee = this.takerFeeRate(market);
       const levels = this.depthPool(state, position.side, 'bids', q.bids)
+        .filter((level) => level.price >= EXIT_BID_FLOOR && level.price <= EXIT_BID)
         .sort((a, b) => b.price - a.price);
       for (const level of levels) {
         if (position.shares <= 1e-7) break;
@@ -453,9 +456,9 @@ class PriceRungLadderBot extends HfSampleSwingBot {
     const stillOpen = account.positions.some((position) =>
       position.marketId === market.id && Number(position.shares) > 1e-7);
     if (stillOpen) {
-      state.status = 'SELLING_OPEN_POSITIONS';
-      this.setDecision(state, 'EXIT_WAITING_FOR_DEPTH',
-        'The exit is active; waiting for fresh visible bid depth to sell remaining shares.');
+      state.status = 'WAITING_FOR_EXIT_PRICE_BAND';
+      this.setDecision(state, 'WAITING_FOR_EXIT_PRICE_BAND',
+        'The exit is active; waiting for each held-side bid to be within $0.50–$0.90 with visible depth.');
     } else {
       state.status = 'EXIT_COMPLETE';
       this.setDecision(state, 'EXIT_COMPLETE', state.exitReason || 'All open positions were sold.');
@@ -507,26 +510,38 @@ class PriceRungLadderBot extends HfSampleSwingBot {
       this.cancelOpenOrders(state, 'CUTOFF', now);
       const currentPositions = account.positions.filter((position) =>
         position.marketId === market.id && Number(position.shares) > 1e-7);
-      if (!state.crossedAboveNinety) {
-        this.triggerExit(state,
-          'At 4:00 neither side had crossed above $0.90; cancel remaining buys and sell open positions.',
-          now);
-      } else if (remaining <= 60 && currentPositions.some((position) => {
+      const positionsInExitBand = currentPositions.some((position) => {
+        const q = record.quotes?.[position.side];
+        const bid = Number(q?.bestBid);
+        return this.freshBidQuote(record, market, position.side, now)
+          && bid >= EXIT_BID_FLOOR && bid <= EXIT_BID;
+      });
+      const heldSideBelowExitFloor = currentPositions.some((position) => {
         const q = record.quotes?.[position.side];
         return this.freshBidQuote(record, market, position.side, now)
-          && Number(q.bestBid) < EXIT_BID;
-      })) {
+          && Number(q.bestBid) < EXIT_BID_FLOOR;
+      });
+      if (!state.crossedAboveNinety) {
         this.triggerExit(state,
-          'During the final minute a held side fell below a $0.90 best bid; sell all open positions.',
+          'At 4:00 neither side had crossed above $0.90; cancel remaining buys and monitor exits only in the $0.50–$0.90 best-bid range.',
+          now);
+      } else if (remaining <= 60 && positionsInExitBand) {
+        this.triggerExit(state,
+          'During the final minute a held-side best bid entered the $0.50–$0.90 exit range; sell eligible positions.',
           now);
       }
       if (state.exitTriggered) this.sellOpenPositions(state, market, record, now);
+      else if (remaining <= 60 && heldSideBelowExitFloor) {
+        state.status = 'WAITING_FOR_EXIT_PRICE_BAND';
+        this.setDecision(state, state.status,
+          'A held-side best bid is below $0.50; wait for it to recover into the $0.50–$0.90 sell range.');
+      }
       else {
         state.status = elapsed >= ENTRY_CUTOFF_SECONDS
           ? 'HOLDING_TO_SETTLEMENT'
           : 'LAST_MINUTE_MONITORING';
         this.setDecision(state, state.status,
-          'A side crossed above $0.90 before 4:00; hold positions unless a held-side best bid falls below $0.90 in the final minute.');
+          'A side crossed above $0.90 before 4:00; during the final minute, sell a position only when its best bid is $0.50–$0.90.');
       }
       record.status = state.status;
       this.updateMarks(account, market, record, now);

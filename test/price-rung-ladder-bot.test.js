@@ -84,7 +84,7 @@ test('confirms a resting buy one cent below its limit but records the exact rung
   assert.equal(order.fills[0].evidencePrice, 0.79);
 });
 
-test('at 4:00 exits positions if neither side crossed above $0.90 and cancels open rungs', () => {
+test('at 4:00 starts exit monitoring but waits below $0.50 before selling', () => {
   const { bot, setNow, setQuote } = makeBot();
   setNow(60);
   setQuote('UP', 0.75, 0.74);
@@ -98,21 +98,29 @@ test('at 4:00 exits positions if neither side crossed above $0.90 and cancels op
   assert.equal(bot.accounts['5m'].positions.length, 1);
 
   setNow(240);
-  setQuote('UP', 0.85, 0.80, START + 240_000, 1000, 100);
+  setQuote('UP', 0.85, 0.49, START + 240_000, 1000, 100);
   setQuote('DOWN', 0.50, 0.49, START + 240_000);
   bot.consider('5m', START + 240_000);
   const state = bot.stateFor(START);
   assert.equal(state.exitTriggered, true);
   assert.equal(state.crossedAboveNinety, false);
+  assert.equal(bot.accounts['5m'].positions.length, 1);
+  assert.equal(bot.accounts['5m'].history.length, 0);
+  assert.equal(state.status, 'WAITING_FOR_EXIT_PRICE_BAND');
+  assert.ok(state.orders.filter((order) => order.status === 'CANCELLED_AT_4_MINUTES').length > 0);
+
+  setNow(241);
+  setQuote('UP', 0.85, 0.50, START + 241_000, 1000, 100);
+  setQuote('DOWN', 0.50, 0.49, START + 241_000);
+  bot.consider('5m', START + 241_000);
   assert.equal(bot.accounts['5m'].positions.length, 0);
   assert.equal(bot.accounts['5m'].history.length, 1);
   assert.equal(bot.accounts['5m'].history[0].status, 'SOLD');
-  assert.equal(bot.accounts['5m'].history[0].exitPrice, 0.8);
-  assert.equal(bot.accounts['5m'].history[0].pnl, 20);
-  assert.ok(state.orders.filter((order) => order.status === 'CANCELLED_AT_4_MINUTES').length > 0);
+  assert.equal(bot.accounts['5m'].history[0].exitPrice, 0.5);
+  assert.equal(bot.accounts['5m'].history[0].pnl, -10);
 });
 
-test('after a pre-cutoff $0.90 crossing, holds until a held-side bid falls below $0.90 in the last minute', () => {
+test('after a $0.90 crossing, waits below $0.50 and sells at the inclusive $0.90 boundary', () => {
   const { bot, setNow, setQuote } = makeBot();
   setNow(60);
   setQuote('UP', 0.95, 0.94);
@@ -133,12 +141,21 @@ test('after a pre-cutoff $0.90 crossing, holds until a held-side bid falls below
   assert.equal(bot.accounts['5m'].positions.length, 1);
 
   setNow(270);
-  setQuote('UP', 0.90, 0.89, START + 270_000, 1000, 100);
+  setQuote('UP', 0.50, 0.49, START + 270_000, 1000, 100);
   setQuote('DOWN', 0.50, 0.49, START + 270_000);
   bot.consider('5m', START + 270_000);
+  assert.equal(bot.stateFor(START).exitTriggered, false);
+  assert.equal(bot.accounts['5m'].positions.length, 1);
+  assert.equal(bot.stateFor(START).status, 'WAITING_FOR_EXIT_PRICE_BAND');
+
+  setNow(271);
+  setQuote('UP', 0.91, 0.90, START + 271_000, 1000, 100);
+  setQuote('DOWN', 0.50, 0.49, START + 271_000);
+  bot.consider('5m', START + 271_000);
   assert.equal(bot.stateFor(START).exitTriggered, true);
   assert.equal(bot.accounts['5m'].positions.length, 0);
-  assert.equal(bot.accounts['5m'].history[0].exitReason.includes('final minute'), true);
+  assert.equal(bot.accounts['5m'].history[0].exitPrice, 0.9);
+  assert.match(bot.accounts['5m'].history[0].exitReason, /\$0\.50–\$0\.90/);
 });
 
 test('reset archives the current model ledger, starts clean at $5,000 and restores without resetting twice', async () => {
@@ -167,7 +184,7 @@ test('reset archives the current model ledger, starts clean at $5,000 and restor
 
   const paperTestLedger = {
     strategyId: PriceRungLadderBot.STRATEGY.id,
-    historyResetRequestId: 'invented-btc5m-price-rung-ladder-reset-20261216-v1',
+    historyResetRequestId: 'invented-btc5m-price-rung-ladder-reset-20261216-v2',
     accounts: {
       '5m': {
         initialCapital: 5000,

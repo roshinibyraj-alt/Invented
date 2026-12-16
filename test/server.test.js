@@ -253,7 +253,7 @@ test('root and paired routes serve the price-rung ladder dashboard', async t => 
   assert.match(html, /id="tradeCount"/);
   assert.doesNotMatch(html, /<details[^>]*>\s*<summary>Current window rungs/i);
   assert.match(html, /Wait 1:00/i);
-  assert.match(html, /If neither side crossed above \$0\.90/i);
+  assert.match(html, /sell only when each held-side best bid is between \$0\.50 and \$0\.90/i);
   assert.match(html, /PAPER ONLY/i);
   assert.doesNotMatch(html, /Timed Entries and Recovery|final 60 seconds|0\.85 limit sell/i);
   assert.match(html, /color-scheme:\s*dark/i);

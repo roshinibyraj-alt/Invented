@@ -92,8 +92,8 @@
       <div class="list" style="margin-top:10px">
         <div class="row"><div class="rowMain"><b>Entry</b><small>Wait 1:00. When either best ask is strictly above $0.50/$0.60/$0.70/$0.80/$0.90, place one 100-share resting buy at $0.40/$0.50/$0.60/$0.70/$0.80 respectively.</small></div></div>
         <div class="row"><div class="rowMain"><b>Fill</b><small>Confirm a buy when a fresh best ask reaches at least $0.01 below its limit. Use visible asks to confirm shares, but record fills exactly at the posted rung price; no resting-buy fee is modeled.</small></div></div>
-        <div class="row"><div class="rowMain"><b>At 4:00</b><small>Stop placing buys and cancel unfilled orders. If neither side crossed above $0.90, sell all open positions at visible bids.</small></div></div>
-        <div class="row"><div class="rowMain"><b>Final minute</b><small>If a side crossed $0.90 before 4:00, hold to settlement unless a held side’s best bid falls below $0.90; then sell all at visible bids.</small></div></div>
+        <div class="row"><div class="rowMain"><b>At 4:00</b><small>Stop placing buys and cancel unfilled orders. Monitor exits, but sell only when each held-side best bid is between $0.50 and $0.90.</small></div></div>
+        <div class="row"><div class="rowMain"><b>Final minute</b><small>If a held-side best bid is below $0.50, keep the position and wait for it to recover into the $0.50–$0.90 range. Prices above $0.90 remain open.</small></div></div>
         <div class="row"><div class="rowMain"><b>Safety</b><small>Paper-only. No wallet signing or live orders are enabled. Actual book depth and queue position can differ from this simulation.</small></div></div>
         <div id="events" class="list"><div class="empty">No activity yet</div></div>
       </div>
@@ -143,8 +143,10 @@
     $('orderSummary').textContent=`${openOrders} open · ${filledOrders} filled${partialOrders?` · ${partialOrders} partial`:''}`;
     $('reservedCash').textContent=money(a.reservedCash||0);
     $('exitStatus').textContent=w.exitTriggered
-      ? `Exit active: ${w.exitReason||'selling at visible bids'}`
-      : 'No exit triggered.';
+      ? `Exit active: ${w.exitReason||'selling within the $0.50–$0.90 bid range'}`
+      : w.phase==='WAITING_FOR_EXIT_PRICE_BAND'
+        ? 'Held-side bid is below $0.50; waiting for recovery into the sell range.'
+        : 'No exit triggered.';
     $('rungs').innerHTML=orders.length?orders.map(o=>{
       const fillCount=Number(o.filledShares||0).toFixed(2);
       const status=String(o.status||'').replaceAll('_',' ').toLowerCase();
