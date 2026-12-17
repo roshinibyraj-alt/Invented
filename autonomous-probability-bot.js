@@ -1,7 +1,7 @@
 'use strict';
 
 const { ProbabilityBot } = require('./probability-bot');
-const BinanceProbabilityFeed = require('./binance-probability-feed');
+const ChainlinkOnlyProbabilityFeed = require('./chainlink-only-probability-feed');
 const {
   fit,
   featuresFromForecast,
@@ -13,6 +13,8 @@ const {
 
 const STARTING_CAPITAL = 5000;
 const RESET_REQUEST_ID = 'invented-btc5m-autonomous-model-reset-20261217-v1';
+const MODEL_DATA_SOURCE_ID = 'polymarket-chainlink-data-streams-only-v1';
+const PREVIOUS_MODEL_DATA_SOURCE_ID = 'binance-btcusdt-aggtrade-v1';
 const STRATEGY = Object.freeze({
   id: 'invented-btc5m-autonomous-learning-v1',
   name: 'BTC 5m · autonomous probability learner',
@@ -31,7 +33,7 @@ const STRATEGY = Object.freeze({
   exitRule: 'Hold paper positions through official market resolution. No early take-profit or stop-loss.',
   sizing: 'Quarter-Kelly from conservative, fee-adjusted edge, capped at 1% of settled capital per window and 5% total unresolved exposure.',
   execution: 'Paper-only taker buys sweep fresh visible asks with the current market fee schedule; no wallet or live order code.',
-  warning: 'The model uses Binance BTC spot as a clearly labeled proxy for Chainlink-based settlement and widens uncertainty for that difference. Provisional entries require 40 paired settled forecasts, a 0.003 Brier improvement over raw, and candidate Brier below 0.300. Scores below 0.250 are fully validated against the 50/50 baseline.',
+  warning: 'All BTC price, momentum, and volatility inputs come only from the authenticated Polymarket Chainlink Data Streams feed; Binance fallback is disabled. The official opening reference comes from Polymarket. A feed-source change resets model calibration but preserves paper trades and balance. Provisional entries require 40 paired settled Chainlink forecasts, a 0.003 Brier improvement over raw, and candidate Brier below 0.300. Scores below 0.250 are fully validated against the 50/50 baseline.',
 });
 
 const SIDES = Object.freeze(['UP', 'DOWN']);
@@ -72,7 +74,7 @@ function binarySideProbability(model, side, field = 'up') {
 
 class AutonomousProbabilityBot extends ProbabilityBot {
   constructor(options = {}) {
-    const feed = options.feed || new BinanceProbabilityFeed({
+    const feed = options.feed || new ChainlinkOnlyProbabilityFeed({
       now: options.now || Date.now,
       fetchImpl: options.fetchImpl,
       WebSocketImpl: options.WebSocketImpl,
@@ -85,6 +87,7 @@ class AutonomousProbabilityBot extends ProbabilityBot {
     this.lastTrainingDigest = '';
     this.ledgerReset = null;
     this.historyResetRequestId = null;
+    this.archivedValidationBySource = {};
     this.tradeSequence = 0;
     this.windowSchedules = {};
     this.records['5m'].decision = null;
@@ -140,6 +143,7 @@ class AutonomousProbabilityBot extends ProbabilityBot {
       rawProbabilityUpAtCapture: Number(rawModel.up),
       candidateProbabilityUpAtCapture: Number(learnedModel.candidateUp ?? learnedModel.up),
       learnedProbabilityUpAtCapture: Number(learnedModel.up),
+      modelDataSourceId: MODEL_DATA_SOURCE_ID,
       probabilityUp: Number(learnedModel.up),
       probabilityDown: Number(learnedModel.down),
       lowerUp: Number(learnedModel.lowerUp),
@@ -538,6 +542,7 @@ class AutonomousProbabilityBot extends ProbabilityBot {
     this.tradeSequence = 0;
     this.validationSamples = [];
     this.learnerState = fit([]);
+    this.archivedValidationBySource = {};
     this.lastFittedSampleCount = 0;
     this.lastTrainingDigest = '';
     this.ledgerReset = {
@@ -581,8 +586,22 @@ class AutonomousProbabilityBot extends ProbabilityBot {
     this.tradeSequence = Number(saved.tradeSequence) || 0;
     this.ledgerReset = saved.ledgerReset || null;
     this.historyResetRequestId = saved.historyResetRequestId;
-    this.validationSamples = (Array.isArray(saved.validationSamples)
+    const savedDataSourceId = saved.modelDataSourceId || PREVIOUS_MODEL_DATA_SOURCE_ID;
+    const savedValidationSamples = (Array.isArray(saved.validationSamples)
       ? saved.validationSamples : []).slice(0, MAX_SAMPLES);
+    this.archivedValidationBySource = saved.archivedValidationBySource
+      && typeof saved.archivedValidationBySource === 'object'
+      ? { ...saved.archivedValidationBySource } : {};
+    if (savedDataSourceId === MODEL_DATA_SOURCE_ID) {
+      this.validationSamples = savedValidationSamples;
+    } else {
+      const archived = Array.isArray(this.archivedValidationBySource[savedDataSourceId])
+        ? this.archivedValidationBySource[savedDataSourceId] : [];
+      this.archivedValidationBySource[savedDataSourceId] = [...archived, ...savedValidationSamples]
+        .slice(-MAX_SAMPLES);
+      this.validationSamples = [];
+      this.log('Moved prior Binance-based calibration forecasts to an inactive archive; paper trades, open positions, and balance are preserved. Chainlink-only calibration starts fresh.');
+    }
     this.windowSchedules = {};
     for (const [key, schedule] of Object.entries(saved.windowSchedules || {})) {
       if (!schedule || !Number.isFinite(Number(schedule.windowStart))) continue;
@@ -592,11 +611,12 @@ class AutonomousProbabilityBot extends ProbabilityBot {
         attempts: attempt ? { autonomous: attempt } : {},
       };
     }
-    this.learnerState = saved.learnerState
+    this.learnerState = savedDataSourceId === MODEL_DATA_SOURCE_ID && saved.learnerState
       && Array.isArray(saved.learnerState.weights)
       && saved.learnerState.weights.length === 3
       ? saved.learnerState : fit(this.validationSamples);
-    this.lastFittedSampleCount = Number(saved.lastFittedSampleCount) || this.learnerState.sampleCount || 0;
+    this.lastFittedSampleCount = savedDataSourceId === MODEL_DATA_SOURCE_ID
+      ? Number(saved.lastFittedSampleCount) || this.learnerState.sampleCount || 0 : 0;
     this.lastTrainingDigest = this.validationSamples
       .filter((sample) => sample.winner === 'UP' || sample.winner === 'DOWN')
       .map((sample) => `${sample.windowStart}:${sample.winner}`).join('|');
@@ -614,6 +634,8 @@ class AutonomousProbabilityBot extends ProbabilityBot {
       accounts: this.accounts,
       events: this.events,
       tradeSequence: this.tradeSequence,
+      modelDataSourceId: MODEL_DATA_SOURCE_ID,
+      archivedValidationBySource: this.archivedValidationBySource,
       entryDepths: this.records['5m'].entryDepths || {},
       exitDepths: this.records['5m'].exitDepths || {},
       validationSamples: this.validationSamples,
@@ -714,6 +736,7 @@ class AutonomousProbabilityBot extends ProbabilityBot {
 AutonomousProbabilityBot.STRATEGY = STRATEGY;
 AutonomousProbabilityBot.STARTING_CAPITAL = STARTING_CAPITAL;
 AutonomousProbabilityBot.RESET_REQUEST_ID = RESET_REQUEST_ID;
+AutonomousProbabilityBot.MODEL_DATA_SOURCE_ID = MODEL_DATA_SOURCE_ID;
 AutonomousProbabilityBot.PREVIOUS_STRATEGY_ID = 'invented-btc5m-opposite-market-rung-ladder-v2';
 
 module.exports = AutonomousProbabilityBot;

@@ -3,6 +3,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const ProbabilityFeed = require('../probability-feed');
+const ChainlinkOnlyProbabilityFeed = require('../chainlink-only-probability-feed');
 
 const NOW = 1_800_000_000_000;
 
@@ -62,6 +63,54 @@ test('PolyBolt credentials are required before the time-value feed connects', ()
   assert.equal(FakeWebSocket.instances.length, 0);
   assert.equal(feed.snapshot().chainlink.status, 'AUTH_REQUIRED');
   assert.match(feed.evaluate({ end: NOW + 300_000 }).reason, /credentials.*Chainlink Data Streams/i);
+  feed.stop();
+});
+
+test('Chainlink-only feed blocks without credentials and never contacts Binance history', async () => {
+  FakeWebSocket.instances = [];
+  let requests = 0;
+  const feed = new ChainlinkOnlyProbabilityFeed(feedOptions({
+    apiKey: '',
+    secret: '',
+    passphrase: '',
+    chainlinkApiKey: '',
+    fetchImpl: async () => { requests += 1; throw new Error('unexpected network request'); },
+  }));
+  feed.start();
+  await feed.refreshHistory();
+
+  assert.equal(FakeWebSocket.instances.length, 0);
+  assert.equal(requests, 0);
+  assert.equal(feed.snapshot().chainlink.status, 'AUTH_REQUIRED');
+  assert.equal(feed.snapshot().binance.status, 'DISABLED');
+  assert.equal(feed.snapshot().fallbackDisabled, true);
+  assert.match(feed.evaluate({ end: NOW + 300_000 }).reason, /Chainlink Data Streams credentials.*Binance fallback is disabled/);
+  feed.stop();
+});
+
+test('Chainlink-only feed forecasts from Chainlink history and never reads Binance data', async () => {
+  let requests = 0;
+  const feed = new ChainlinkOnlyProbabilityFeed(feedOptions({
+    fetchImpl: async () => { requests += 1; throw new Error('unexpected Binance request'); },
+  }));
+  const start = NOW - 100_000;
+  feed.reference = { start, price: 90000 };
+  feed.chainlink = Array.from({ length: 650 }, (_, index) => ({
+    at: NOW - (649 - index) * 1000,
+    price: 90000 + index * 0.02,
+  }));
+  feed.binance = Array.from({ length: 650 }, (_, index) => ({
+    at: NOW - (649 - index) * 1000,
+    price: 110000 - index,
+  }));
+  await feed.refreshHistory();
+  const result = feed.evaluate({ start, end: NOW + 100_000 });
+
+  assert.equal(requests, 0);
+  assert.equal(result.status, 'READY');
+  assert.equal(result.priceSource, 'CHAINLINK_DATA_STREAMS_ONLY');
+  assert.equal(result.spot, feed.chainlink.at(-1).price);
+  assert.equal(feed.snapshot().binance.status, 'DISABLED');
   feed.stop();
 });
 

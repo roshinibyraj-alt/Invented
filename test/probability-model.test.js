@@ -60,3 +60,35 @@ test('Chainlink input retains explicit source and aligned-feed basis treatment',
   assert.equal(result.priceSource, 'CHAINLINK');
   assert.match(result.settlementBasis, /Chainlink spot average/);
 });
+
+test('Chainlink-only mode uses its own history and never falls back to Binance', () => {
+  const chainlink = history({ base: 90000, drift: 0.02 });
+  const result = probabilityModel({
+    now: NOW,
+    end: NOW + 100_000,
+    beatPrice: 90000,
+    binance: history({ base: 110000, drift: -1 }),
+    chainlink,
+    chainlinkOnly: true,
+  });
+
+  assert.equal(result.status, 'READY');
+  assert.equal(result.priceSource, 'CHAINLINK_DATA_STREAMS_ONLY');
+  assert.equal(result.spot, chainlink.at(-1).price);
+  assert.equal(result.basisUsd, 0);
+  assert.match(result.settlementBasis, /use only the Chainlink Data Streams/);
+});
+
+test('Chainlink-only mode waits for Chainlink history even when Binance history exists', () => {
+  const result = probabilityModel({
+    now: NOW,
+    end: NOW + 100_000,
+    beatPrice: 90000,
+    binance: history(),
+    chainlink: [],
+    chainlinkOnly: true,
+  });
+
+  assert.equal(result.status, 'WAITING');
+  assert.match(result.reason, /Chainlink BTC\/USD history; Binance fallback is disabled/);
+});

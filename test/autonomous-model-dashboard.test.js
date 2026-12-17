@@ -61,7 +61,7 @@ test('mobile dashboard renders side probabilities, net edges, feed state, outcom
       distanceUsd: 9,
       momentumUsdPerSecond: 0.1,
       learnerConfidence: 0.2,
-      priceSource: 'BINANCE_BTCUSDT_AGGTRADE_WS',
+      priceSource: 'CHAINLINK_DATA_STREAMS_ONLY',
     },
     validation: {
       status: 'LEARNING',
@@ -71,8 +71,11 @@ test('mobile dashboard renders side probabilities, net edges, feed state, outcom
       learnedBrierScore: 0.15,
     },
     feed: {
-      source: 'Binance BTCUSDT aggregate-trade WebSocket',
-      binance: { status: 'CONNECTED', samples: 600 },
+      source: 'Polymarket Chainlink Data Streams',
+      chainlinkOnly: true,
+      fallbackDisabled: true,
+      chainlink: { status: 'READY', samples: 600 },
+      binance: { status: 'DISABLED', samples: 0 },
     },
     currentWindow: {
       title: 'BTC Up or Down',
@@ -103,14 +106,16 @@ test('mobile dashboard renders side probabilities, net edges, feed state, outcom
   assert.equal(elements.get('settledSamples').textContent, '40');
   assert.equal(elements.get('rawBrier').textContent, '0.180');
   assert.equal(elements.get('learnedBrier').textContent, '0.150');
-  assert.equal(elements.get('feeds').textContent, 'Binance CONNECTED · 600 pts');
-  assert.equal(elements.get('settlementBasis').textContent, 'Binance proxy, not Chainlink');
+  assert.equal(elements.get('feeds').textContent, 'Chainlink READY · 600 pts · Binance disabled');
+  assert.equal(elements.get('settlementBasis').textContent, 'Chainlink only');
   assert.match(elements.get('history').innerHTML, /UP won from a moderate positive distance/);
 });
 
 test('dashboard is mobile-first, paper-only, and does not claim model quality before validation', () => {
   assert.match(html, /name="viewport"/);
   assert.match(html, /paper only/i);
+  assert.match(html, /Binance is disabled/);
+  assert.match(html, /ten minutes of Chainlink history/);
   assert.match(html, /not proof that any trade will be profitable/i);
   assert.match(html, /60–120s left/);
   assert.match(html, /quarter-Kelly/i);

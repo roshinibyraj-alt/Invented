@@ -3,6 +3,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const AutonomousProbabilityBot = require('../autonomous-probability-bot');
+const ChainlinkOnlyProbabilityFeed = require('../chainlink-only-probability-feed');
 const { quote } = require('../calibrated-bot');
 const { fit, featuresFromForecast } = require('../autonomous-learning-model');
 const { restoreOrResetLedger } = require('../index');
@@ -125,6 +126,67 @@ test('strategy is paper-only, has bounded risk, and uses the specified decision 
   assert.equal(strategy.minimumConservativeEdge, 0.03);
   assert.equal(strategy.minimumEntryValidationSamples, 40);
   assert.equal(strategy.maximumEntryBrierScore, 0.30);
+});
+
+test('the active bot defaults to Chainlink-only with Binance explicitly disabled', () => {
+  const bot = new AutonomousProbabilityBot({ now: () => START });
+  assert.ok(bot.feed instanceof ChainlinkOnlyProbabilityFeed);
+  assert.equal(bot.feed.snapshot().chainlinkOnly, true);
+  assert.equal(bot.feed.snapshot().fallbackDisabled, true);
+  assert.equal(bot.feed.snapshot().binance.status, 'DISABLED');
+  bot.feed.stop();
+});
+
+test('switching to Chainlink-only keeps paper trades and archives old Binance calibration', () => {
+  const f = fixture();
+  const oldSample = {
+    windowStart: START - 300_000,
+    winner: 'DOWN',
+    learningFeatures: [0.5, 0.2, 0.1],
+    rawProbabilityUpAtCapture: 0.7,
+    candidateProbabilityUpAtCapture: 0.6,
+  };
+  const priorTrade = {
+    id: 'prior-binance-trade',
+    strategyId: AutonomousProbabilityBot.STRATEGY.id,
+    side: 'DOWN',
+    initialShares: 10,
+    grossCost: 2,
+    entryFees: 0.1,
+    proceeds: 0,
+    pnl: -2.1,
+  };
+  const saved = {
+    strategyId: AutonomousProbabilityBot.STRATEGY.id,
+    historyResetRequestId: AutonomousProbabilityBot.RESET_REQUEST_ID,
+    accounts: {
+      '5m': {
+        initialCapital: 5000,
+        cash: 4997.9,
+        positions: [],
+        history: [priorTrade],
+        equityCurve: [],
+      },
+    },
+    events: [],
+    tradeSequence: 1,
+    validationSamples: [oldSample],
+    learnerState: fit([oldSample]),
+    windowSchedules: {},
+  };
+  const restored = new AutonomousProbabilityBot({ feed: f.bot.feed, now: f.now });
+
+  restored.restoreLedger(saved);
+
+  assert.equal(restored.accounts['5m'].cash, 4997.9);
+  assert.deepEqual(restored.accounts['5m'].history, [priorTrade]);
+  assert.equal(restored.validationSamples.length, 0);
+  assert.equal(restored.learnerState.sampleCount, 0);
+  assert.deepEqual(
+    restored.archivedValidationBySource['binance-btcusdt-aggtrade-v1'],
+    [oldSample],
+  );
+  assert.match(restored.events[0].message, /paper trades, open positions, and balance are preserved/);
 });
 
 test('model remains blocked before calibration, then enters once after calibrated edge validation', () => {
