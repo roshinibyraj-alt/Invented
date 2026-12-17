@@ -124,7 +124,7 @@ test('strategy is paper-only, has bounded risk, and uses the specified decision 
   assert.equal(strategy.maxOpenExposurePct, 0.05);
   assert.equal(strategy.minimumConservativeEdge, 0.03);
   assert.equal(strategy.minimumEntryValidationSamples, 40);
-  assert.equal(strategy.maximumEntryBrierScore, 0.25);
+  assert.equal(strategy.maximumEntryBrierScore, 0.30);
 });
 
 test('model remains blocked before calibration, then enters once after calibrated edge validation', () => {
@@ -154,6 +154,18 @@ test('model remains blocked before calibration, then enters once after calibrate
 
   f.at(221, { upAsk: 0.59, downAsk: 0.41 });
   assert.equal(account.positions.length, 1, 'a window may only enter once');
+});
+
+test('provisional calibration permits paper entry while showing the weaker validation status', () => {
+  const f = fixture({
+    feesEnabled: true,
+    validated: true,
+    calibration: { winner: 'DOWN', raw: 0.54, candidate: 0.526, count: 120 },
+  });
+  f.at(220, { upAsk: 0.03, downAsk: 0.98 });
+  assert.equal(f.bot.accounts['5m'].positions.length, 1);
+  assert.equal(f.bot.records['5m'].model.entryMode, 'PROVISIONAL');
+  assert.match(f.bot.records['5m'].model.learningGuard, /Provisional entries enabled/);
 });
 
 test('the model abstains when neither side clears the conservative fee-adjusted edge', () => {

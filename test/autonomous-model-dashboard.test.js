@@ -115,3 +115,24 @@ test('dashboard is mobile-first, paper-only, and does not claim model quality be
   assert.match(html, /60–120s left/);
   assert.match(html, /quarter-Kelly/i);
 });
+
+test('dashboard labels eligible but not fully calibrated entries as provisional', async () => {
+  const elements = await render({
+    status: 'RUNNING',
+    mode: 'PAPER',
+    accounts: { '5m': { positions: [], history: [], equityCurve: [] } },
+    model: {
+      status: 'READY',
+      tradeEligible: true,
+      entryMode: 'PROVISIONAL',
+      learningGuard: 'Provisional entries enabled: candidate Brier 0.277 is below the 0.300 ceiling.',
+    },
+    validation: { settledWindows: 49, pendingWindows: 0 },
+    feed: { binance: { status: 'CONNECTED', samples: 600 } },
+    currentWindow: { decision: { action: 'WAIT' }, sideScores: {} },
+    events: [],
+  });
+  assert.equal(elements.get('learningStatus').textContent, 'PROVISIONAL ENTRY');
+  assert.equal(elements.get('learningStatus').className, 'badge warn');
+  assert.match(elements.get('learningGuard').textContent, /0\.300 ceiling/);
+});

@@ -154,8 +154,9 @@
     $('settlementBasis').textContent=m.priceSource==='BINANCE_BTCUSDT_AGGTRADE_WS'
       ?'Binance proxy, not Chainlink':'Waiting for source';
     const learnerStatus=m.learnerStatus||learning.status||'WARMING_UP';
-    $('learningStatus').textContent=m.tradeEligible?'ENTRY READY':'ENTRY BLOCKED';
-    $('learningStatus').className='badge '+(m.tradeEligible?'good':'warn');
+    $('learningStatus').textContent=!m.tradeEligible?'ENTRY BLOCKED'
+      :m.entryMode==='PROVISIONAL'?'PROVISIONAL ENTRY':'ENTRY READY';
+    $('learningStatus').className='badge '+(m.tradeEligible&&m.entryMode!=='PROVISIONAL'?'good':'warn');
     $('settledSamples').textContent=String(learning.settledWindows||0);
     $('pendingSamples').textContent=String(learning.pendingWindows||0);
     $('rawBrier').textContent=num(learning.rawBrierScore)==null?'—':Number(learning.rawBrierScore).toFixed(3);

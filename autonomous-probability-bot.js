@@ -31,7 +31,7 @@ const STRATEGY = Object.freeze({
   exitRule: 'Hold paper positions through official market resolution. No early take-profit or stop-loss.',
   sizing: 'Quarter-Kelly from conservative, fee-adjusted edge, capped at 1% of settled capital per window and 5% total unresolved exposure.',
   execution: 'Paper-only taker buys sweep fresh visible asks with the current market fee schedule; no wallet or live order code.',
-  warning: 'The model uses Binance BTC spot as a clearly labeled proxy for Chainlink-based settlement and widens uncertainty for that difference. Entries stay blocked until chronological candidate calibration has at least 40 paired settled forecasts, beats the raw model by 0.003 Brier points, and scores below the 0.250 50/50 baseline.',
+  warning: 'The model uses Binance BTC spot as a clearly labeled proxy for Chainlink-based settlement and widens uncertainty for that difference. Provisional entries require 40 paired settled forecasts, a 0.003 Brier improvement over raw, and candidate Brier below 0.300. Scores below 0.250 are fully validated against the 50/50 baseline.',
 });
 
 const SIDES = Object.freeze(['UP', 'DOWN']);

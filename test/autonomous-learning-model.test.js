@@ -86,7 +86,7 @@ test('recent candidate calibration cannot influence trades unless it beats the r
   assert.ok(result.candidateUp < result.up, 'the candidate can keep learning while live decisions stay on the baseline');
 });
 
-test('entries require enough paired forecasts and candidate Brier below the 50/50 baseline', () => {
+test('entry validation enforces sample, raw-improvement, and provisional Brier thresholds', () => {
   const rawModel = {
     status: 'READY', up: 0.8, down: 0.2, lowerUp: 0.72, lowerDown: 0.12,
     uncertaintyMargin: 0.08, expectedRemainingMoveUsd: 40,
@@ -101,7 +101,7 @@ test('entries require enough paired forecasts and candidate Brier below the 50/5
   assert.equal(result.tradeEligible, false);
   assert.equal(result.entryValidationSamples, MIN_ENTRY_VALIDATION_SAMPLES);
   assert.equal(result.entryBrierThreshold, MAX_ENTRY_BRIER_SCORE);
-  assert.match(result.learningGuard, /not below the 0\.250 50\/50 baseline/);
+  assert.match(result.learningGuard, /not below the 0\.300 provisional ceiling/);
 
   const validated = samples.map((sample) => ({
     ...sample,
@@ -110,7 +110,18 @@ test('entries require enough paired forecasts and candidate Brier below the 50/5
   }));
   const eligible = predict(rawModel, fit(validated), validated);
   assert.equal(eligible.tradeEligible, true);
+  assert.equal(eligible.entryMode, 'VALIDATED');
   assert.match(eligible.learningGuard, /passed the 40-window validation/);
+
+  const provisional = downOnlySamples(MIN_ENTRY_VALIDATION_SAMPLES).map((sample) => ({
+    ...sample,
+    rawProbabilityUpAtCapture: 0.54,
+    candidateProbabilityUpAtCapture: 0.526,
+  }));
+  const provisionalResult = predict(rawModel, fit(provisional), provisional);
+  assert.equal(provisionalResult.tradeEligible, true);
+  assert.equal(provisionalResult.entryMode, 'PROVISIONAL');
+  assert.match(provisionalResult.learningGuard, /Provisional entries enabled/);
 });
 
 test('validation summary scores predictions as recorded before outcomes and explains limitations', () => {

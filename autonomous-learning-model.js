@@ -2,7 +2,8 @@
 
 const MIN_TRAINING_SAMPLES = 30;
 const MIN_ENTRY_VALIDATION_SAMPLES = 40;
-const MAX_ENTRY_BRIER_SCORE = 0.25;
+const MAX_ENTRY_BRIER_SCORE = 0.30;
+const VALIDATED_ENTRY_BRIER_SCORE = 0.25;
 const MAX_TRAINING_SAMPLES = 1200;
 const FEATURE_COUNT = 3;
 const PRIOR_WEIGHTS = Object.freeze([1, 0, 0]);
@@ -121,9 +122,11 @@ function predict(model, learner, samples = []) {
   const validationReady = comparisonRows.length >= MIN_ENTRY_VALIDATION_SAMPLES;
   const validationHold = validationReady
     && !(candidateBrier <= rawBrier - 0.003);
-  const candidateBeatsCoinFlip = Number.isFinite(candidateBrier)
+  const candidateWithinProvisionalCap = Number.isFinite(candidateBrier)
     && candidateBrier < MAX_ENTRY_BRIER_SCORE;
-  const tradeEligible = validationReady && !validationHold && candidateBeatsCoinFlip;
+  const tradeEligible = validationReady && !validationHold && candidateWithinProvisionalCap;
+  const entryMode = !tradeEligible ? 'BLOCKED'
+    : candidateBrier < VALIDATED_ENTRY_BRIER_SCORE ? 'VALIDATED' : 'PROVISIONAL';
   const appliedConfidence = validationHold ? 0 : confidence;
   const up = clamp(rawUp + appliedConfidence * (fittedUp - rawUp), 0.02, 0.98);
   const rawMargin = Math.max(0, Number(model.uncertaintyMargin) || 0);
@@ -148,16 +151,20 @@ function predict(model, learner, samples = []) {
     learnerStatus: validationHold ? 'VALIDATION_HOLD'
       : count < MIN_TRAINING_SAMPLES ? 'WARMING_UP' : 'LEARNING',
     tradeEligible,
+    entryMode,
     entryValidationSamples: comparisonRows.length,
     minimumEntryValidationSamples: MIN_ENTRY_VALIDATION_SAMPLES,
     entryBrierThreshold: MAX_ENTRY_BRIER_SCORE,
+    validatedEntryBrierThreshold: VALIDATED_ENTRY_BRIER_SCORE,
     learningGuard: validationHold
       ? `Entries blocked: candidate Brier ${candidateBrier.toFixed(3)} did not beat raw Brier ${rawBrier.toFixed(3)} by at least 0.003.`
       : !validationReady
         ? `Entries blocked: collecting ${MIN_ENTRY_VALIDATION_SAMPLES - comparisonRows.length} more paired resolved forecasts before validation.`
-        : !candidateBeatsCoinFlip
-          ? `Entries blocked: candidate Brier ${candidateBrier.toFixed(3)} is not below the 0.250 50/50 baseline.`
-          : 'Candidate calibration passed the 40-window validation and beat both the raw model and 0.250 baseline.',
+        : !candidateWithinProvisionalCap
+          ? `Entries blocked: candidate Brier ${candidateBrier.toFixed(3)} is not below the 0.300 provisional ceiling.`
+          : entryMode === 'PROVISIONAL'
+            ? `Provisional entries enabled: candidate Brier ${candidateBrier.toFixed(3)} is below the 0.300 ceiling and beats raw Brier by ${(rawBrier - candidateBrier).toFixed(3)}.`
+            : 'Candidate calibration passed the 40-window validation, beat raw Brier by 0.003, and is below the 0.250 50/50 baseline.',
     candidateBrierScore: candidateBrier,
     comparisonRawBrierScore: rawBrier,
     learnerSamples: count,
@@ -178,6 +185,8 @@ function summary(samples, learner) {
   const tradeEligible = entryValidationReady
     && candidateComparisonBrier <= rawComparisonBrier - 0.003
     && candidateComparisonBrier < MAX_ENTRY_BRIER_SCORE;
+  const entryMode = !tradeEligible ? 'BLOCKED'
+    : candidateComparisonBrier < VALIDATED_ENTRY_BRIER_SCORE ? 'VALIDATED' : 'PROVISIONAL';
   return {
     status: learner?.status || (rows.length < MIN_TRAINING_SAMPLES ? 'WARMING_UP' : 'LEARNING'),
     settledWindows: rows.length,
@@ -191,7 +200,9 @@ function summary(samples, learner) {
     entryValidationSamples: paired.length,
     minimumEntryValidationSamples: MIN_ENTRY_VALIDATION_SAMPLES,
     entryBrierThreshold: MAX_ENTRY_BRIER_SCORE,
+    validatedEntryBrierThreshold: VALIDATED_ENTRY_BRIER_SCORE,
     tradeEligible,
+    entryMode,
     recentRawBrierScore: rawComparisonBrier,
     recentLearnedBrierScore: brierScore(scored.slice(0, 100), 'learnedProbabilityUpAtCapture'),
     recentCandidateBrierScore: candidateComparisonBrier,
@@ -206,6 +217,7 @@ module.exports = {
   MAX_TRAINING_SAMPLES,
   MIN_ENTRY_VALIDATION_SAMPLES,
   MIN_TRAINING_SAMPLES,
+  VALIDATED_ENTRY_BRIER_SCORE,
   featuresFromForecast,
   fit,
   predict,
