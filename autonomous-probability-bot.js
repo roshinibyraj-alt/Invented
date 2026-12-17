@@ -2,7 +2,14 @@
 
 const { ProbabilityBot } = require('./probability-bot');
 const BinanceProbabilityFeed = require('./binance-probability-feed');
-const { fit, featuresFromForecast, predict, summary } = require('./autonomous-learning-model');
+const {
+  fit,
+  featuresFromForecast,
+  predict,
+  summary,
+  MIN_ENTRY_VALIDATION_SAMPLES,
+  MAX_ENTRY_BRIER_SCORE,
+} = require('./autonomous-learning-model');
 
 const STARTING_CAPITAL = 5000;
 const RESET_REQUEST_ID = 'invented-btc5m-autonomous-model-reset-20261217-v1';
@@ -15,6 +22,8 @@ const STRATEGY = Object.freeze({
   startingCapital: STARTING_CAPITAL,
   decisionWindowSecondsRemaining: Object.freeze([60, 120]),
   minimumConservativeEdge: 0.03,
+  minimumEntryValidationSamples: MIN_ENTRY_VALIDATION_SAMPLES,
+  maximumEntryBrierScore: MAX_ENTRY_BRIER_SCORE,
   maxStakePerWindowPct: 0.01,
   maxOpenExposurePct: 0.05,
   kellyFraction: 0.25,
@@ -22,7 +31,7 @@ const STRATEGY = Object.freeze({
   exitRule: 'Hold paper positions through official market resolution. No early take-profit or stop-loss.',
   sizing: 'Quarter-Kelly from conservative, fee-adjusted edge, capped at 1% of settled capital per window and 5% total unresolved exposure.',
   execution: 'Paper-only taker buys sweep fresh visible asks with the current market fee schedule; no wallet or live order code.',
-  warning: 'The model uses Binance BTC spot as a clearly labeled proxy for Chainlink-based settlement and widens uncertainty for that difference. It is not proven edge. Learning is trained chronologically from one forecast per window in the 60–120-second decision range.',
+  warning: 'The model uses Binance BTC spot as a clearly labeled proxy for Chainlink-based settlement and widens uncertainty for that difference. Entries stay blocked until chronological candidate calibration has at least 40 paired settled forecasts, beats the raw model by 0.003 Brier points, and scores below the 0.250 50/50 baseline.',
 });
 
 const SIDES = Object.freeze(['UP', 'DOWN']);
@@ -162,15 +171,20 @@ class AutonomousProbabilityBot extends ProbabilityBot {
     return Object.fromEntries(SIDES.map((side) => {
       const quote = this.records['5m'].quotes[side];
       const fresh = this.fresh(quote, market, side, now);
-      const ask = fresh ? Number(quote.bestAsk) : NaN;
+      const rawAsk = quote?.bestAsk;
+      const ask = fresh && rawAsk != null && Number.isFinite(Number(rawAsk))
+        && Number(rawAsk) > 0 && Number(rawAsk) < 1 ? Number(rawAsk) : NaN;
       const lowerProbability = binarySideProbability(model, side, 'lower');
       const perShareFee = fresh && fees && Number.isFinite(ask)
         ? unitFee(ask, fees) : NaN;
       const allInBestAsk = ask + perShareFee;
+      const rawBid = quote?.bestBid;
+      const bid = fresh && rawBid != null && Number.isFinite(Number(rawBid))
+        && Number(rawBid) > 0 && Number(rawBid) < 1 ? Number(rawBid) : null;
       return [side, {
         probability: binarySideProbability(model, side, 'up'),
         lowerProbability,
-        bestBid: fresh ? Number(quote.bestBid) : null,
+        bestBid: bid,
         bestAsk: Number.isFinite(ask) ? ask : null,
         feePerShare: Number.isFinite(perShareFee) ? perShareFee : null,
         allInBestAsk: Number.isFinite(allInBestAsk) ? allInBestAsk : null,
@@ -311,9 +325,26 @@ class AutonomousProbabilityBot extends ProbabilityBot {
         });
       return;
     }
+    if (learnedModel.tradeEligible !== true) {
+      this.recordModelDecision(record, schedule, 'NO_TRADE',
+        learnedModel.learningGuard || 'Model calibration has not passed the entry validation checks.', {
+          elapsedSeconds,
+          secondsRemaining,
+          sideScores: scores,
+          entryValidationSamples: learnedModel.entryValidationSamples || 0,
+          minimumEntryValidationSamples: STRATEGY.minimumEntryValidationSamples,
+          candidateBrierScore: learnedModel.candidateBrierScore ?? null,
+          entryBrierThreshold: STRATEGY.maximumEntryBrierScore,
+        });
+      return;
+    }
 
-    const quotesFresh = SIDES.every((side) => this.fresh(record.quotes[side], market, side, now)
-      && Number.isFinite(Number(record.quotes[side].bestAsk)));
+    const quotesFresh = SIDES.every((side) => {
+      const quote = record.quotes[side];
+      const ask = quote?.bestAsk;
+      return this.fresh(quote, market, side, now) && ask != null
+        && Number.isFinite(Number(ask)) && Number(ask) > 0 && Number(ask) < 1;
+    });
     if (!quotesFresh) {
       this.decide(record, 'WAIT', 'Waiting for fresh UP and DOWN ask books before choosing a side.', {
         secondsRemaining, sideScores: scores,

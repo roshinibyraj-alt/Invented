@@ -4,6 +4,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const AutonomousProbabilityBot = require('../autonomous-probability-bot');
 const { quote } = require('../calibrated-bot');
+const { fit, featuresFromForecast } = require('../autonomous-learning-model');
 const { restoreOrResetLedger } = require('../index');
 
 const START = 1_750_000_000_000;
@@ -28,7 +29,26 @@ function readyModel(overrides = {}) {
   };
 }
 
-function fixture({ model = readyModel(), feesEnabled = false, cash = 5000 } = {}) {
+function seedValidatedCalibration(bot, model, { winner = 'UP', raw = 0.5, candidate = 0.75, count = 120 } = {}) {
+  const features = featuresFromForecast(model);
+  bot.validationSamples = Array.from({ length: count }, (_, index) => ({
+    windowStart: START - (index + 1) * 300_000,
+    winner,
+    learningFeatures: features,
+    rawProbabilityUpAtCapture: raw,
+    candidateProbabilityUpAtCapture: candidate,
+  }));
+  bot.learnerState = fit(bot.validationSamples);
+}
+
+function fixture({
+  model = readyModel(),
+  feesEnabled = false,
+  cash = 5000,
+  validated = false,
+  calibration,
+  priorLosses = 0,
+} = {}) {
   let now = START + 220_000;
   const market = {
     id: 'btc-5m-autonomous-test',
@@ -54,7 +74,14 @@ function fixture({ model = readyModel(), feesEnabled = false, cash = 5000 } = {}
     stop() {},
   };
   const bot = new AutonomousProbabilityBot({ marketData: data, feed, now: () => now });
+  if (validated) seedValidatedCalibration(bot, model, calibration);
   bot.accounts['5m'].cash = cash;
+  bot.accounts['5m'].history = Array.from({ length: priorLosses }, (_, index) => ({
+    id: `prior-loss-${index}`,
+    side: 'UP',
+    winner: 'DOWN',
+    pnl: -1,
+  }));
   const record = bot.records['5m'];
   record.market = market;
 
@@ -96,10 +123,18 @@ test('strategy is paper-only, has bounded risk, and uses the specified decision 
   assert.equal(strategy.maxStakePerWindowPct, 0.01);
   assert.equal(strategy.maxOpenExposurePct, 0.05);
   assert.equal(strategy.minimumConservativeEdge, 0.03);
+  assert.equal(strategy.minimumEntryValidationSamples, 40);
+  assert.equal(strategy.maximumEntryBrierScore, 0.25);
 });
 
-test('model waits before the decision window and enters once using a fee-adjusted conservative edge', () => {
-  const f = fixture({ feesEnabled: true });
+test('model remains blocked before calibration, then enters once after calibrated edge validation', () => {
+  const unvalidated = fixture({ feesEnabled: true });
+  unvalidated.at(220, { upAsk: 0.03, downAsk: 0.98 });
+  assert.equal(unvalidated.bot.accounts['5m'].positions.length, 0);
+  assert.equal(unvalidated.record.decision.action, 'NO_TRADE');
+  assert.match(unvalidated.record.decision.reason, /Entries blocked/);
+
+  const f = fixture({ feesEnabled: true, validated: true });
   f.at(80);
   assert.equal(f.bot.accounts['5m'].positions.length, 0);
   assert.match(f.record.decision.reason, /120 seconds remaining/);
@@ -114,7 +149,7 @@ test('model waits before the decision window and enters once using a fee-adjuste
   assert.ok(position.entryFees > 0);
   assert.ok(position.entryModel.conservativeEdge >= 0.03);
   assert.ok(position.mark, 'the dashboard should have an entry-time mark');
-  assert.equal(f.bot.validationSamples.length, 1);
+  assert.equal(f.bot.validationSamples.length, 121);
   assert.equal(f.bot.windowSchedules[String(START)].attempts.autonomous.action, 'TRADED');
 
   f.at(221, { upAsk: 0.59, downAsk: 0.41 });
@@ -123,16 +158,47 @@ test('model waits before the decision window and enters once using a fee-adjuste
 
 test('the model abstains when neither side clears the conservative fee-adjusted edge', () => {
   const f = fixture({
+    validated: true,
     model: readyModel({ up: 0.62, down: 0.38, lowerUp: 0.55, lowerDown: 0.31 }),
   });
-  f.at(220, { upAsk: 0.55, downAsk: 0.35 });
+  f.at(220, { upAsk: 0.95, downAsk: 0.35 });
   assert.equal(f.bot.accounts['5m'].positions.length, 0);
   assert.equal(f.bot.windowSchedules[String(START)].attempts.autonomous.action, 'NO_TRADE');
   assert.match(f.record.decision.reason, /minimum 3\.0¢/);
 });
 
+test('DOWN can enter after prior losing UP trades when its validated conservative edge qualifies', () => {
+  const model = readyModel({ up: 0.35, down: 0.65, lowerUp: 0.27, lowerDown: 0.57 });
+  const f = fixture({
+    model,
+    validated: true,
+    calibration: { winner: 'DOWN', raw: 0.5, candidate: 0.25, count: 120 },
+    priorLosses: 9,
+  });
+  f.at(220, { upAsk: 0.55, downAsk: 0.35 });
+  assert.equal(f.bot.accounts['5m'].positions.length, 1);
+  assert.equal(f.bot.accounts['5m'].positions[0].side, 'DOWN');
+  assert.equal(f.bot.windowSchedules[String(START)].attempts.autonomous.action, 'TRADED');
+});
+
+test('a missing UP ask cannot become a false zero-price edge', () => {
+  const model = readyModel({ up: 0.35, down: 0.65, lowerUp: 0.27, lowerDown: 0.57 });
+  const f = fixture({
+    model,
+    validated: true,
+    calibration: { winner: 'DOWN', raw: 0.5, candidate: 0.25, count: 120 },
+  });
+  f.at(220, { upAsk: null, upBid: 0.01, downAsk: 0.35 });
+  assert.equal(f.record.edges.UP.bestAsk, null);
+  assert.equal(f.record.edges.UP.allInBestAsk, null);
+  assert.equal(f.record.edges.UP.conservativeEdge, null);
+  assert.equal(f.bot.accounts['5m'].positions.length, 0);
+  assert.equal(f.record.decision.action, 'WAIT');
+  assert.match(f.record.decision.reason, /fresh UP and DOWN ask books/);
+});
+
 test('the bot waits for fresh two-sided books and retries until the decision window closes', () => {
-  const f = fixture();
+  const f = fixture({ validated: true });
   f.at(220, { exchangeAgeMs: 4000 });
   assert.equal(f.bot.accounts['5m'].positions.length, 0);
   assert.equal(f.bot.windowSchedules[String(START)].attempts.autonomous, undefined);
@@ -150,7 +216,7 @@ test('missing BTC or opening-reference inputs fail closed without recording a fa
 });
 
 test('settled positions generate a non-causal review and are incorporated after confirmed resolution', async () => {
-  const f = fixture();
+  const f = fixture({ validated: true });
   f.at(220);
   const position = f.bot.accounts['5m'].positions[0];
   f.market.winner = 'UP';

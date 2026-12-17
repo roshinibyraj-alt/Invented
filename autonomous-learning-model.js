@@ -1,6 +1,8 @@
 'use strict';
 
 const MIN_TRAINING_SAMPLES = 30;
+const MIN_ENTRY_VALIDATION_SAMPLES = 40;
+const MAX_ENTRY_BRIER_SCORE = 0.25;
 const MAX_TRAINING_SAMPLES = 1200;
 const FEATURE_COUNT = 3;
 const PRIOR_WEIGHTS = Object.freeze([1, 0, 0]);
@@ -116,9 +118,12 @@ function predict(model, learner, samples = []) {
     Number.isFinite(sample.rawProbabilityUpAtCapture));
   const rawBrier = brierScore(comparisonRows, 'rawProbabilityUpAtCapture');
   const candidateBrier = brierScore(comparisonRows, 'candidateProbabilityUpAtCapture');
-  const validationReady = comparisonRows.length >= 40;
+  const validationReady = comparisonRows.length >= MIN_ENTRY_VALIDATION_SAMPLES;
   const validationHold = validationReady
     && !(candidateBrier <= rawBrier - 0.003);
+  const candidateBeatsCoinFlip = Number.isFinite(candidateBrier)
+    && candidateBrier < MAX_ENTRY_BRIER_SCORE;
+  const tradeEligible = validationReady && !validationHold && candidateBeatsCoinFlip;
   const appliedConfidence = validationHold ? 0 : confidence;
   const up = clamp(rawUp + appliedConfidence * (fittedUp - rawUp), 0.02, 0.98);
   const rawMargin = Math.max(0, Number(model.uncertaintyMargin) || 0);
@@ -142,10 +147,17 @@ function predict(model, learner, samples = []) {
     learnerConfidence: appliedConfidence,
     learnerStatus: validationHold ? 'VALIDATION_HOLD'
       : count < MIN_TRAINING_SAMPLES ? 'WARMING_UP' : 'LEARNING',
+    tradeEligible,
+    entryValidationSamples: comparisonRows.length,
+    minimumEntryValidationSamples: MIN_ENTRY_VALIDATION_SAMPLES,
+    entryBrierThreshold: MAX_ENTRY_BRIER_SCORE,
     learningGuard: validationHold
-      ? `Candidate learning is held: recent candidate Brier ${candidateBrier.toFixed(3)} did not beat raw Brier ${rawBrier.toFixed(3)} by at least 0.003.`
-      : validationReady ? 'Candidate calibration cleared the recent Brier comparison.'
-        : `Collecting ${40 - comparisonRows.length} more paired resolved forecasts before validating the learning layer.`,
+      ? `Entries blocked: candidate Brier ${candidateBrier.toFixed(3)} did not beat raw Brier ${rawBrier.toFixed(3)} by at least 0.003.`
+      : !validationReady
+        ? `Entries blocked: collecting ${MIN_ENTRY_VALIDATION_SAMPLES - comparisonRows.length} more paired resolved forecasts before validation.`
+        : !candidateBeatsCoinFlip
+          ? `Entries blocked: candidate Brier ${candidateBrier.toFixed(3)} is not below the 0.250 50/50 baseline.`
+          : 'Candidate calibration passed the 40-window validation and beat both the raw model and 0.250 baseline.',
     candidateBrierScore: candidateBrier,
     comparisonRawBrierScore: rawBrier,
     learnerSamples: count,
@@ -157,8 +169,15 @@ function summary(samples, learner) {
   const scored = rows.filter((sample) =>
     Number.isFinite(sample.rawProbabilityUpAtCapture)
     && Number.isFinite(sample.learnedProbabilityUpAtCapture));
-  const candidateScored = rows.filter((sample) =>
-    Number.isFinite(sample.candidateProbabilityUpAtCapture));
+  const paired = rows.filter((sample) =>
+    Number.isFinite(sample.rawProbabilityUpAtCapture)
+    && Number.isFinite(sample.candidateProbabilityUpAtCapture)).slice(0, 100);
+  const rawComparisonBrier = brierScore(paired, 'rawProbabilityUpAtCapture');
+  const candidateComparisonBrier = brierScore(paired, 'candidateProbabilityUpAtCapture');
+  const entryValidationReady = paired.length >= MIN_ENTRY_VALIDATION_SAMPLES;
+  const tradeEligible = entryValidationReady
+    && candidateComparisonBrier <= rawComparisonBrier - 0.003
+    && candidateComparisonBrier < MAX_ENTRY_BRIER_SCORE;
   return {
     status: learner?.status || (rows.length < MIN_TRAINING_SAMPLES ? 'WARMING_UP' : 'LEARNING'),
     settledWindows: rows.length,
@@ -166,12 +185,16 @@ function summary(samples, learner) {
       sample.winner !== 'UP' && sample.winner !== 'DOWN').length,
     minimumSamples: MIN_TRAINING_SAMPLES,
     learnerConfidence: Number(learner?.confidence) || 0,
-    rawBrierScore: brierScore(scored, 'rawProbabilityUpAtCapture'),
+    rawBrierScore: rawComparisonBrier,
     learnedBrierScore: brierScore(scored, 'learnedProbabilityUpAtCapture'),
-    candidateBrierScore: brierScore(candidateScored, 'candidateProbabilityUpAtCapture'),
-    recentRawBrierScore: brierScore(scored.slice(0, 100), 'rawProbabilityUpAtCapture'),
+    candidateBrierScore: candidateComparisonBrier,
+    entryValidationSamples: paired.length,
+    minimumEntryValidationSamples: MIN_ENTRY_VALIDATION_SAMPLES,
+    entryBrierThreshold: MAX_ENTRY_BRIER_SCORE,
+    tradeEligible,
+    recentRawBrierScore: rawComparisonBrier,
     recentLearnedBrierScore: brierScore(scored.slice(0, 100), 'learnedProbabilityUpAtCapture'),
-    recentCandidateBrierScore: brierScore(candidateScored.slice(0, 100), 'candidateProbabilityUpAtCapture'),
+    recentCandidateBrierScore: candidateComparisonBrier,
     latestResolvedAt: rows[0]?.confirmedAt || rows[0]?.resolvedAt || null,
     calibrationNote: 'Chronological, one forecast per window. Scores measure prediction error, not proof of a causal trading edge.',
   };
@@ -179,7 +202,9 @@ function summary(samples, learner) {
 
 module.exports = {
   FEATURE_COUNT,
+  MAX_ENTRY_BRIER_SCORE,
   MAX_TRAINING_SAMPLES,
+  MIN_ENTRY_VALIDATION_SAMPLES,
   MIN_TRAINING_SAMPLES,
   featuresFromForecast,
   fit,

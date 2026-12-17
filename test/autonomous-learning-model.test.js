@@ -2,7 +2,13 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { fit, predict, summary } = require('../autonomous-learning-model');
+const {
+  fit,
+  predict,
+  summary,
+  MIN_ENTRY_VALIDATION_SAMPLES,
+  MAX_ENTRY_BRIER_SCORE,
+} = require('../autonomous-learning-model');
 
 function downOnlySamples(count) {
   return Array.from({ length: count }, (_, index) => ({
@@ -76,7 +82,35 @@ test('recent candidate calibration cannot influence trades unless it beats the r
   assert.equal(result.learnerStatus, 'VALIDATION_HOLD');
   assert.equal(result.learnerConfidence, 0);
   assert.equal(result.up, rawModel.up);
+  assert.equal(result.tradeEligible, false);
   assert.ok(result.candidateUp < result.up, 'the candidate can keep learning while live decisions stay on the baseline');
+});
+
+test('entries require enough paired forecasts and candidate Brier below the 50/50 baseline', () => {
+  const rawModel = {
+    status: 'READY', up: 0.8, down: 0.2, lowerUp: 0.72, lowerDown: 0.12,
+    uncertaintyMargin: 0.08, expectedRemainingMoveUsd: 40,
+    sigmaPerRootSecond: 2, distanceUsd: 12, momentumUsdPerSecond: 0.2,
+  };
+  const samples = downOnlySamples(MIN_ENTRY_VALIDATION_SAMPLES).map((sample) => ({
+    ...sample,
+    rawProbabilityUpAtCapture: 0.8,
+    candidateProbabilityUpAtCapture: 0.6,
+  }));
+  const result = predict(rawModel, fit(samples), samples);
+  assert.equal(result.tradeEligible, false);
+  assert.equal(result.entryValidationSamples, MIN_ENTRY_VALIDATION_SAMPLES);
+  assert.equal(result.entryBrierThreshold, MAX_ENTRY_BRIER_SCORE);
+  assert.match(result.learningGuard, /not below the 0\.250 50\/50 baseline/);
+
+  const validated = samples.map((sample) => ({
+    ...sample,
+    rawProbabilityUpAtCapture: 0.5,
+    candidateProbabilityUpAtCapture: 0.25,
+  }));
+  const eligible = predict(rawModel, fit(validated), validated);
+  assert.equal(eligible.tradeEligible, true);
+  assert.match(eligible.learningGuard, /passed the 40-window validation/);
 });
 
 test('validation summary scores predictions as recorded before outcomes and explains limitations', () => {

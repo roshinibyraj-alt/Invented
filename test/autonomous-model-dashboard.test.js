@@ -56,6 +56,8 @@ test('mobile dashboard renders side probabilities, net edges, feed state, outcom
       down: 0.28,
       lowerUp: 0.64,
       lowerDown: 0.20,
+      tradeEligible: false,
+      learningGuard: 'Entries blocked: collecting 39 more paired resolved forecasts before validation.',
       distanceUsd: 9,
       momentumUsdPerSecond: 0.1,
       learnerConfidence: 0.2,
@@ -95,7 +97,9 @@ test('mobile dashboard renders side probabilities, net edges, feed state, outcom
   assert.equal(elements.get('upProb').textContent, '72.0%');
   assert.match(elements.get('upDetail').textContent, /Conservative 64\.0%/);
   assert.equal(elements.get('upEdge').textContent, 'Conservative edge +5.00¢/share');
-  assert.equal(elements.get('learningStatus').textContent, 'LEARNING');
+  assert.equal(elements.get('learningStatus').textContent, 'ENTRY BLOCKED');
+  assert.equal(elements.get('learningStatus').className, 'badge warn');
+  assert.match(elements.get('learningGuard').textContent, /collecting 39 more/);
   assert.equal(elements.get('settledSamples').textContent, '40');
   assert.equal(elements.get('rawBrier').textContent, '0.180');
   assert.equal(elements.get('learnedBrier').textContent, '0.150');
