@@ -23,13 +23,13 @@ function makeStubBot() {
   };
 }
 
-test('paper startup banner describes the autonomous probability strategy and blocks live orders', () => {
+test('paper startup banner describes CLOB-only dip entries and blocks live orders', () => {
   const source = fs.readFileSync(require.resolve('../index'), 'utf8');
-  assert.match(source, /BTC movement model evaluates both sides once/i);
-  assert.match(source, /risk-capped quarter-Kelly/i);
-  assert.match(source, /learns from official settlements/i);
-  assert.match(source, /No wallet signing or live orders are enabled/i);
-  assert.match(source, /const Bot = AutonomousProbabilityBot/);
+  assert.match(source, /CLOB-only strategy monitors UP\/DOWN best asks/i);
+  assert.match(source, /every 10 seconds/i);
+  assert.match(source, /No BTC price feed/i);
+  assert.match(source, /wallet signing, or live orders are enabled/i);
+  assert.match(source, /const Bot = ClobDipStrategyBot/);
 });
 
 test('one-minute pattern archives the old ledger, resets to $5,000 once, then restores', async () => {

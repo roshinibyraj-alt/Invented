@@ -2,12 +2,12 @@
 const test=require('node:test'),assert=require('node:assert/strict');
 const fs=require('node:fs'),os=require('node:os'),path=require('node:path'),net=require('node:net');
 const {spawn}=require('node:child_process');
-test('real process archives the prior ledger, resets the autonomous model to $5,000, and restores cleanly', async t => {
+test('real process archives the prior ledger, resets the CLOB dip bot to $5,000, and restores cleanly', async t => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'prewindow-ladder-start-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const file = path.join(dir, 'ledger.json');
   const now = Date.now(), start = Math.floor(now / 300000) * 300000 - 300000;
-  const Bot = require('../autonomous-probability-bot');
+  const Bot = require('../clob-dip-strategy-bot');
   const PreviousBot = require('../price-rung-ladder-bot');
   const oldTrade = {
     id: 'legacy-trade-archived', strategyId: PreviousBot.STRATEGY.id,
@@ -52,12 +52,12 @@ test('real process archives the prior ledger, resets the autonomous model to $5,
     }
     assert.ok(state, `HTTP startup timed out: ${output}`);
     assert.equal(state.strategy.id, Bot.STRATEGY.id);
-    assert.match(state.strategy.name, /autonomous probability learner/i);
-    assert.match(state.strategy.sizing, /quarter-Kelly/i);
-    assert.match(state.strategy.execution, /paper-only taker buys sweep fresh visible asks/i);
+    assert.match(state.strategy.name, /CLOB opening dip entries/i);
+    assert.match(state.strategy.entryRule, /first 20 seconds/i);
+    assert.match(state.strategy.execution, /fresh visible CLOB asks/i);
     assert.equal(state.strategy.liveTradingEnabled, false);
-    assert.equal(state.model.type, 'BTC movement ensemble with online logistic learning');
-    assert.equal(state.model.training.status, 'WARMING_UP');
+    assert.equal(state.model.type, 'CLOB price-only dip strategy');
+    assert.equal(state.feed.btcPriceFeed, 'DISABLED');
     assert.equal(state.accounts['5m'].cash, 5000);
     assert.equal(state.accounts['5m'].initialCapital, 5000);
     assert.equal(state.accounts['5m'].history.length, 0);

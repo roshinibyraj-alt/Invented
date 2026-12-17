@@ -12,6 +12,7 @@ const HfSampleSwingBot = require('./hf-sample-swing-bot');
 const PriceRungLadderBot = require('./price-rung-ladder-bot');
 const BtcPrewindowLadderBot = require('./btc-prewindow-ladder-bot');
 const AutonomousProbabilityBot = require('./autonomous-probability-bot');
+const ClobDipStrategyBot = require('./clob-dip-strategy-bot');
 const WICK_STRATEGY_ID = WickReclaimBot.STRATEGY.id;
 const WICK_HISTORY_RESET_REQUEST_ID = WickReclaimBot.RESET_REQUEST_ID;
 const PRICE_RECOVERY_STRATEGY_ID = PostOpenThresholdBot.STRATEGY.id;
@@ -19,6 +20,30 @@ const PRICE_RECOVERY_RESET_REQUEST_ID = PostOpenThresholdBot.RESET_REQUEST_ID;
 const PREVIOUS_PRICE_RECOVERY_STRATEGY_ID = PostOpenThresholdBot.PREVIOUS_STRATEGY_ID;
 async function restoreOrResetLedger(bot, savedLedger, strategyId) {
   const savedStrategyId = savedLedger?.snapshot?.strategy?.id || savedLedger?.strategyId;
+  if (strategyId === ClobDipStrategyBot.STRATEGY.id) {
+    if (savedLedger && savedStrategyId === strategyId
+      && savedLedger.historyResetRequestId === ClobDipStrategyBot.RESET_REQUEST_ID) {
+      bot.restoreLedger(savedLedger);
+      await bot.flushLedger();
+      return 'restored';
+    }
+    if (savedLedger && ![
+      strategyId,
+      ...ClobDipStrategyBot.PREVIOUS_STRATEGY_IDS,
+    ].includes(savedStrategyId)) {
+      throw new Error(`Cannot replace the unexpected paper ledger (${savedStrategyId || 'unknown strategy'}); the ledger was left untouched.`);
+    }
+    let archive = null;
+    if (savedLedger) {
+      if (!bot.ledgerStore?.archive) {
+        throw new Error('Cannot reset history without first archiving the complete existing paper ledger.');
+      }
+      archive = await bot.ledgerStore.archive(savedLedger);
+    }
+    bot.resetPaperHistory(savedLedger, archive, ClobDipStrategyBot.RESET_REQUEST_ID);
+    await bot.flushLedger();
+    return savedLedger ? 'reset' : 'fresh';
+  }
   if (strategyId === AutonomousProbabilityBot.STRATEGY.id) {
     if (savedLedger && savedStrategyId === strategyId
       && savedLedger.historyResetRequestId === AutonomousProbabilityBot.RESET_REQUEST_ID) {
@@ -367,7 +392,7 @@ async function main() {
     return;
   }
 
-  const Bot = AutonomousProbabilityBot;
+  const Bot = ClobDipStrategyBot;
   const startServer = require('./server');
   const fs = require('node:fs');
   const path = require('node:path');
@@ -387,7 +412,7 @@ async function main() {
   bot.start();
   const server = startServer(bot, process.env.PORT || 3000);
 
-  console.log('MODE: PAPER ONLY -- The BTC movement model evaluates both sides once in its 60–120 seconds-left decision window, estimates fee-adjusted value, chooses a risk-capped quarter-Kelly size, and learns from official settlements. No wallet signing or live orders are enabled.');
+  console.log('MODE: PAPER ONLY -- The CLOB-only strategy monitors UP/DOWN best asks for the first 20 seconds, then attempts 10 shares on each signalled side every 10 seconds while the ask is at least $0.35 and below $0.90. No BTC price feed, wallet signing, or live orders are enabled.');
 
   let stopping = false;
   const shutdown = async () => {
@@ -421,4 +446,5 @@ module.exports = {
   HF_SAMPLE_SWING_RESET_REQUEST_ID: HfSampleSwingBot.RESET_REQUEST_ID,
   BTC_PREWINDOW_LADDER_RESET_REQUEST_ID: BtcPrewindowLadderBot.RESET_REQUEST_ID,
   AUTONOMOUS_PROBABILITY_RESET_REQUEST_ID: AutonomousProbabilityBot.RESET_REQUEST_ID,
+  CLOB_DIP_STRATEGY_RESET_REQUEST_ID: ClobDipStrategyBot.RESET_REQUEST_ID,
 };

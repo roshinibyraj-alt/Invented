@@ -29,115 +29,72 @@ function render(state) {
   return new Promise(resolve => setImmediate(() => resolve(elements)));
 }
 
-test('mobile dashboard renders side probabilities, net edges, feed state, outcomes and learning quality', async () => {
+test('mobile dashboard renders CLOB prices, persistent dip signals, buys and paper positions', async () => {
   const elements = await render({
     status: 'RUNNING',
     mode: 'PAPER',
-    strategy: { name: 'autonomous probability model' },
-    now: 1000,
+    strategy: { name: 'CLOB opening dip entries' },
     accounts: { '5m': {
-      settledBalance: 5000,
-      realizedPnl: 12,
+      settledBalance: 5010,
+      realizedPnl: 10,
       wins: 2,
       losses: 1,
       totalClosed: 3,
-      equity: 5012,
-      cash: 5012,
-      positions: [],
-      history: [{
-        side: 'UP', winner: 'UP', pnl: 12, initialShares: 50, closedAt: 990,
-        modelReview: { summary: 'UP won from a moderate positive distance.' },
+      equity: 5008,
+      positions: [{
+        side: 'UP', initialShares: 10, entryPrice: 0.4, cost: 4,
+        entryFees: 0, openedAt: 1000, slotSecond: 20, unrealizedPnl: 1,
       }],
-      equityCurve: [{ at: 1, equity: 5000 }, { at: 2, equity: 5012 }],
+      history: [{
+        side: 'DOWN', winner: 'DOWN', pnl: 10, initialShares: 10,
+        entryPrice: 0.5, closedAt: 990, slotSecond: 30,
+      }],
+      equityCurve: [{ at: 1, equity: 5000 }, { at: 2, equity: 5008 }],
     } },
-    model: {
-      status: 'READY',
-      up: 0.72,
-      down: 0.28,
-      lowerUp: 0.64,
-      lowerDown: 0.20,
-      tradeEligible: false,
-      learningGuard: 'Entries blocked: collecting 39 more paired resolved forecasts before validation.',
-      distanceUsd: 9,
-      momentumUsdPerSecond: 0.1,
-      learnerConfidence: 0.2,
-      priceSource: 'CHAINLINK_DATA_STREAMS_ONLY',
-    },
-    validation: {
-      status: 'LEARNING',
-      settledWindows: 40,
-      pendingWindows: 2,
-      rawBrierScore: 0.18,
-      learnedBrierScore: 0.15,
-    },
-    feed: {
-      source: 'Polymarket Chainlink Data Streams',
-      chainlinkOnly: true,
-      fallbackDisabled: true,
-      chainlink: { status: 'READY', samples: 600 },
-      binance: { status: 'DISABLED', samples: 0 },
-    },
+    model: { status: 'READY', type: 'CLOB price-only dip strategy' },
+    feed: { source: 'Polymarket CLOB UP/DOWN best asks', btcPriceFeed: 'DISABLED' },
     currentWindow: {
       title: 'BTC Up or Down',
       start: 100,
       end: 300,
-      secondsElapsed: 220,
-      secondsRemaining: 80,
-      decision: { action: 'TRADED', reason: 'UP selected with 4¢ edge.' },
-      sideScores: {
-        UP: { probability: 0.72, lowerProbability: 0.64, bestAsk: 0.58, feePerShare: 0.01, allInBestAsk: 0.59, conservativeEdge: 0.05 },
-        DOWN: { probability: 0.28, lowerProbability: 0.20, bestAsk: 0.4, feePerShare: 0.01, allInBestAsk: 0.41, conservativeEdge: -0.21 },
+      secondsElapsed: 30,
+      secondsRemaining: 270,
+      phase: 'Bought UP shares',
+      decision: { action: 'TRADED', reason: 'Bought 10 UP shares in the 30s slot.' },
+      signals: {
+        UP: { firstDipAt: 1000, firstDipAsk: 0.47, minimumAsk: 0.43 },
+        DOWN: null,
       },
       quotes: {
-        UP: { bestBid: 0.57 },
-        DOWN: { bestBid: 0.39 },
+        UP: { bestAsk: 0.5 },
+        DOWN: { bestAsk: 0.49 },
       },
-      entries: [],
+      buysBySide: { UP: 2, DOWN: 0 },
     },
     events: [],
   });
   assert.equal(elements.get('status').textContent, 'RUNNING');
-  assert.equal(elements.get('upProb').textContent, '72.0%');
-  assert.match(elements.get('upDetail').textContent, /Conservative 64\.0%/);
-  assert.equal(elements.get('upEdge').textContent, 'Conservative edge +5.00¢/share');
-  assert.equal(elements.get('learningStatus').textContent, 'ENTRY BLOCKED');
-  assert.equal(elements.get('learningStatus').className, 'badge warn');
-  assert.match(elements.get('learningGuard').textContent, /collecting 39 more/);
-  assert.equal(elements.get('settledSamples').textContent, '40');
-  assert.equal(elements.get('rawBrier').textContent, '0.180');
-  assert.equal(elements.get('learnedBrier').textContent, '0.150');
-  assert.equal(elements.get('feeds').textContent, 'Chainlink READY · 600 pts · Binance disabled');
-  assert.equal(elements.get('settlementBasis').textContent, 'Chainlink only');
-  assert.match(elements.get('history').innerHTML, /UP won from a moderate positive distance/);
+  assert.equal(elements.get('balance').textContent, '$5,010.00');
+  assert.equal(elements.get('upAsk').textContent, '$0.500');
+  assert.match(elements.get('upSignal').textContent, /Signalled at \$0\.470/);
+  assert.equal(elements.get('upCount').textContent, '2 buys this window');
+  assert.equal(elements.get('downSignal').textContent, 'No opening dip signal');
+  assert.equal(elements.get('openCount').textContent, '1');
+  assert.match(elements.get('positions').innerHTML, /UP · 10 shares · entry \$0\.400/);
+  assert.match(elements.get('positions').innerHTML, /\$1\.00/);
+  assert.match(elements.get('history').innerHTML, /DOWN · WIN/);
 });
 
-test('dashboard is mobile-first, paper-only, and does not claim model quality before validation', () => {
+test('dashboard explains the CLOB-only opening dip rules and stays paper-only', () => {
   assert.match(html, /name="viewport"/);
-  assert.match(html, /paper only/i);
-  assert.match(html, /Binance is disabled/);
-  assert.match(html, /ten minutes of Chainlink history/);
-  assert.match(html, /not proof that any trade will be profitable/i);
-  assert.match(html, /60–120s left/);
-  assert.match(html, /quarter-Kelly/i);
-});
-
-test('dashboard labels eligible but not fully calibrated entries as provisional', async () => {
-  const elements = await render({
-    status: 'RUNNING',
-    mode: 'PAPER',
-    accounts: { '5m': { positions: [], history: [], equityCurve: [] } },
-    model: {
-      status: 'READY',
-      tradeEligible: true,
-      entryMode: 'PROVISIONAL',
-      learningGuard: 'Provisional entries enabled: candidate Brier 0.277 is below the 0.300 ceiling.',
-    },
-    validation: { settledWindows: 49, pendingWindows: 0 },
-    feed: { binance: { status: 'CONNECTED', samples: 600 } },
-    currentWindow: { decision: { action: 'WAIT' }, sideScores: {} },
-    events: [],
-  });
-  assert.equal(elements.get('learningStatus').textContent, 'PROVISIONAL ENTRY');
-  assert.equal(elements.get('learningStatus').className, 'badge warn');
-  assert.match(elements.get('learningGuard').textContent, /0\.300 ceiling/);
+  assert.match(html, /CLOB prices only/i);
+  assert.match(html, /first 20 seconds/i);
+  assert.match(html, /below \$0\.48/);
+  assert.match(html, /every 10 seconds/i);
+  assert.match(html, /at least \$0\.35 and below \$0\.90/i);
+  assert.match(html, /BTC spot feed/i);
+  assert.match(html, /Not used/);
+  assert.match(html, /PAPER ONLY/i);
+  assert.ok(html.indexOf('id="positions"') < html.indexOf('id="chart"'));
+  assert.ok(html.indexOf('id="history"') < html.indexOf('id="chart"'));
 });
