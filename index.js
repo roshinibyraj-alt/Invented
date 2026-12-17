@@ -11,6 +11,7 @@ const BtcDirectMoveBot = require('./btc-direct-move-bot');
 const HfSampleSwingBot = require('./hf-sample-swing-bot');
 const PriceRungLadderBot = require('./price-rung-ladder-bot');
 const BtcPrewindowLadderBot = require('./btc-prewindow-ladder-bot');
+const AutonomousProbabilityBot = require('./autonomous-probability-bot');
 const WICK_STRATEGY_ID = WickReclaimBot.STRATEGY.id;
 const WICK_HISTORY_RESET_REQUEST_ID = WickReclaimBot.RESET_REQUEST_ID;
 const PRICE_RECOVERY_STRATEGY_ID = PostOpenThresholdBot.STRATEGY.id;
@@ -18,6 +19,30 @@ const PRICE_RECOVERY_RESET_REQUEST_ID = PostOpenThresholdBot.RESET_REQUEST_ID;
 const PREVIOUS_PRICE_RECOVERY_STRATEGY_ID = PostOpenThresholdBot.PREVIOUS_STRATEGY_ID;
 async function restoreOrResetLedger(bot, savedLedger, strategyId) {
   const savedStrategyId = savedLedger?.snapshot?.strategy?.id || savedLedger?.strategyId;
+  if (strategyId === AutonomousProbabilityBot.STRATEGY.id) {
+    if (savedLedger && savedStrategyId === strategyId
+      && savedLedger.historyResetRequestId === AutonomousProbabilityBot.RESET_REQUEST_ID) {
+      bot.restoreLedger(savedLedger);
+      await bot.flushLedger();
+      return 'restored';
+    }
+    if (savedLedger && ![
+      strategyId,
+      AutonomousProbabilityBot.PREVIOUS_STRATEGY_ID,
+    ].includes(savedStrategyId)) {
+      throw new Error(`Cannot replace the unexpected paper ledger (${savedStrategyId || 'unknown strategy'}); the ledger was left untouched.`);
+    }
+    let archive = null;
+    if (savedLedger) {
+      if (!bot.ledgerStore?.archive) {
+        throw new Error('Cannot reset history without first archiving the complete existing paper ledger.');
+      }
+      archive = await bot.ledgerStore.archive(savedLedger);
+    }
+    bot.resetPaperHistory(savedLedger, archive, AutonomousProbabilityBot.RESET_REQUEST_ID);
+    await bot.flushLedger();
+    return savedLedger ? 'reset' : 'fresh';
+  }
   if (strategyId === PriceRungLadderBot.STRATEGY.id) {
     if (savedLedger && savedStrategyId === strategyId
       && savedLedger.historyResetRequestId === PriceRungLadderBot.RESET_REQUEST_ID) {
@@ -342,7 +367,7 @@ async function main() {
     return;
   }
 
-  const Bot = PriceRungLadderBot;
+  const Bot = AutonomousProbabilityBot;
   const startServer = require('./server');
   const fs = require('node:fs');
   const path = require('node:path');
@@ -362,7 +387,7 @@ async function main() {
   bot.start();
   const server = startServer(bot, process.env.PORT || 3000);
 
-  console.log('MODE: PAPER ONLY -- After 1:00, each UP/DOWN price rung at $0.50/$0.60/$0.70/$0.80/$0.90 immediately market-buys 100 shares of the opposite side. Stop entries at 4:00; preserve final-minute exit and resolution rules. No wallet signing or live orders are enabled.');
+  console.log('MODE: PAPER ONLY -- The BTC movement model evaluates both sides once in its 60–120 seconds-left decision window, estimates fee-adjusted value, chooses a risk-capped quarter-Kelly size, and learns from official settlements. No wallet signing or live orders are enabled.');
 
   let stopping = false;
   const shutdown = async () => {
@@ -395,4 +420,5 @@ module.exports = {
   BTC_DIRECT_MOVE_RESET_REQUEST_ID: BtcDirectMoveBot.RESET_REQUEST_ID,
   HF_SAMPLE_SWING_RESET_REQUEST_ID: HfSampleSwingBot.RESET_REQUEST_ID,
   BTC_PREWINDOW_LADDER_RESET_REQUEST_ID: BtcPrewindowLadderBot.RESET_REQUEST_ID,
+  AUTONOMOUS_PROBABILITY_RESET_REQUEST_ID: AutonomousProbabilityBot.RESET_REQUEST_ID,
 };

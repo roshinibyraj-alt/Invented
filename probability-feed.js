@@ -144,6 +144,7 @@ class ProbabilityFeed {
     this.socket?.close(); this.socket = null;
   }
   async refreshHistory() {
+    if (!this.hasCredentials) return;
     const now = this.now();
     if (now < this.nextHistory) return;
     this.nextHistory = now + 5000;

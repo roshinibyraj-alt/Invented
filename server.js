@@ -5,7 +5,7 @@ const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 
-const PAIRED_HTML = fs.readFileSync(path.join(__dirname, 'public', 'btc-direct-move-dashboard.html'));
+const PAIRED_HTML = fs.readFileSync(path.join(__dirname, 'public', 'autonomous-model-dashboard.html'));
 function hasValidBearerToken(req, expectedToken) {
   const header = req.headers.authorization || '';
   const match = /^Bearer ([^\s]+)$/i.exec(header);
@@ -90,6 +90,8 @@ function compactDashboardState(state) {
       'signalMinute', 'signalStage', 'signalSide', 'isRecovery', 'recoveryTargetProfit', 'entryReason',
       'signalProbability', 'signalThreshold', 'signalTriggerMidpoint', 'targetLevel',
       'modelTargetReached', 'modelTargetReachedAt', 'signalReason',
+      'entryProbability', 'conservativeProbability', 'expectedEdge', 'stakePercent',
+      'entryModel', 'modelReview', 'grossCost', 'entryFees', 'fees', 'totalCost',
     ])),
     history: (sourceAccount.history || []).slice(0, 12).map(trade => pick(trade, [
       'id', 'side', 'signalSide', 'triggerPrice', 'rungId', 'status',
@@ -97,6 +99,8 @@ function compactDashboardState(state) {
       'entryPrice', 'exitPrice', 'winner', 'closedAt', 'exitReason', 'signalMinute', 'signalStage', 'isRecovery',
       'signalProbability', 'signalThreshold', 'signalTriggerMidpoint', 'targetLevel',
       'modelTargetReached', 'modelTargetReachedAt', 'settlementWinner',
+      'entryProbability', 'conservativeProbability', 'expectedEdge', 'stakePercent',
+      'entryModel', 'modelReview', 'grossCost', 'entryFees', 'fees', 'totalCost',
     ])),
     equityCurve: compactEquityCurve(sourceAccount.equityCurve),
   };
@@ -148,6 +152,9 @@ function compactDashboardState(state) {
       'entryPriceThreshold', 'recoveryMonitorStartSeconds', 'recoveryTargetProfit',
       'maxBuysPerWindow', 'maxSharesPerWindow', 'maxBaseSharesPerWindow',
       'source', 'liveTradingEnabled', 'sizing', 'execution', 'exitRule', 'config',
+      'startingCapital', 'decisionWindowSecondsRemaining', 'minimumConservativeEdge',
+      'maxStakePerWindowPct', 'maxOpenExposurePct', 'kellyFraction',
+      'trainingSamplesPerWindow',
     ]),
     model: pick(state.model, [
       'status', 'direction', 'btcStartPrice', 'btcPrice', 'btcMovePct',
@@ -157,6 +164,13 @@ function compactDashboardState(state) {
       'targetMeaning', 'sampleMarkets', 'entrySnapshots', 'featureCount',
       'validation', 'limitations', 'upProbability', 'downProbability',
       'sideScores', 'streamStatus', 'lastError',
+      'up', 'down', 'rawUp', 'rawDown', 'fittedUp', 'lowerUp', 'lowerDown',
+      'learnerConfidence', 'learnerSamples', 'learnerStatus', 'training',
+      'learnerState', 'reason', 'spot', 'beatPrice', 'distanceUsd',
+      'secondsRemaining', 'uncertaintyMargin', 'expectedRemainingMoveUsd',
+      'momentumUsdPerSecond', 'sigmaPerRootSecond', 'basisUncertaintyUsd',
+      'candidateUp', 'candidateDown', 'candidateConfidence', 'learningGuard',
+      'candidateBrierScore', 'comparisonRawBrierScore',
     ]),
     status: state.status,
     lastError: state.lastError || null,
@@ -208,6 +222,7 @@ function compactDashboardState(state) {
       exitReason: sourceWindow.exitReason,
       scheduleStatus: sourceWindow.scheduleStatus,
       decision: sourceWindow.decision,
+      sideScores: sourceWindow.sideScores,
       buzzer: compactBuzzer,
       quotes: compactQuotes,
     },
@@ -215,6 +230,16 @@ function compactDashboardState(state) {
     persistence: pick(state.persistence, ['enabled', 'lastSavedAt', 'error']),
     orderSummary: pick(state.orderSummary, ['active', 'reservedCash']),
     marketStream: pick(state.marketStream, ['status']),
+    feed: state.feed ? {
+      chainlink: pick(state.feed.chainlink, ['status', 'latest', 'error', 'authenticated', 'subscribed']),
+      binance: pick(state.feed.binance, ['samples', 'latest', 'error']),
+      reference: pick(state.feed.reference, ['start', 'price', 'at', 'source']),
+      referenceError: state.feed.referenceError || null,
+    } : null,
+    validation: state.validation || null,
+    schedule: state.schedule || null,
+    risk: state.risk || null,
+    ledgerReset: state.ledgerReset || null,
   };
 }
 

@@ -240,7 +240,7 @@ test('history export requires a bearer token and returns paginated no-cache data
   assert.deepEqual(calls, [{ offset: 100, limit: 10 }]);
 });
 
-test('root and paired routes serve the price-rung ladder dashboard', async t => {
+test('root and paired routes serve the autonomous probability dashboard', async t => {
   const server = startServer({ snapshot: () => ({}) }, 0);
   await new Promise(resolve => server.once('listening', resolve));
   t.after(() => new Promise(resolve => server.close(resolve)));
@@ -250,27 +250,21 @@ test('root and paired routes serve the price-rung ladder dashboard', async t => 
   const paired = await (await fetch(`${base}/paired`)).text();
   assert.equal(response.status, 200);
   assert.equal(html, paired);
-  assert.match(html, /BTC 5-minute opposite-rung bot/i);
-  assert.match(html, /Current-window market buys/i);
-  assert.match(html, /id="floatingPnl"/);
+  assert.match(html, /BTC autonomous model/i);
+  assert.match(html, /Probability-based · paper only · learns from settled windows/i);
+  assert.match(html, /id="upProb"/);
+  assert.match(html, /id="downProb"/);
+  assert.match(html, /id="learnedBrier"/);
   assert.match(html, /id="tradeCount"/);
-  assert.doesNotMatch(html, /<details[^>]*>\s*<summary>Current window rungs/i);
-  assert.match(html, /Wait 1:00/i);
-  assert.match(html, /sell only when each held-side best bid is between \$0\.50 and \$0\.90/i);
+  assert.match(html, /quarter-Kelly sizing/i);
+  assert.match(html, /60–120s left/);
   assert.match(html, /PAPER ONLY/i);
-  assert.doesNotMatch(html, /Timed Entries and Recovery|final 60 seconds|0\.85 limit sell/i);
   assert.match(html, /color-scheme:\s*dark/i);
   assert.match(html, /viewport/);
   assert.match(html, /paper only/i);
-  assert.doesNotMatch(html, /Shadow test|SHADOW ONLY|shadowCutoffComparison|triggerPriceShadow/i);
-  assert.ok(html.indexOf('id="rungs"') < html.indexOf('id="positions"'));
   assert.ok(html.indexOf('id="positions"') < html.indexOf('id="chart"'));
   assert.ok(html.indexOf('id="history"') < html.indexOf('id="chart"'));
   assert.match(html, /mobile-first|grid-template-columns:repeat\(2/);
-  assert.match(html, /id="rungs"/);
-  assert.match(html, /id="upPrice"/);
-  assert.match(html, /id="downPrice"/);
-  assert.match(html, /id="equity"/);
 });
 
 test('dashboard renders active and filled rungs, closed trades, and floating P&L', async () => {

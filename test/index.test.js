@@ -23,13 +23,13 @@ function makeStubBot() {
   };
 }
 
-test('paper startup banner describes opposite-side market buys for each BTC price rung', () => {
+test('paper startup banner describes the autonomous probability strategy and blocks live orders', () => {
   const source = fs.readFileSync(require.resolve('../index'), 'utf8');
-  assert.match(source, /immediately market-buys 100 shares of the opposite side/i);
-  assert.match(source, /Stop entries at 4:00/i);
-  assert.match(source, /preserve final-minute exit and resolution rules/i);
+  assert.match(source, /BTC movement model evaluates both sides once/i);
+  assert.match(source, /risk-capped quarter-Kelly/i);
+  assert.match(source, /learns from official settlements/i);
   assert.match(source, /No wallet signing or live orders are enabled/i);
-  assert.doesNotMatch(source, /Configured BTC direct-move strategy/i);
+  assert.match(source, /const Bot = AutonomousProbabilityBot/);
 });
 
 test('one-minute pattern archives the old ledger, resets to $5,000 once, then restores', async () => {

@@ -64,7 +64,7 @@ class ProbabilityBot extends CalibratedBot {
     await super.refresh(tf, now);
     const r = this.records[tf];
     if (r.market) {
-      await this.feed.refreshReference(r.market);
+      if (this.feed.hasCredentials !== false) await this.feed.refreshReference(r.market);
       this.consider(tf, this.now());
     }
   }

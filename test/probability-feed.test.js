@@ -65,6 +65,22 @@ test('PolyBolt credentials are required before the time-value feed connects', ()
   feed.stop();
 });
 
+test('missing PolyBolt credentials stop unnecessary Binance history downloads while waiting', async () => {
+  let requests = 0;
+  const feed = new ProbabilityFeed(feedOptions({
+    apiKey: '',
+    secret: '',
+    passphrase: '',
+    chainlinkApiKey: '',
+    fetchImpl: async () => { requests += 1; throw new Error('must not fetch without the required feed'); },
+  }));
+  feed.start();
+  await feed.refreshHistory();
+  assert.equal(requests, 0);
+  assert.equal(feed.snapshot().chainlink.status, 'AUTH_REQUIRED');
+  feed.stop();
+});
+
 test('PolyBolt authenticates first, then subscribes to the Chainlink BTC price provider', () => {
   FakeWebSocket.instances = [];
   const feed = new ProbabilityFeed(feedOptions());
