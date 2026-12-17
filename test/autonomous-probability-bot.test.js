@@ -141,12 +141,12 @@ test('the bot waits for fresh two-sided books and retries until the decision win
   assert.equal(f.bot.accounts['5m'].positions.length, 1);
 });
 
-test('missing BTC/Chainlink inputs fail closed without recording a fabricated probability', () => {
-  const f = fixture({ model: { status: 'WAITING', reason: 'Chainlink feed unavailable.' } });
+test('missing BTC or opening-reference inputs fail closed without recording a fabricated probability', () => {
+  const f = fixture({ model: { status: 'WAITING', reason: 'Binance feed unavailable.' } });
   f.at(220);
   assert.equal(f.bot.accounts['5m'].positions.length, 0);
   assert.equal(f.bot.validationSamples.length, 0);
-  assert.match(f.record.decision.reason, /Chainlink feed unavailable/);
+  assert.match(f.record.decision.reason, /Binance feed unavailable/);
 });
 
 test('settled positions generate a non-causal review and are incorporated after confirmed resolution', async () => {

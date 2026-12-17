@@ -28,12 +28,18 @@ function probabilityModel({ now, end, beatPrice, binance, chainlink }) {
   if (!finite(now) || end <= now || end - now > 300000) return blocked('Outside the current five-minute window.');
   const history = (binance || []).filter(p => finite(p.price) && p.price > 0
     && finite(p.at) && p.at <= now && p.at >= now - 600000).sort((a, b) => a.at - b.at);
-  const oracle = (chainlink || []).filter(p => finite(p.price) && p.price > 0
+  const chainlinkHistory = (chainlink || []).filter(p => finite(p.price) && p.price > 0
     && finite(p.at) && p.at <= now).sort((a, b) => a.at - b.at);
-  const latest = oracle.at(-1), spot = latest?.price;
-  if (!latest || now - latest.at > 4000) return blocked('Chainlink BTC/USD is missing or stale; no Binance-only substitute.');
   if (history.length < 540 || history.at(-1).at - history[0].at < 570000
     || now - history.at(-1).at > 10000) return blocked('Waiting for ten minutes of fresh one-second BTC history.');
+  const useChainlink = chainlinkHistory.length > 0;
+  const oracle = useChainlink ? chainlinkHistory : history;
+  const latest = oracle.at(-1), spot = latest?.price;
+  if (!latest || now - latest.at > (useChainlink ? 4000 : 3000)) {
+    return blocked(useChainlink
+      ? 'Chainlink BTC/USD is missing or stale.'
+      : 'Binance BTC WebSocket tick is missing or stale.');
+  }
   const changes = [];
   for (let i = 1; i < history.length; i++) {
     const dt = (history[i].at - history[i - 1].at) / 1000;
@@ -54,15 +60,19 @@ function probabilityModel({ now, end, beatPrice, binance, chainlink }) {
   if (!p30) return blocked('Missing recent BTC momentum context.');
   const momentum = clamp(.25 * (latestBinance.price - p30.price) / 30 + .1 * longMean,
     -.12 * sigma, .12 * sigma);
-  const pairs = oracle.filter(p => p.at >= now - 60000).map(p => {
+  const pairs = useChainlink ? oracle.filter(p => p.at >= now - 60000).map(p => {
     const b = pointAt(history, p.at, 2000);
     return b ? p.price - b.price : null;
-  }).filter(finite);
-  if (pairs.length < 20) return blocked('Waiting for aligned Chainlink/Binance observations.');
-  const basis = median(pairs), basisMad = median(pairs.map(x => Math.abs(x - basis)));
-  // A wide cross-feed disagreement widens uncertainty rather than creating false edge.
-  const basisUncertainty = Math.max(2, spot * .00005, 1.4826 * basisMad,
-    Math.abs(spot - latestBinance.price - basis) * .5);
+  }).filter(finite) : [];
+  if (useChainlink && pairs.length < 20) return blocked('Waiting for aligned Chainlink/Binance observations.');
+  const basis = useChainlink ? median(pairs) : 0;
+  const basisMad = useChainlink ? median(pairs.map(x => Math.abs(x - basis))) : 0;
+  // Binance is only a proxy for Chainlink settlement. Apply a wider fixed floor
+  // plus a price-scaled allowance instead of treating both sources as identical.
+  const basisUncertainty = useChainlink
+    ? Math.max(2, spot * .00005, 1.4826 * basisMad,
+      Math.abs(spot - latestBinance.price - basis) * .5)
+    : Math.max(5, spot * .0001);
   const center = median(history.map(p => p.price)) + basis;
   const blocks = history.filter((p, i) => i % 5 === 0);
   const xs = [], ys = [];
@@ -112,8 +122,11 @@ function probabilityModel({ now, end, beatPrice, binance, chainlink }) {
   const up = clamp(.5 + .94 * (rawUp - .5), .02, .98);
   const disagreement = Math.max(...scenarios.map(s => s.up)) - Math.min(...scenarios.map(s => s.up));
   const margin = clamp(.055 + .25 * disagreement + Math.min(.03, basisUncertainty / spot * 100), .06, .18);
-  return { status: 'READY', reason: 'Time-aware BTC movement ensemble; probabilities are estimates, not a proven trading edge.',
+  return { status: 'READY', reason: useChainlink
+    ? 'Time-aware BTC movement ensemble; probabilities are estimates, not a proven trading edge.'
+    : 'Binance-based BTC movement ensemble; settlement-price and TWAP differences are approximated conservatively.',
     at: now, beatPrice, spot, distanceUsd: spot - beatPrice, secondsRemaining: (end - now) / 1000,
+    priceSource: useChainlink ? 'CHAINLINK' : 'BINANCE_BTCUSDT_AGGTRADE_WS',
     up, down: 1 - up, lowerUp: Math.max(0, up - margin), lowerDown: Math.max(0, 1 - up - margin),
     uncertaintyMargin: margin, sigmaPerRootSecond: sigma,
     expectedRemainingMoveUsd: sigma * Math.sqrt(seconds),
@@ -121,7 +134,9 @@ function probabilityModel({ now, end, beatPrice, binance, chainlink }) {
     regime: kappa > .0003 && fit > .01 ? 'Reversion evidence; trend scenario retained' : 'No strong reversion evidence',
     historySeconds: (history.at(-1).at - history[0].at) / 1000, samples: changes.length,
     basisUsd: basis, basisUncertaintyUsd: basisUncertainty,
-    settlementBasis: 'Official beat price; final 60-second Chainlink spot average forecast as a TWAP proxy, not the official TWAP stream.',
+    settlementBasis: useChainlink
+      ? 'Official beat price; final 60-second Chainlink spot average forecast as a TWAP proxy, not the official TWAP stream.'
+      : 'Official Polymarket opening reference; final 60-second Binance BTC spot average approximates, but is not, the Chainlink settlement TWAP.',
     observedTwapSeconds: observedSeconds, scenarios };
 }
 module.exports = { probabilityModel, cdf, pointAt };

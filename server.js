@@ -171,6 +171,7 @@ function compactDashboardState(state) {
       'momentumUsdPerSecond', 'sigmaPerRootSecond', 'basisUncertaintyUsd',
       'candidateUp', 'candidateDown', 'candidateConfidence', 'learningGuard',
       'candidateBrierScore', 'comparisonRawBrierScore',
+       'priceSource', 'settlementBasis',
     ]),
     status: state.status,
     lastError: state.lastError || null,
@@ -231,8 +232,8 @@ function compactDashboardState(state) {
     orderSummary: pick(state.orderSummary, ['active', 'reservedCash']),
     marketStream: pick(state.marketStream, ['status']),
     feed: state.feed ? {
-      chainlink: pick(state.feed.chainlink, ['status', 'latest', 'error', 'authenticated', 'subscribed']),
-      binance: pick(state.feed.binance, ['samples', 'latest', 'error']),
+      source: state.feed.source || null,
+      binance: pick(state.feed.binance, ['status', 'samples', 'latest', 'error']),
       reference: pick(state.feed.reference, ['start', 'price', 'at', 'source']),
       referenceError: state.feed.referenceError || null,
     } : null,

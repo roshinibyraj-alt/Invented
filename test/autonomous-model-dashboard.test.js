@@ -59,6 +59,7 @@ test('mobile dashboard renders side probabilities, net edges, feed state, outcom
       distanceUsd: 9,
       momentumUsdPerSecond: 0.1,
       learnerConfidence: 0.2,
+      priceSource: 'BINANCE_BTCUSDT_AGGTRADE_WS',
     },
     validation: {
       status: 'LEARNING',
@@ -68,8 +69,8 @@ test('mobile dashboard renders side probabilities, net edges, feed state, outcom
       learnedBrierScore: 0.15,
     },
     feed: {
-      chainlink: { status: 'READY', authenticated: true, subscribed: true },
-      binance: { samples: 600 },
+      source: 'Binance BTCUSDT aggregate-trade WebSocket',
+      binance: { status: 'CONNECTED', samples: 600 },
     },
     currentWindow: {
       title: 'BTC Up or Down',
@@ -98,6 +99,8 @@ test('mobile dashboard renders side probabilities, net edges, feed state, outcom
   assert.equal(elements.get('settledSamples').textContent, '40');
   assert.equal(elements.get('rawBrier').textContent, '0.180');
   assert.equal(elements.get('learnedBrier').textContent, '0.150');
+  assert.equal(elements.get('feeds').textContent, 'Binance CONNECTED · 600 pts');
+  assert.equal(elements.get('settlementBasis').textContent, 'Binance proxy, not Chainlink');
   assert.match(elements.get('history').innerHTML, /UP won from a moderate positive distance/);
 });
 

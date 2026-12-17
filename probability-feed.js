@@ -12,6 +12,7 @@ class ProbabilityFeed {
     chainlinkApiKey = process.env.POLYMARKET_CHAINLINK_API_KEY,
   } = {}) {
     this.now = now; this.fetch = fetchImpl; this.WebSocket = WebSocketImpl;
+    this.requireCredentials = true;
     this.credentials = { apiKey, secret, passphrase, chainlinkApiKey };
     this.hasCredentials = Object.values(this.credentials).every(value => typeof value === 'string' && value.length > 0);
     this.binance = []; this.chainlink = []; this.reference = null;
@@ -144,7 +145,7 @@ class ProbabilityFeed {
     this.socket?.close(); this.socket = null;
   }
   async refreshHistory() {
-    if (!this.hasCredentials) return;
+    if (this.requireCredentials && !this.hasCredentials) return;
     const now = this.now();
     if (now < this.nextHistory) return;
     this.nextHistory = now + 5000;
@@ -181,7 +182,7 @@ class ProbabilityFeed {
     } catch (e) { this.referenceError = e.message; }
   }
   evaluate(market) {
-    if (!this.hasCredentials) {
+    if (this.requireCredentials && !this.hasCredentials) {
       return { status: 'WAITING',
         reason: 'The time-value model needs Polymarket CLOB API credentials and a Chainlink Data Streams API key configured in Railway.' };
     }

@@ -1,6 +1,7 @@
 'use strict';
 
 const { ProbabilityBot } = require('./probability-bot');
+const BinanceProbabilityFeed = require('./binance-probability-feed');
 const { fit, featuresFromForecast, predict, summary } = require('./autonomous-learning-model');
 
 const STARTING_CAPITAL = 5000;
@@ -21,7 +22,7 @@ const STRATEGY = Object.freeze({
   exitRule: 'Hold paper positions through official market resolution. No early take-profit or stop-loss.',
   sizing: 'Quarter-Kelly from conservative, fee-adjusted edge, capped at 1% of settled capital per window and 5% total unresolved exposure.',
   execution: 'Paper-only taker buys sweep fresh visible asks with the current market fee schedule; no wallet or live order code.',
-  warning: 'The baseline probability is a model estimate, not proven edge. Learning is trained chronologically from one forecast per window in the 60–120-second decision range. Paper outcomes do not guarantee live results.',
+  warning: 'The model uses Binance BTC spot as a clearly labeled proxy for Chainlink-based settlement and widens uncertainty for that difference. It is not proven edge. Learning is trained chronologically from one forecast per window in the 60–120-second decision range.',
 });
 
 const SIDES = Object.freeze(['UP', 'DOWN']);
@@ -62,7 +63,12 @@ function binarySideProbability(model, side, field = 'up') {
 
 class AutonomousProbabilityBot extends ProbabilityBot {
   constructor(options = {}) {
-    super(options);
+    const feed = options.feed || new BinanceProbabilityFeed({
+      now: options.now || Date.now,
+      fetchImpl: options.fetchImpl,
+      WebSocketImpl: options.WebSocketImpl,
+    });
+    super({ ...options, feed });
     this.accounts = { '5m': emptyAccount() };
     this.entriesPaused = false;
     this.learnerState = fit([]);

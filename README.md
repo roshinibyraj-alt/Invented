@@ -4,7 +4,7 @@ The service estimates BTC five-minute UP/DOWN settlement probabilities, compares
 
 ## Active strategy
 
-- The model uses BTC movement, time remaining, volatility, and the Chainlink-aware opening reference. It waits when required feeds or fresh market books are unavailable.
+- The model uses Binance BTCUSDT aggregate-trade WebSocket ticks, time remaining, volatility, and Polymarket's official opening reference. Binance spot is only a proxy for the Chainlink-based final-minute settlement TWAP; the model widens uncertainty for that basis difference and labels the estimate. It waits when the WebSocket, history, opening reference, or fresh market books are unavailable.
 - One decision is made per window with 60–120 seconds remaining. The model compares conservative UP/DOWN probabilities with visible best asks plus the market's taker-fee schedule. It abstains unless one side has at least a 3¢ conservative edge after fees.
 - A paper market buy sweeps fresh visible ask depth and applies the active taker-fee schedule. There is no price-only "cheap token" gate.
 - Position sizing uses one-quarter Kelly, capped at 1% of settled capital per window and 5% total unresolved exposure. Cash, visible depth, and the caps can reduce the size.
@@ -12,7 +12,7 @@ The service estimates BTC five-minute UP/DOWN settlement probabilities, compares
 - The model records one forecast per window in the 60–120-second decision range and updates its regularized logistic calibration only after official outcomes are confirmed. It retains raw, learned, and candidate Brier scores for chronological validation; it holds the learning layer out of trade decisions unless recent candidate scores beat the raw model.
 - The previous paper ledger is archived before a fresh $5,000 balance is created.
 
-The mobile-first dashboard shows the model's probabilities and conservative edges, feed readiness, calibration sample count and Brier scores, open positions, settled win/loss reviews, and paper equity. The current probability engine is a model estimate rather than a pre-trained market-validated predictor; warm-up and online calibration do not establish a profitable edge.
+The mobile-first dashboard shows the model's probabilities and conservative edges, Binance WebSocket and history readiness, calibration sample count and Brier scores, open positions, settled win/loss reviews, and paper equity. The current probability engine is a model estimate rather than a pre-trained market-validated predictor; warm-up and online calibration do not establish a profitable edge.
 
 ## Run
 
@@ -25,7 +25,7 @@ npm start
 
 Set `PAPER_LEDGER_PATH` to persistent storage (Railway volume mounted at `/data`). `PORT` defaults to 3000. Setting `LIVE_TRADING=true` refuses startup. Dashboard `/`; state `/api/state`; health `/api/healthz`.
 
-The app uses existing BTC/Chainlink-aware feeds and Polymarket's public market data and visible CLOB books. If the reference is missing or stale, it does not substitute a Binance-only probability and will wait.
+The app uses the public Binance aggregate-trade WebSocket for current BTC spot, Binance one-second candles for recent volatility history, Polymarket's public opening-reference endpoint, and public visible CLOB books. It does not require private Polymarket CLOB or Chainlink API credentials for paper mode. Binance does not supply the official Chainlink settlement TWAP, so its final-minute average is explicitly treated as an approximation with wider uncertainty; stale or incomplete data blocks forecasts.
 
 ## Protected full-history export
 

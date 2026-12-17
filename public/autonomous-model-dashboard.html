@@ -50,6 +50,7 @@
       <div class="stat"><span>BTC vs beat</span><b id="distance">—</b></div>
       <div class="stat"><span>BTC momentum</span><b id="momentum">—</b></div>
       <div class="stat"><span>Feed readiness</span><b id="feeds">—</b></div>
+      <div class="stat"><span>Settlement proxy</span><b id="settlementBasis">—</b></div>
       <div class="stat"><span>Decision window</span><b>60–120s left</b></div>
     </div>
     <div id="reset" class="reset"></div>
@@ -91,7 +92,7 @@
   <section class="card">
     <details><summary>How the model trades</summary>
       <div class="list" style="margin-top:9px">
-        <div class="row"><div class="rowMain"><b>Forecast</b><small>Estimate UP/DOWN settlement probabilities from BTC movement, time remaining, volatility, and the current beat-price reference. The model uses the existing Chainlink-aware feed; if it is stale or unavailable, it waits.</small></div></div>
+        <div class="row"><div class="rowMain"><b>Forecast</b><small>Estimate UP/DOWN probabilities from Binance BTC spot, time remaining, volatility, and Polymarket’s opening reference. Binance is a proxy for the Chainlink-based settlement, not the settlement feed itself; the model widens uncertainty and waits for stale or incomplete data.</small></div></div>
         <div class="row"><div class="rowMain"><b>Value check</b><small>Compare each side’s conservative probability with its visible best ask plus current taker fees. Choose the side with the stronger edge, or abstain if neither clears the minimum edge.</small></div></div>
         <div class="row"><div class="rowMain"><b>Position size</b><small>Use quarter-Kelly sizing, capped at 1% of settled capital per window and 5% total unresolved exposure. Visible ask depth and available paper cash can reduce the fill.</small></div></div>
         <div class="row"><div class="rowMain"><b>Learning</b><small>Record one forecast per window and learn only after the official outcome is confirmed. Win/loss reviews show the entry estimate, price, fees, BTC context, and result; they do not claim a single result proves causation.</small></div></div>
@@ -148,8 +149,10 @@
     renderSide('UP',scores.UP,w.quotes?.UP);renderSide('DOWN',scores.DOWN,w.quotes?.DOWN);
     $('distance').textContent=num(m.distanceUsd)==null?'—':`${signed(m.distanceUsd)} USD`;
     $('momentum').textContent=num(m.momentumUsdPerSecond)==null?'—':`${signed(m.momentumUsdPerSecond)} USD/s`;
-    const f=s.feed||{},feedText=`CL ${f.chainlink?.status||'—'} · BTC ${f.binance?.samples||0} pts`;
+    const f=s.feed||{},feedText=`Binance ${f.binance?.status||'—'} · ${f.binance?.samples||0} pts`;
     $('feeds').textContent=feedText;
+    $('settlementBasis').textContent=m.priceSource==='BINANCE_BTCUSDT_AGGTRADE_WS'
+      ?'Binance proxy, not Chainlink':'Waiting for source';
     const learnerStatus=m.learnerStatus||learning.status||'WARMING_UP';
     $('learningStatus').textContent=learnerStatus.replaceAll('_',' ');
     $('learningStatus').className='badge '+(learnerStatus==='LEARNING'?'good':'warn');
