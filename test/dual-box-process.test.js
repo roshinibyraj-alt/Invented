@@ -65,9 +65,9 @@ test('real process archives and resets prior CLOB dip history for the indicator 
     assert.ok(state, `HTTP startup timed out: ${output}`);
     assert.equal(state.strategy.id, Bot.STRATEGY.id);
     assert.match(state.strategy.name, /weighted BTC direction indicator/i);
-    assert.match(state.strategy.entryRule, /fresh Binance trade tick and CLOB book refresh/i);
+    assert.match(state.strategy.entryRule, /next fresh CLOB book snapshot/i);
     assert.match(state.strategy.entryRule, /2\.5% of available paper cash/i);
-    assert.match(state.strategy.execution, /Binance BTCUSDT public aggregate trades/i);
+    assert.match(state.strategy.execution, /public Binance BTCUSDT aggregate trades/i);
     assert.equal(state.strategy.liveTradingEnabled, false);
     assert.equal(state.model.type, 'Approximate TradingView-style BTC directional indicator');
     assert.equal(state.feed.btcPriceFeed, 'BINANCE_SPOT_PROXY');

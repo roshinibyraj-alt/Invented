@@ -160,7 +160,7 @@ function compactDashboardState(state) {
         'evaluationMode', 'maxEntriesPerWindow', 'riskBudgetPercent',
         'maximumBuyPrice',
         'shadowEntriesPerWindow', 'shadowEntryRule',
-        'modelUncertaintyHaircut', 'minimumNetEdge', 'entryRule',
+        'entryRule',
     ]),
     model: pick(state.model, [
       'status', 'direction', 'btcStartPrice', 'btcPrice', 'btcMovePct',
@@ -210,6 +210,7 @@ function compactDashboardState(state) {
        signals: sourceWindow.signals,
        selectedSide: sourceWindow.selectedSide,
        signalFinalized: sourceWindow.signalFinalized,
+       pendingEntry: sourceWindow.pendingEntry,
        signalCount: sourceWindow.signalCount,
        lastSignalSide: sourceWindow.lastSignalSide,
        shadowSignals: (sourceWindow.shadowSignals || []).map(entry => pick(entry, [

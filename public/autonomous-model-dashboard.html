@@ -46,7 +46,7 @@
     <div class="grid">
       <div class="stat"><span>Directional score</span><b id="indicatorScore">—</b></div>
       <div class="stat"><span>Modeled side probability</span><b id="modelProbability">—</b></div>
-      <div class="stat"><span>Conservative edge</span><b id="netEdge">—</b></div>
+      <div class="stat"><span>Entry state</span><b id="signalState">Waiting</b></div>
       <div class="stat"><span>BTC spot proxy</span><b id="btcSpot">—</b></div>
     </div>
     <details style="margin-top:8px"><summary>Indicator components</summary><div id="indicatorComponents" class="grid"></div></details>
@@ -59,7 +59,7 @@
       <div class="stat"><span>Evaluation</span><b id="nextCheck">Fresh ticks + CLOB refresh</b></div>
       <div class="stat"><span>Next risk budget</span><b id="nextShares">Up to 2.5% of cash</b></div>
       <div class="stat"><span>Entry limit</span><b>One sweep/window · ≤$0.99</b></div>
-      <div class="stat"><span>Value gate</span><b>Positive after fees + 5pt margin</b></div>
+      <div class="stat"><span>Price-edge gate</span><b>None after signal</b></div>
       <div class="stat"><span>BTC data</span><b>Binance proxy · not Chainlink</b></div>
       <div class="stat"><span>Execution</span><b>Paper taker + fees</b></div>
     </div>
@@ -73,7 +73,7 @@
 
   <section class="card">
     <div class="head"><div><h2>Shadow test · signals 2 and 3</h2><div class="sub">Direction changes only; separate from the main paper account</div></div><span id="shadowRecord" class="badge">0 settled</span></div>
-    <div id="shadowSummary" class="notice">Shadow entries use the main entry checks and do not change main cash.</div>
+    <div id="shadowSummary" class="notice">Shadow entries use the same signal-driven sweep and do not change main cash.</div>
     <div id="shadowEntries" class="list" style="margin-top:8px"><div class="empty">Waiting for a direction change.</div></div>
   </section>
 
@@ -94,10 +94,10 @@
     <details><summary>Strategy rules</summary>
       <div class="list" style="margin-top:9px">
         <div class="row"><div class="rowMain"><b>Directional score</b><small>Approximate the published weights: intrabar momentum 25%, probability acceleration 25%, volume pressure 20%, trend 15%, RSI 10%, and breakout 5%. The higher weighted score selects direction; it is not a measured win probability.</small></div></div>
-        <div class="row"><div class="rowMain"><b>Entry filters</b><small>Re-evaluate on each Binance trade tick and fresh CLOB book refresh. No 10-second slots or fixed probability band. Enter only when modeled probability after a 5-point uncertainty haircut is above the executable ask plus fees; otherwise wait.</small></div></div>
-        <div class="row"><div class="rowMain"><b>Position size</b><small>One order per five-minute window. Size uses positively priced visible ask depth and is capped at 2.5% of available paper cash including fees. The technical score is not a measured win rate.</small></div></div>
-        <div class="row"><div class="rowMain"><b>Shadow entries</b><small>Signals two and three count only when the candidate direction changes. They use the same entry filters, simulated ask fills, fees, sizing, and settlement, but never debit the main account.</small></div></div>
-        <div class="row"><div class="rowMain"><b>Paper fills and exits</b><small>Sweep fresh visible CLOB asks up to $0.99, applying fees and recording each consumed price level. Existing positive-edge filters still apply at every level, and fills cannot exceed visible depth. Hold positions to official resolution; no live order is sent.</small></div></div>
+        <div class="row"><div class="rowMain"><b>Entry trigger</b><small>The directional indicator chooses UP or DOWN. Once it signals, the bot does not apply a price-edge filter; it waits for the next fresh CLOB book snapshot before confirming the sweep.</small></div></div>
+        <div class="row"><div class="rowMain"><b>Position size</b><small>One order per five-minute window. Sweep the signalled side's asks up to $0.99, using visible depth until total cost including fees reaches 2.5% of available paper cash.</small></div></div>
+        <div class="row"><div class="rowMain"><b>Shadow entries</b><small>Signals two and three count only when the candidate direction changes. They use the same next-book sweep, fees, sizing, and settlement, but never debit the main account.</small></div></div>
+        <div class="row"><div class="rowMain"><b>Paper fills and exits</b><small>Record each consumed ask level and its actual visible quantity, including fees. The $0.99 cap and available depth still limit execution. Hold positions to official resolution; no live order is sent.</small></div></div>
         <div class="row"><div class="rowMain"><b>Data limitation</b><small>Binance BTCUSDT spot and volume are proxies, not Polymarket Chainlink settlement data. This is an approximation of the TradingView description, not an exact Pine port or proven profitable strategy.</small></div></div>
       </div>
     </details>
@@ -157,7 +157,11 @@
     $('indicatorSummary').className='notice '+(indicator.status==='SIGNAL'?'good':indicator.status==='NO_SIGNAL'?'warn':'');
     $('indicatorScore').textContent=indicator.confidence==null?'—':`${Number(indicator.confidence).toFixed(1)}/100 ${indicator.side||indicator.candidateSide||''}`.trim();
     $('modelProbability').textContent=num(indicator.sideProbability)==null?'—':`${(Number(indicator.sideProbability)*100).toFixed(1)}%`;
-    $('netEdge').textContent=num(indicator.expectedEdge)==null?'—':`${(Number(indicator.expectedEdge)*100).toFixed(1)}¢`;
+    const pending=w.pendingEntry;
+    const lastAttempt=w.entryAttempts?.last;
+    $('signalState').textContent=pending
+      ?`Confirming ${pending.side} next book`
+      :String(lastAttempt?.status||(w.signalFinalized?'ENTRY USED':'Waiting')).replaceAll('_',' ');
     $('btcSpot').textContent=num(indicator.spot)==null
       ?(num(feed.latestPrice)==null?'—':'$'+Number(feed.latestPrice).toLocaleString())
       :'$'+Number(indicator.spot).toLocaleString();
@@ -172,7 +176,7 @@
       :`${money(w.nextStakeUsd)} max${num(w.nextEntryShares)==null?'':` · ${Number(w.nextEntryShares).toFixed(2)} shares est.`}`;
     $('positions').innerHTML=(a.positions||[]).length?(a.positions||[]).slice(0,10).map(p=>{
       const pnl=num(p.unrealizedPnl);
-      return `<div class="row"><div class="rowMain"><b>${esc(p.side)} · ${Number(p.initialShares||p.shares||0).toFixed(0)} shares · entry ${price(p.entryPrice)}</b><small>${when(p.openedAt)} · score ${Number(p.signalConfidence||0).toFixed(1)} · edge ${num(p.expectedEdge)==null?'—':`${(Number(p.expectedEdge)*100).toFixed(1)}¢`}</small></div><span class="${pnl==null?'amber':pnl>=0?'green':'red'}">${pnl==null?'Unpriced':money(pnl)}</span></div>`;
+      return `<div class="row"><div class="rowMain"><b>${esc(p.side)} · ${Number(p.initialShares||p.shares||0).toFixed(0)} shares · entry ${price(p.entryPrice)}</b><small>${when(p.openedAt)} · score ${Number(p.signalConfidence||0).toFixed(1)} · ${p.fills?.length||0} ask levels filled</small></div><span class="${pnl==null?'amber':pnl>=0?'green':'red'}">${pnl==null?'Unpriced':money(pnl)}</span></div>`;
     }).join(''):'<div class="empty">No open positions</div>';
     const shadow=s.shadowTesting||{},shadowSummary=shadow.summary||{};
     $('shadowRecord').textContent=`${shadowSummary.totalSettled||0} settled`;

@@ -65,13 +65,15 @@ test('mobile dashboard renders CLOB prices, persistent dip signals, buys and pap
       secondsElapsed: 30,
       secondsRemaining: 270,
       phase: 'Bought UP shares',
-      decision: { action: 'TRADED', reason: 'Bought risk-sized UP shares at positive edge.' },
+      decision: { action: 'TRADED', reason: 'Signal triggered an UP sweep.' },
       openingLows: {
         UP: { minimumAsk: 0.43, at: 1800 },
         DOWN: { minimumAsk: 0.6, at: 1500 },
       },
       selectedSide: 'UP',
       signalFinalized: true,
+      pendingEntry: { side: 'UP', triggeredAt: 1900, signalPrice: 0.5 },
+      entryAttempts: { last: { status: 'WAITING_FOR_NEXT_BOOK' } },
       nextEntryShares: 100,
       nextStakeUsd: 50,
       indicator: {
@@ -132,7 +134,7 @@ test('mobile dashboard renders CLOB prices, persistent dip signals, buys and pap
   assert.equal(elements.get('nextShares').textContent, '$50.00 max · 100.00 shares est.');
   assert.equal(elements.get('indicatorScore').textContent, '82.0/100 UP');
   assert.equal(elements.get('modelProbability').textContent, '52.0%');
-  assert.equal(elements.get('netEdge').textContent, '8.0¢');
+  assert.equal(elements.get('signalState').textContent, 'Confirming UP next book');
   assert.equal(elements.get('btcSpot').textContent, '$100,000');
   assert.equal(elements.get('upAsk').textContent, '$0.500');
   assert.match(elements.get('upSignal').textContent, /Selected · score 82\.0/);
@@ -140,6 +142,7 @@ test('mobile dashboard renders CLOB prices, persistent dip signals, buys and pap
   assert.match(elements.get('downSignal').textContent, /Not selected · other side scored higher/);
   assert.equal(elements.get('openCount').textContent, '1');
   assert.match(elements.get('positions').innerHTML, /UP · 10 shares · entry \$0\.400/);
+  assert.match(elements.get('positions').innerHTML, /ask levels filled/);
   assert.match(elements.get('positions').innerHTML, /\$1\.00/);
   assert.match(elements.get('history').innerHTML, /DOWN · WIN/);
   assert.equal(elements.get('shadowRecord').textContent, '4 settled');
@@ -147,16 +150,16 @@ test('mobile dashboard renders CLOB prices, persistent dip signals, buys and pap
   assert.match(elements.get('shadowEntries').innerHTML, /Signal 2 · DOWN · OPEN/);
 });
 
-test('dashboard explains tick-driven value entries, risk sizing, and paper-only execution', () => {
+test('dashboard explains signal-driven sweeps, risk sizing, and paper-only execution', () => {
   assert.match(html, /name="viewport"/);
   assert.match(html, /BTC indicator \+ CLOB paper fills/i);
   assert.match(html, /intrabar momentum 25%/i);
   assert.match(html, /probability acceleration 25%/i);
   assert.match(html, /higher weighted score selects direction/i);
-  assert.match(html, /each Binance trade tick/i);
-  assert.match(html, /No 10-second slots or fixed probability band/i);
-  assert.match(html, /modeled probability after a 5-point uncertainty haircut is above the executable ask plus fees/i);
-  assert.match(html, /capped at 2\.5% of available paper cash/i);
+  assert.match(html, /next fresh CLOB book snapshot/i);
+  assert.match(html, /does not apply a price-edge filter/i);
+  assert.match(html, /asks up to \$0\.99/i);
+  assert.match(html, /2\.5% of available paper cash/i);
   assert.match(html, /One sweep\/window · ≤\$0\.99/);
   assert.match(html, /id="nextShares"/);
   assert.match(html, /Shadow test · signals 2 and 3/);

@@ -27,11 +27,11 @@ test('paper startup banner describes the BTC indicator strategy and blocks live 
   const source = fs.readFileSync(require.resolve('../index'), 'utf8')
     + fs.readFileSync(require.resolve('../clob-dip-strategy-bot'), 'utf8');
   assert.match(source, /approximate BTC directional indicator/i);
-  assert.match(source, /each Binance trade tick and fresh CLOB book refresh/i);
-  assert.match(source, /positive conservative edge after actual fees/i);
+  assert.match(source, /next fresh CLOB book snapshot/i);
+  assert.match(source, /without a price-edge gate|No price-edge gate/i);
   assert.match(source, /capped at 2\.5% of available paper cash/i);
-  assert.match(source, /weighted indicator to choose a side/i);
-  assert.match(source, /no live orders are enabled/i);
+  assert.match(source, /directional indicator signal triggers one entry per window/i);
+  assert.match(source, /no price-edge gate or live orders/i);
   assert.match(source, /const Bot = ClobDipStrategyBot/);
 });
 
