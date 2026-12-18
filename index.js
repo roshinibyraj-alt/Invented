@@ -421,7 +421,7 @@ async function main() {
   bot.start();
   const server = startServer(bot, process.env.PORT || 3000);
 
-  console.log('MODE: PAPER ONLY -- The approximate BTC directional indicator uses public Binance BTCUSDT spot/volume inputs. A confirmed signal triggers one entry per window; the bot waits for the next fresh CLOB book snapshot, then sweeps visible asks up to $0.99 with a 2.5% available-cash cap including actual fees. No price-edge gate or live orders. Positions hold to resolution. Binance is a spot proxy, not Chainlink.');
+  console.log('MODE: PAPER ONLY -- The approximate BTC directional indicator uses public Binance BTCUSDT spot/volume inputs. A confirmed signal triggers one entry per window; on the next fresh CLOB book, the conservative side probability (5-point haircut) must exceed each ask plus actual fees. Eligible visible asks are swept up to $0.99, with total spend capped at 2.5% of current paper equity and never above available cash. Positions hold to resolution; no live orders. Binance is a spot proxy, not Chainlink.');
 
   let stopping = false;
   const shutdown = async () => {

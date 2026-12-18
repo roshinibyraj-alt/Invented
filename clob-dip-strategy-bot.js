@@ -16,7 +16,7 @@ const EPS = 1e-7;
 const MAX_SCHEDULES = 600;
 const STRATEGY = Object.freeze({
   id: 'invented-btc5m-btc-indicator-paper-v1',
-  version: 5,
+  version: 6,
   name: 'BTC 5m · weighted BTC direction indicator',
   mode: 'PAPER',
   liveTradingEnabled: false,
@@ -27,8 +27,10 @@ const STRATEGY = Object.freeze({
   shadowEntryRule: 'Track the second and third distinct directional signals (candidate-side changes) as independent paper-only entries; they never affect the main account.',
   riskBudgetPercent: 0.025,
   maximumBuyPrice: 0.99,
-  entryRule: 'A confirmed directional indicator signal triggers one entry per window without a price-edge gate. On the next fresh CLOB book snapshot, sweep asks on the signalled side up to $0.99, using visible depth until the total spend including fees is capped at 2.5% of available paper cash.',
-  execution: 'Use public Binance BTCUSDT aggregate trades and one-minute klines as explicitly labeled spot proxies for the directional signal. Confirm the paper execution against the next fresh Polymarket CLOB book snapshot, then sweep every visible ask level up to $0.99, limited by actual depth and a 2.5% available-cash budget including fees. No edge filter or live orders.',
+  modelUncertaintyHaircut: 0.05,
+  minimumNetEdge: 0,
+  entryRule: 'A confirmed directional indicator signal triggers one entry per window. On the next fresh CLOB book snapshot, buy only ask levels where the conservative side-probability estimate (after a 5-point uncertainty haircut) exceeds the ask plus actual fees. Sweep eligible asks up to $0.99 and cap total spend including fees at 2.5% of paper equity.',
+  execution: 'Use public Binance BTCUSDT aggregate trades and one-minute klines as explicitly labeled spot proxies for the directional signal. Confirm paper execution against the next fresh Polymarket CLOB book snapshot. At each visible ask level, require conservative probability after the 5-point haircut to exceed price plus actual fees; sweep eligible levels only, up to $0.99, within the 2.5% paper-equity budget including fees, never above available cash. No live orders.',
   exitRule: 'Hold each paper position through official market resolution. No early take-profit or stop-loss.',
   warning: 'This is a documented-rule approximation, not an exact Pine Script port. The weighted technical score is not a measured win probability, and Binance BTCUSDT spot is not Polymarket Chainlink settlement data. Paper-only; no profitability is established.',
 });
@@ -59,16 +61,19 @@ function buildBuyPlan(
   book,
   market,
   cash,
+  conservativeProbability,
   maxStakeUsd = cash,
 ) {
   const fees = feeSchedule(market);
   if (!book || !fees || !Number.isFinite(cash) || cash <= 0
+    || !Number.isFinite(conservativeProbability)
     || !Number.isFinite(maxStakeUsd) || maxStakeUsd <= 0) return null;
   const spendingLimit = Math.min(cash, maxStakeUsd);
 
   let shares = 0;
   let cost = 0;
   let totalFees = 0;
+  let minimumExpectedEdge = Infinity;
   const fills = [];
   for (const level of book.asks || []) {
     const price = Number(level.price);
@@ -78,6 +83,8 @@ function buildBuyPlan(
       continue;
     }
     const perShareFee = unitFee(price, fees);
+    const expectedEdge = conservativeProbability - price - perShareFee;
+    if (expectedEdge <= STRATEGY.minimumNetEdge) continue;
     const roundingBuffer = fees.rate > 0 ? 0.00001 : 0;
     const remainingBudget = spendingLimit - cost - totalFees - roundingBuffer;
     const affordableShares = Math.floor(
@@ -86,10 +93,11 @@ function buildBuyPlan(
     const quantity = Math.floor(Math.min(affordableShares, depth) * 1_000_000) / 1_000_000;
     if (quantity <= EPS) continue;
     const fee = Number((quantity * perShareFee).toFixed(5));
-    fills.push({ price, shares: quantity, fee });
+    fills.push({ price, shares: quantity, fee, expectedEdge });
     shares += quantity;
     cost += quantity * price;
     totalFees += fee;
+    minimumExpectedEdge = Math.min(minimumExpectedEdge, expectedEdge);
   }
 
   if (shares <= EPS || cost + totalFees > spendingLimit + EPS) return null;
@@ -102,6 +110,8 @@ function buildBuyPlan(
     entryPrice: cost / shares,
     feeRate: fees.rate,
     feeExponent: fees.exponent,
+    conservativeProbability,
+    expectedEdge: minimumExpectedEdge,
   };
 }
 
@@ -175,6 +185,19 @@ class ClobDipStrategyBot extends CalibratedBot {
       && current.bestAsk != null && Number.isFinite(Number(current.bestAsk))
       && current.updatedAt <= now && now - current.updatedAt <= 3000
       && current.exchangeAt <= now && now - current.exchangeAt <= 3000;
+  }
+
+  riskBudgetFor(account, now) {
+    const summary = super.account('5m', now);
+    const hasMarkedEquity = typeof summary.equity === 'number'
+      && Number.isFinite(summary.equity);
+    const equityBasis = hasMarkedEquity ? summary.equity : Number(summary.settledBalance);
+    const safeEquityBasis = Number.isFinite(equityBasis) ? Math.max(0, equityBasis) : 0;
+    return {
+      amount: Math.min(Math.max(0, Number(account.cash) || 0), safeEquityBasis * STRATEGY.riskBudgetPercent),
+      equityBasis: safeEquityBasis,
+      basisType: hasMarkedEquity ? 'MARKED_EQUITY' : 'SETTLED_BALANCE',
+    };
   }
 
   entryBook(record, market, side) {
@@ -296,9 +319,14 @@ class ClobDipStrategyBot extends CalibratedBot {
 
     const account = this.accounts['5m'];
     const availableBook = this.entryBook(record, market, side);
-    const riskBudget = Math.min(account.cash, Math.max(0, account.cash * STRATEGY.riskBudgetPercent));
+    const risk = this.riskBudgetFor(account, now);
+    const riskBudget = risk.amount;
     const fees = feeSchedule(market);
     signal.bestAsk = ask;
+    const conservativeProbability = Math.min(
+      1,
+      Math.max(0, Number(signal.sideProbability) - STRATEGY.modelUncertaintyHaircut),
+    );
 
     if (!fees) {
       const reason = 'The current Polymarket fee schedule is unavailable; the signal remains pending until fees can be calculated.';
@@ -307,11 +335,33 @@ class ClobDipStrategyBot extends CalibratedBot {
       return;
     }
 
+    const bestAskFee = ask > 0 ? unitFee(ask, fees) : null;
+    const bestAskEdge = bestAskFee == null ? null : conservativeProbability - ask - bestAskFee;
+    signal.conservativeProbability = conservativeProbability;
+    signal.expectedEdge = bestAskEdge;
+    if (!(ask > 0) || !(bestAskEdge > STRATEGY.minimumNetEdge)) {
+      const reason = `Waiting: conservative ${side} probability ${(conservativeProbability * 100).toFixed(1)}% does not exceed the $${ask.toFixed(3)} ask plus actual fees. The signal stays active for the next fresh book.`;
+      pendingEntry.triggerQuoteUpdatedAt = quoteNow.updatedAt;
+      schedule.attempts.last = {
+        status: 'WAITING_FOR_EDGE',
+        at: now,
+        side,
+        ask,
+        expectedEdge: bestAskEdge,
+        conservativeProbability,
+        reason,
+      };
+      this.recordDecision(record, 'WAITING_FOR_EDGE', reason, {
+        side, ask, expectedEdge: bestAskEdge, conservativeProbability, indicator: signal, riskBudget,
+      });
+      return;
+    }
+
     const plan = buildBuyPlan(
-      availableBook, market, account.cash, riskBudget,
+      availableBook, market, account.cash, conservativeProbability, riskBudget,
     );
     if (!plan) {
-      const reason = `Signal remains pending until ${side} has executable ask depth at or below $${STRATEGY.maximumBuyPrice.toFixed(2)} within the $${riskBudget.toFixed(2)} total-cost cap.`;
+      const reason = `Signal remains pending until ${side} has eligible ask depth at or below $${STRATEGY.maximumBuyPrice.toFixed(2)} within the $${riskBudget.toFixed(2)} equity-based total-cost cap.`;
       schedule.attempts.last = { status: 'WAITING_FOR_DEPTH', at: now, side, ask, reason };
       this.recordDecision(record, 'WAITING_FOR_DEPTH', reason, {
         side, ask, riskBudget, indicator: signal,
@@ -342,6 +392,8 @@ class ClobDipStrategyBot extends CalibratedBot {
       entryFees: plan.fees,
       exitFees: 0,
       fees: plan.fees,
+      conservativeProbability,
+      expectedEdge: plan.expectedEdge,
       proceeds: 0,
       payout: 0,
       sales: [],
@@ -355,7 +407,9 @@ class ClobDipStrategyBot extends CalibratedBot {
       signalReason: signal.reason,
       stakePercent: STRATEGY.riskBudgetPercent,
       riskBudget,
-      entryReason: 'Directional signal triggered a next-book paper sweep of visible asks up to $0.99, capped at 2.5% of available cash including fees; no edge filter.',
+      riskEquityBasis: risk.equityBasis,
+      riskBudgetBasis: risk.basisType,
+      entryReason: 'Directional signal triggered a next-book paper sweep of asks with positive conservative edge after actual fees, capped at $0.99 and 2.5% of paper equity including fees.',
       slotIndex: null,
       slotSecond: Math.floor((now - Number(market.start)) / 1000),
     };
@@ -367,7 +421,7 @@ class ClobDipStrategyBot extends CalibratedBot {
       if (level) level.available = Math.max(0, Number(level.available) - fill.shares);
     }
 
-    const reason = `Swept ${plan.shares} ${side} shares at a $${plan.entryPrice.toFixed(3)} average ask; indicator score ${signal.confidence.toFixed(1)}/100.`;
+    const reason = `Swept ${plan.shares} ${side} shares at a $${plan.entryPrice.toFixed(3)} average ask; conservative probability ${(conservativeProbability * 100).toFixed(1)}% exceeded ask plus fees.`;
     schedule.attempts.last = {
       status: 'TRADED',
       at: now,
@@ -376,7 +430,10 @@ class ClobDipStrategyBot extends CalibratedBot {
       shares: plan.shares,
       averageEntryPrice: plan.entryPrice,
       fees: plan.fees,
+      expectedEdge: plan.expectedEdge,
+      conservativeProbability,
       riskBudget,
+      riskEquityBasis: risk.equityBasis,
       positionId: position.id,
       reason,
     };
@@ -389,10 +446,13 @@ class ClobDipStrategyBot extends CalibratedBot {
     this.recordDecision(record, 'TRADED', reason, {
       side, ask, shares: plan.shares, averageEntryPrice: plan.entryPrice,
       fees: plan.fees,
+      expectedEdge: plan.expectedEdge,
+      conservativeProbability,
+      riskEquityBasis: risk.equityBasis,
       riskBudget, slotIndex: null, slotSecond: position.slotSecond,
       positionId: position.id, indicator: signal,
     });
-    this.log(`${side}: swept ${plan.shares.toFixed(4)} paper shares at a $${plan.entryPrice.toFixed(4)} average ask plus $${plan.fees.toFixed(4)} fees; no edge gate; total-cost cap $${riskBudget.toFixed(2)}.`);
+    this.log(`${side}: swept ${plan.shares.toFixed(4)} paper shares at a $${plan.entryPrice.toFixed(4)} average ask plus $${plan.fees.toFixed(4)} fees; conservative edge ${(plan.expectedEdge * 100).toFixed(2)}¢; equity-based total-cost cap $${riskBudget.toFixed(2)}.`);
   }
 
   trackDirectionalSignal(record, market, schedule, signal, now) {
@@ -436,15 +496,14 @@ class ClobDipStrategyBot extends CalibratedBot {
     const quoteNow = this.freshQuote(record, market, side, now)
       ? record.quotes[side]
       : null;
-    const riskBudget = Math.min(
-      this.accounts['5m'].cash,
-      Math.max(0, this.accounts['5m'].cash * STRATEGY.riskBudgetPercent),
-    );
+    const riskBudget = this.riskBudgetFor(this.accounts['5m'], now);
     Object.assign(shadow, {
       status: 'PENDING',
-      reason: `Signal ${signalNumber} is pending the next fresh CLOB book; it will sweep asks up to $0.99 within 2.5% of available cash.`,
+      reason: `Signal ${signalNumber} is pending the next fresh CLOB book; only asks below conservative probability after fees qualify, up to $0.99 and within 2.5% of paper equity.`,
       tokenId: market.tokens[side],
-      riskBudget,
+      riskBudget: riskBudget.amount,
+      riskEquityBasis: riskBudget.equityBasis,
+      riskBudgetBasis: riskBudget.basisType,
       triggerQuoteUpdatedAt: quoteNow?.updatedAt ?? now,
     });
     this.dirty = true;
@@ -462,19 +521,34 @@ class ClobDipStrategyBot extends CalibratedBot {
         shadow.reason = 'Waiting for the current Polymarket fee schedule before confirming the paper fill.';
         continue;
       }
-      const riskBudget = Math.min(
-        this.accounts['5m'].cash,
-        Math.max(0, this.accounts['5m'].cash * STRATEGY.riskBudgetPercent),
+      const risk = this.riskBudgetFor(this.accounts['5m'], now);
+      const riskBudget = risk.amount;
+      const conservativeProbability = Math.min(
+        1,
+        Math.max(0, Number(shadow.signalProbability) - STRATEGY.modelUncertaintyHaircut),
       );
-      const plan = buildBuyPlan(quoteNow, market, this.accounts['5m'].cash, riskBudget);
+      const bestAsk = Number(quoteNow.bestAsk);
+      const bestAskFee = bestAsk > 0 ? unitFee(bestAsk, fees) : null;
+      const bestAskEdge = bestAskFee == null
+        ? null
+        : conservativeProbability - bestAsk - bestAskFee;
+      const plan = buildBuyPlan(
+        quoteNow, market, this.accounts['5m'].cash, conservativeProbability, riskBudget,
+      );
       if (!plan) {
         shadow.triggerQuoteUpdatedAt = quoteNow.updatedAt;
-        shadow.reason = `Waiting for visible ask depth at or below $${STRATEGY.maximumBuyPrice.toFixed(2)} within the 2.5% spend cap.`;
+        shadow.reason = bestAskEdge > STRATEGY.minimumNetEdge
+          ? `Waiting for eligible ask depth at or below $${STRATEGY.maximumBuyPrice.toFixed(2)} within the 2.5% spend cap.`
+          : 'Waiting for conservative probability to exceed the current ask plus actual fees.';
         continue;
       }
       Object.assign(shadow, {
         status: 'OPEN',
         reason: `Confirmed on the next fresh CLOB book; main account and cash unchanged.`,
+        conservativeProbability,
+        expectedEdge: plan.expectedEdge,
+        riskEquityBasis: risk.equityBasis,
+        riskBudgetBasis: risk.basisType,
         shares: plan.shares,
         initialShares: plan.shares,
         cost: plan.cost,
@@ -631,7 +705,7 @@ class ClobDipStrategyBot extends CalibratedBot {
     const account = saved?.accounts?.['5m'];
     if (saved?.strategyId !== STRATEGY.id
       || saved?.historyResetRequestId !== RESET_REQUEST_ID
-      || ![1, 2, 3, 4, STRATEGY.version].includes(Number(saved?.strategyVersion))
+       || ![1, 2, 3, 4, 5, STRATEGY.version].includes(Number(saved?.strategyVersion))
       || !account || Number(account.initialCapital) !== STARTING_CAPITAL
       || !Number.isFinite(Number(account.cash)) || Number(account.cash) < -EPS
       || !Array.isArray(account.positions) || !Array.isArray(account.history)
@@ -754,9 +828,8 @@ class ClobDipStrategyBot extends CalibratedBot {
     const market = record.market;
     const schedule = market ? this.windowSchedules[String(market.start)] || null : null;
     const account = this.accounts['5m'];
-    const nextStakeUsd = schedule?.entryUsed
-      ? null
-      : Math.min(account.cash, Math.max(0, account.cash * STRATEGY.riskBudgetPercent));
+    const nextRisk = schedule?.entryUsed ? null : this.riskBudgetFor(account, now);
+    const nextStakeUsd = nextRisk?.amount ?? null;
     const nextSide = schedule?.pendingEntry?.side
       || schedule?.indicator?.side
       || schedule?.indicator?.candidateSide;
@@ -765,7 +838,13 @@ class ClobDipStrategyBot extends CalibratedBot {
     const nextFees = market ? feeSchedule(market) : null;
     const nextAsk = Number(nextQuote?.bestAsk);
     const nextUnitFee = nextFees && nextAsk > 0 ? unitFee(nextAsk, nextFees) : null;
+    const nextSignal = schedule?.pendingEntry?.signal || schedule?.indicator;
+    const nextConservativeProbability = Number(nextSignal?.sideProbability) - STRATEGY.modelUncertaintyHaircut;
+    const nextAskEdge = nextUnitFee == null
+      ? null
+      : nextConservativeProbability - nextAsk - nextUnitFee;
     const estimatedSharesAtBestAsk = nextStakeUsd != null && nextUnitFee != null
+      && nextAskEdge > STRATEGY.minimumNetEdge
       ? Math.floor((nextStakeUsd / (nextAsk + nextUnitFee)) * 1_000_000) / 1_000_000
       : null;
     const currentWindow = market ? {
@@ -804,6 +883,10 @@ class ClobDipStrategyBot extends CalibratedBot {
       nextEntryShares: estimatedSharesAtBestAsk,
       nextStakeUsd,
       riskBudgetPercent: STRATEGY.riskBudgetPercent,
+      riskEquityBasis: nextRisk?.equityBasis ?? null,
+      riskBudgetBasis: nextRisk?.basisType ?? null,
+      conservativeProbability: Number.isFinite(nextConservativeProbability)
+        ? nextConservativeProbability : null,
       entryAttempts: schedule?.attempts || {},
       quotes: Object.fromEntries(SIDES.map((side) => {
         const current = record.quotes[side];

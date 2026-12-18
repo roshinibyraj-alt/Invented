@@ -156,10 +156,10 @@ test('dashboard explains signal-driven sweeps, risk sizing, and paper-only execu
   assert.match(html, /intrabar momentum 25%/i);
   assert.match(html, /probability acceleration 25%/i);
   assert.match(html, /higher weighted score selects direction/i);
-  assert.match(html, /next fresh CLOB book snapshot/i);
-  assert.match(html, /does not apply a price-edge filter/i);
-  assert.match(html, /asks up to \$0\.99/i);
-  assert.match(html, /2\.5% of available paper cash/i);
+  assert.match(html, /next fresh CLOB book/i);
+  assert.match(html, /conservative probability.*5-point uncertainty haircut/i);
+  assert.match(html, /positive conservative edge after fees, up to \$0\.99/i);
+  assert.match(html, /2\.5% of paper equity/i);
   assert.match(html, /One sweep\/window · ≤\$0\.99/);
   assert.match(html, /id="nextShares"/);
   assert.match(html, /Shadow test · signals 2 and 3/);

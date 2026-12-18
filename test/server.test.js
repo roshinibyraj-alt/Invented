@@ -219,13 +219,13 @@ test('compact dashboard state keeps chart extrema and avoids returning the full 
   assert.equal(result.currentWindow.buysBySide.UP, 2);
   assert.equal(result.strategy.entryRule, '100 or 200 by candle color');
    assert.equal(result.strategy.maxEntriesPerWindow, 1);
-    assert.equal(result.strategy.minimumNetEdge, undefined);
+    assert.equal(result.strategy.minimumNetEdge, 0);
     assert.equal(result.strategy.riskBudgetPercent, 0.01);
      assert.equal(result.strategy.maximumBuyPrice, 0.99);
      assert.equal(result.strategy.shadowEntriesPerWindow, 2);
      assert.equal(result.shadowTesting.summary.totalSettled, 1);
      assert.equal(result.shadowTesting.currentWindowSignals[0].side, 'DOWN');
-    assert.equal(result.strategy.modelUncertaintyHaircut, undefined);
+     assert.equal(result.strategy.modelUncertaintyHaircut, 0.05);
    assert.equal(result.feed.source, 'Polymarket CLOB + Binance');
    assert.equal(result.feed.btcPriceFeed, 'BINANCE_SPOT_PROXY');
    assert.equal(result.feed.indicator.latestPrice, 100000);
@@ -345,8 +345,8 @@ test('root and paired routes serve the BTC indicator paper dashboard', async t =
   assert.match(html, /id="downAsk"/);
   assert.match(html, /weighted BTC score/i);
   assert.match(html, /id="tradeCount"/);
-  assert.match(html, /next fresh CLOB book snapshot/i);
-  assert.match(html, /2\.5% of available paper cash/i);
+  assert.match(html, /next fresh CLOB book/i);
+  assert.match(html, /2\.5% of paper equity/i);
   assert.match(html, /One sweep\/window · ≤\$0\.99/);
   assert.match(html, /Binance proxy · not Chainlink/i);
   assert.match(html, /PAPER ONLY/i);
