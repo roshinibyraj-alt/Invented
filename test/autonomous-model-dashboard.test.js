@@ -105,3 +105,19 @@ test('dashboard explains the CLOB-only opening dip rules and stays paper-only', 
   assert.ok(html.indexOf('id="positions"') < html.indexOf('id="chart"'));
   assert.ok(html.indexOf('id="history"') < html.indexOf('id="chart"'));
 });
+
+test('dashboard shows that an already-open window waits for the next full window', async () => {
+  const elements = await render({
+    status: 'RUNNING',
+    currentWindow: {
+      secondsElapsed: 75,
+      strategyActiveForWindow: false,
+      decision: { action: 'WAIT', reason: 'Side selection begins with the next full window.' },
+      openingLows: { UP: null, DOWN: null },
+      signals: { UP: null, DOWN: null },
+      quotes: { UP: null, DOWN: null },
+    },
+  });
+  assert.equal(elements.get('nextCheck').textContent, 'Next full window');
+  assert.equal(elements.get('upSignal').textContent, 'Waiting for next full window');
+});

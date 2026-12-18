@@ -139,7 +139,7 @@
     const elapsed=num(w.secondsElapsed);
     const secondsUntil=elapsed==null?'—':elapsed<20?`${Math.max(0,20-elapsed)}s · selection locks`
       :elapsed>=290?'Final 10-second slot':`${10-((elapsed-20)%10)}s · next check`;
-    $('nextCheck').textContent=secondsUntil;
+    $('nextCheck').textContent=w.strategyActiveForWindow===false?'Next full window':secondsUntil;
     $('positions').innerHTML=(a.positions||[]).length?(a.positions||[]).slice(0,10).map(p=>{
       const pnl=num(p.unrealizedPnl);
       return `<div class="row"><div class="rowMain"><b>${esc(p.side)} · ${Number(p.initialShares||p.shares||0).toFixed(0)} shares · entry ${price(p.entryPrice)}</b><small>${when(p.openedAt)} · slot ${Number(p.slotSecond||0)}s · cost ${money((Number(p.cost)||0)+(Number(p.entryFees)||0))}</small></div><span class="${pnl==null?'amber':pnl>=0?'green':'red'}">${pnl==null?'Unpriced':money(pnl)}</span></div>`;
