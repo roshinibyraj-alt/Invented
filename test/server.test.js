@@ -83,7 +83,7 @@ test('compact dashboard state keeps chart extrema and avoids returning the full 
     strategy: {
       id: 'buzzer', warning: 'Paper only', schedule: 'Every day',
       entryRule: '100 or 200 by candle color', maxBuysPerWindow: 4,
-      maxEntriesPerWindow: 1, riskBudgetPercent: 0.01,
+      maxEntriesPerWindow: 1, riskBudgetPercent: 0.01, maximumBuyPrice: 0.99,
       shadowEntriesPerWindow: 2,
       shadowEntryRule: 'Track second and third distinct signals',
       modelUncertaintyHaircut: 0.05,
@@ -115,6 +115,7 @@ test('compact dashboard state keeps chart extrema and avoids returning the full 
         nextStakeUsd: 50,
         nextEntryShares: 100,
         riskBudgetPercent: 0.01,
+        maximumBuyPrice: 0.99,
       signalSides: ['UP'],
        signals: { UP: { at: 1900, confidence: 82 }, DOWN: null },
        openingLows: {
@@ -220,6 +221,7 @@ test('compact dashboard state keeps chart extrema and avoids returning the full 
    assert.equal(result.strategy.maxEntriesPerWindow, 1);
     assert.equal(result.strategy.minimumNetEdge, 0);
     assert.equal(result.strategy.riskBudgetPercent, 0.01);
+     assert.equal(result.strategy.maximumBuyPrice, 0.99);
      assert.equal(result.strategy.shadowEntriesPerWindow, 2);
      assert.equal(result.shadowTesting.summary.totalSettled, 1);
      assert.equal(result.shadowTesting.currentWindowSignals[0].side, 'DOWN');
@@ -344,7 +346,8 @@ test('root and paired routes serve the BTC indicator paper dashboard', async t =
   assert.match(html, /weighted BTC score/i);
   assert.match(html, /id="tradeCount"/);
   assert.match(html, /each Binance trade tick/i);
-  assert.match(html, /capped at 1% of available paper cash/i);
+  assert.match(html, /capped at 2\.5% of available paper cash/i);
+  assert.match(html, /One sweep\/window · ≤\$0\.99/);
   assert.match(html, /Binance proxy · not Chainlink/i);
   assert.match(html, /PAPER ONLY/i);
   assert.match(html, /color-scheme:\s*dark/i);

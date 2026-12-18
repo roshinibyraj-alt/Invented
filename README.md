@@ -7,11 +7,11 @@ The service paper-trades Polymarket BTC five-minute UP/DOWN markets. Binance BTC
 - Approximate the published TradingView indicator weights: intrabar momentum 25%, probability acceleration 25%, volume pressure 20%, trend alignment 15%, RSI 10%, and breakout confirmation 5%. The higher weighted score selects direction; the technical score is not a calibrated win probability.
 - Use Binance BTCUSDT aggregate-trade ticks and one-minute klines for the calculations. Require fresh data, a matching five-minute Binance candle open, and at least 22 completed one-minute candles; there is no fixed opening-volatility or time-left gate.
 - Re-evaluate on each Binance trade tick using the latest fresh Polymarket CLOB book (the existing book refresh runs about every two seconds). There are no 10-second slots or fixed probability bands. Enter only when the conservative probability after a 5-percentage-point uncertainty haircut exceeds the executable ask plus the actual fee schedule.
-- Buy once per window. Size from positive-edge visible ask depth and cap total order cost, including fees, at 1% of available paper cash; share count varies with ask price and available depth. Do not scale from the technical score, which is not a measured win rate.
+- Buy once per window. Sweep positive-edge visible ask depth up to $0.99 per share, and cap total order cost, including fees, at 2.5% of available paper cash. The existing positive-edge gate still applies at every fill level; share count varies with ask price and available depth. Do not scale from the technical score, which is not a measured win rate.
 - Positions remain open through official market resolution. There is no early take-profit or stop-loss.
 - Replacing the previous CLOB dip strategy archives its complete ledger, clears active positions and history, and starts a fresh $5,000 balance. Subsequent restarts restore this new ledger without resetting it.
 
-The mobile dashboard shows the current directional score, modeled side probability, conservative edge, Binance feed status, each side's CLOB best ask, the next 1%-cash budget and estimated share count, entries, open-position floating P&L, recent settled trades, and paper equity. All published-rule calculations are approximations; exact Pine Script logic and profitability are not claimed.
+The mobile dashboard shows the current directional score, modeled side probability, conservative edge, Binance feed status, each side's CLOB best ask, the next 2.5%-cash budget and estimated share count, entries, open-position floating P&L, recent settled trades, and paper equity. All published-rule calculations are approximations; exact Pine Script logic and profitability are not claimed.
 
 ## Run
 

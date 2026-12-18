@@ -156,7 +156,8 @@ test('dashboard explains tick-driven value entries, risk sizing, and paper-only 
   assert.match(html, /each Binance trade tick/i);
   assert.match(html, /No 10-second slots or fixed probability band/i);
   assert.match(html, /modeled probability after a 5-point uncertainty haircut is above the executable ask plus fees/i);
-  assert.match(html, /capped at 1% of available paper cash/i);
+  assert.match(html, /capped at 2\.5% of available paper cash/i);
+  assert.match(html, /One sweep\/window · ≤\$0\.99/);
   assert.match(html, /id="nextShares"/);
   assert.match(html, /Shadow test · signals 2 and 3/);
   assert.match(html, /direction changes only/i);

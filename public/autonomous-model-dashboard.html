@@ -57,8 +57,8 @@
     <div class="grid">
       <div class="stat"><span>Direction</span><b>Higher weighted BTC score</b></div>
       <div class="stat"><span>Evaluation</span><b id="nextCheck">Fresh ticks + CLOB refresh</b></div>
-      <div class="stat"><span>Next risk budget</span><b id="nextShares">Up to 1% of cash</b></div>
-      <div class="stat"><span>Entry limit</span><b>One risk-sized order/window</b></div>
+      <div class="stat"><span>Next risk budget</span><b id="nextShares">Up to 2.5% of cash</b></div>
+      <div class="stat"><span>Entry limit</span><b>One sweep/window · ≤$0.99</b></div>
       <div class="stat"><span>Value gate</span><b>Positive after fees + 5pt margin</b></div>
       <div class="stat"><span>BTC data</span><b>Binance proxy · not Chainlink</b></div>
       <div class="stat"><span>Execution</span><b>Paper taker + fees</b></div>
@@ -95,9 +95,9 @@
       <div class="list" style="margin-top:9px">
         <div class="row"><div class="rowMain"><b>Directional score</b><small>Approximate the published weights: intrabar momentum 25%, probability acceleration 25%, volume pressure 20%, trend 15%, RSI 10%, and breakout 5%. The higher weighted score selects direction; it is not a measured win probability.</small></div></div>
         <div class="row"><div class="rowMain"><b>Entry filters</b><small>Re-evaluate on each Binance trade tick and fresh CLOB book refresh. No 10-second slots or fixed probability band. Enter only when modeled probability after a 5-point uncertainty haircut is above the executable ask plus fees; otherwise wait.</small></div></div>
-        <div class="row"><div class="rowMain"><b>Position size</b><small>One order per five-minute window. Size uses positively priced visible ask depth and is capped at 1% of available paper cash including fees. The technical score is not a measured win rate.</small></div></div>
+        <div class="row"><div class="rowMain"><b>Position size</b><small>One order per five-minute window. Size uses positively priced visible ask depth and is capped at 2.5% of available paper cash including fees. The technical score is not a measured win rate.</small></div></div>
         <div class="row"><div class="rowMain"><b>Shadow entries</b><small>Signals two and three count only when the candidate direction changes. They use the same entry filters, simulated ask fills, fees, sizing, and settlement, but never debit the main account.</small></div></div>
-        <div class="row"><div class="rowMain"><b>Paper fills and exits</b><small>Sweep fresh visible CLOB ask depth and apply the market fee schedule. Hold positions to official market resolution. No wallet or live order is used.</small></div></div>
+        <div class="row"><div class="rowMain"><b>Paper fills and exits</b><small>Sweep fresh visible CLOB asks up to $0.99, applying fees and recording each consumed price level. Existing positive-edge filters still apply at every level, and fills cannot exceed visible depth. Hold positions to official resolution; no live order is sent.</small></div></div>
         <div class="row"><div class="rowMain"><b>Data limitation</b><small>Binance BTCUSDT spot and volume are proxies, not Polymarket Chainlink settlement data. This is an approximation of the TradingView description, not an exact Pine port or proven profitable strategy.</small></div></div>
       </div>
     </details>

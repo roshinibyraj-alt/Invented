@@ -16,7 +16,7 @@ const EPS = 1e-7;
 const MAX_SCHEDULES = 600;
 const STRATEGY = Object.freeze({
   id: 'invented-btc5m-btc-indicator-paper-v1',
-  version: 3,
+  version: 4,
   name: 'BTC 5m · weighted BTC direction indicator',
   mode: 'PAPER',
   liveTradingEnabled: false,
@@ -25,11 +25,12 @@ const STRATEGY = Object.freeze({
   maxEntriesPerWindow: 1,
   shadowEntriesPerWindow: 2,
   shadowEntryRule: 'Track the second and third distinct directional signals (candidate-side changes) as independent paper-only entries; they never affect the main account.',
-  riskBudgetPercent: 0.01,
+  riskBudgetPercent: 0.025,
+  maximumBuyPrice: 0.99,
   modelUncertaintyHaircut: 0.05,
   minimumNetEdge: 0,
-  entryRule: 'Re-evaluate on each fresh Binance trade tick and CLOB book refresh. Use the weighted indicator to choose a side, then enter once per window only when conservative modeled probability exceeds the executable ask plus the actual fee and a 5-point uncertainty haircut. Size from positive-edge visible depth and cap total order cost plus fees at 1% of available paper cash.',
-  execution: 'Use Binance BTCUSDT public aggregate trades and one-minute klines as explicitly labeled spot proxies for indicator inputs. Use only fresh Polymarket CLOB asks for paper execution, visible depth, and actual market fees. Do not send live orders.',
+  entryRule: 'Re-evaluate on each fresh Binance trade tick and CLOB book refresh. Use the weighted indicator to choose a side, then enter once per window only when conservative modeled probability exceeds the executable ask plus the actual fee and a 5-point uncertainty haircut. Size from positive-edge visible depth and keep total order cost plus fees capped at 2.5% of available paper cash.',
+  execution: 'Use Binance BTCUSDT public aggregate trades and one-minute klines as explicitly labeled spot proxies for indicator inputs. Sweep fresh Polymarket CLOB ask depth up to $0.99 per share, but only at levels that retain the existing positive conservative edge after actual fees and the 5-point uncertainty haircut. Respect visible depth, cap total cost plus fees at 2.5% of available paper cash, and do not send live orders.',
   exitRule: 'Hold each paper position through official market resolution. No early take-profit or stop-loss.',
   warning: 'This is a documented-rule approximation, not an exact Pine Script port. The weighted technical score is not a measured win probability, and Binance BTCUSDT spot is not Polymarket Chainlink settlement data. Paper-only; no profitability is established.',
 });
@@ -77,7 +78,7 @@ function buildBuyPlan(
   for (const level of book.asks || []) {
     const price = Number(level.price);
     const depth = Number(level.size);
-    if (!Number.isFinite(price) || price <= 0 || price >= 0.99
+    if (!Number.isFinite(price) || price <= 0 || price > STRATEGY.maximumBuyPrice
       || !Number.isFinite(depth) || depth <= 0) {
       continue;
     }
@@ -333,7 +334,7 @@ class ClobDipStrategyBot extends CalibratedBot {
       signalReason: signal.reason,
       stakePercent: STRATEGY.riskBudgetPercent,
       riskBudget,
-      entryReason: 'Tick-driven BTC directional approximation; one fee- and uncertainty-adjusted CLOB paper entry capped at 1% of available cash.',
+      entryReason: 'Tick-driven BTC directional approximation; one fee- and uncertainty-adjusted CLOB paper entry capped at 2.5% of available cash.',
       slotIndex: null,
       slotSecond: Math.floor((now - Number(market.start)) / 1000),
     };
@@ -439,7 +440,7 @@ class ClobDipStrategyBot extends CalibratedBot {
       riskBudget,
     );
     if (!plan) {
-      shadow.reason = `Signal ${signalNumber} did not pass the main strategy’s edge, fee, depth, and 1% sizing rules.`;
+      shadow.reason = `Signal ${signalNumber} did not pass the main strategy’s edge, fee, depth, and 2.5% sizing rules.`;
       this.dirty = true;
       return;
     }
@@ -599,7 +600,7 @@ class ClobDipStrategyBot extends CalibratedBot {
     const account = saved?.accounts?.['5m'];
     if (saved?.strategyId !== STRATEGY.id
       || saved?.historyResetRequestId !== RESET_REQUEST_ID
-      || ![1, 2, STRATEGY.version].includes(Number(saved?.strategyVersion))
+      || ![1, 2, 3, STRATEGY.version].includes(Number(saved?.strategyVersion))
       || !account || Number(account.initialCapital) !== STARTING_CAPITAL
       || !Number.isFinite(Number(account.cash)) || Number(account.cash) < -EPS
       || !Array.isArray(account.positions) || !Array.isArray(account.history)
@@ -745,6 +746,7 @@ class ClobDipStrategyBot extends CalibratedBot {
       decision: record.decision || null,
       evaluationMode: 'Every fresh Binance trade tick and CLOB book refresh',
       maximumEntriesPerWindow: STRATEGY.maxEntriesPerWindow,
+      maximumBuyPrice: STRATEGY.maximumBuyPrice,
       signalSides: SIDES.filter((side) => schedule?.signals?.[side]),
       signals: schedule?.signals || { UP: null, DOWN: null },
       selectedSide: schedule?.selectedSide || null,

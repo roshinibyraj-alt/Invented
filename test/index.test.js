@@ -29,7 +29,7 @@ test('paper startup banner describes the BTC indicator strategy and blocks live 
   assert.match(source, /approximate BTC directional indicator/i);
   assert.match(source, /each Binance trade tick and fresh CLOB book refresh/i);
   assert.match(source, /positive conservative edge after actual fees/i);
-  assert.match(source, /capped at 1% of available paper cash/i);
+  assert.match(source, /capped at 2\.5% of available paper cash/i);
   assert.match(source, /weighted indicator to choose a side/i);
   assert.match(source, /no live orders are enabled/i);
   assert.match(source, /const Bot = ClobDipStrategyBot/);

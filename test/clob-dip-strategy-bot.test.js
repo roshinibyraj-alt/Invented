@@ -123,11 +123,12 @@ function fixture({
 test('strategy is paper-only, tick-driven, value-gated and risk-sized per window', () => {
   const strategy = ClobDipStrategyBot.STRATEGY;
   assert.equal(strategy.liveTradingEnabled, false);
-  assert.equal(strategy.version, 3);
+  assert.equal(strategy.version, 4);
   assert.equal(strategy.maxEntriesPerWindow, 1);
   assert.equal(strategy.shadowEntriesPerWindow, 2);
   assert.match(strategy.shadowEntryRule, /second and third distinct directional signals/i);
-  assert.equal(strategy.riskBudgetPercent, 0.01);
+  assert.equal(strategy.riskBudgetPercent, 0.025);
+  assert.equal(strategy.maximumBuyPrice, 0.99);
   assert.equal(strategy.minimumNetEdge, 0);
   assert.equal(strategy.modelUncertaintyHaircut, 0.05);
   assert.match(strategy.entryRule, /fresh Binance trade tick and CLOB book refresh/i);
@@ -152,19 +153,19 @@ test('does not buy when the approximate indicator has no confirmed signal', () =
   assert.equal(f.bot.records['5m'].decision.action, 'NO_SIGNAL');
 });
 
-test('buys at the first qualifying tick and caps the order at 1% of available cash', () => {
+test('sweeps qualifying ask depth and caps total spend at 2.5% of available cash', () => {
   const f = fixture();
   f.at(1, { upAsk: 0.4, downAsk: 0.6 });
   const position = f.bot.accounts['5m'].positions[0];
   assert.equal(position.side, 'UP');
-  assert.equal(position.initialShares, 125);
+  assert.equal(position.initialShares, 312.5);
   assert.equal(position.signalConfidence, 82);
   assert.equal(position.signalProbability, 0.55);
   assert.equal(position.conservativeProbability, 0.5);
   assert.ok(Math.abs(position.expectedEdge - 0.1) < 1e-9);
-  assert.equal(position.riskBudget, 50);
-  assert.equal(position.stakePercent, 0.01);
-  assert.equal(f.bot.accounts['5m'].cash, 4950);
+  assert.equal(position.riskBudget, 125);
+  assert.equal(position.stakePercent, 0.025);
+  assert.equal(f.bot.accounts['5m'].cash, 4875);
   assert.equal(f.bot.records['5m'].decision.action, 'TRADED');
 
   f.at(30, { upAsk: 0.35, downAsk: 0.65 });
@@ -209,7 +210,7 @@ test('only direction changes two and three create independent shadow entries', a
     [[3, 'UP'], [2, 'DOWN']],
   );
   assert.ok(f.bot.shadowPositions.every(position => position.status === 'OPEN'));
-  assert.ok(f.bot.shadowPositions.every(position => position.riskBudget <= 50));
+  assert.ok(f.bot.shadowPositions.every(position => position.riskBudget <= 125));
   assert.equal(f.bot.windowSchedules[String(START)].signalCount, 3);
   assert.equal(f.bot.windowSchedules[String(START)].shadowSignals.length, 2);
 
@@ -264,6 +265,11 @@ test('shadow entries and signal counts survive a restart without migrating main 
   const legacyVersion = fixture();
   legacyVersion.bot.restoreLedger(saved);
   assert.equal(legacyVersion.bot.accounts['5m'].cash, mainCash);
+
+  saved.strategyVersion = 3;
+  const previousVersion = fixture();
+  previousVersion.bot.restoreLedger(saved);
+  assert.equal(previousVersion.bot.accounts['5m'].cash, mainCash);
 });
 
 test('a signal with no positive edge waits and can enter on a later fresh quote', () => {
@@ -291,7 +297,7 @@ test('conservative edge is checked at every visible ask level and respects fees'
   assert.ok(position.initialShares > 100);
   assert.ok(position.fills.reduce((sum, fill) => sum + fill.shares, 0) > 100);
   assert.ok(position.fills.every(fill => fill.expectedEdge > 0));
-  assert.ok(position.totalCost <= 50);
+  assert.ok(position.totalCost <= 125);
   assert.ok(position.entryFees > 0);
 });
 
@@ -299,14 +305,14 @@ test('never exceeds the cash-based cap and sizes down to available positive-edge
   const lowCash = fixture({ cash: 1 });
   lowCash.at(1, { upAsk: 0.4, downAsk: 0.6 });
   if (lowCash.bot.accounts['5m'].positions.length) {
-    assert.ok(lowCash.bot.accounts['5m'].positions[0].totalCost <= 0.01);
+    assert.ok(lowCash.bot.accounts['5m'].positions[0].totalCost <= 0.025);
   }
 
   const lowDepth = fixture();
   lowDepth.at(1, { upAsk: 0.4, downAsk: 0.6, upDepth: 5 });
   assert.equal(lowDepth.bot.accounts['5m'].positions.length, 1);
   assert.equal(lowDepth.bot.accounts['5m'].positions[0].initialShares, 5);
-  assert.ok(lowDepth.bot.accounts['5m'].positions[0].totalCost <= 50);
+  assert.ok(lowDepth.bot.accounts['5m'].positions[0].totalCost <= 125);
 });
 
 test('a positive-edge signal can enter late in the window without a fixed time cutoff', () => {
@@ -385,7 +391,7 @@ test('strategy replacement archives and clears the prior ledger at $5,000', asyn
   assert.equal(f.bot.accounts['5m'].initialCapital, 5000);
   assert.deepEqual(f.bot.windowSchedules, {});
   assert.equal(saved.strategyId, ClobDipStrategyBot.STRATEGY.id);
-  assert.equal(saved.strategyVersion, 3);
+  assert.equal(saved.strategyVersion, 4);
   assert.equal(saved.ledgerReset.archivedClosed, 1);
   assert.equal(saved.ledgerReset.archivedOpen, 1);
   assert.equal(saved.ledgerReset.archiveFile, 'old-ledger.json');
@@ -439,6 +445,6 @@ test('version-one indicator ledger upgrades without resetting balance or trades'
   assert.equal(archives, 0);
   assert.equal(f.bot.accounts['5m'].cash, 4959.5);
   assert.equal(f.bot.accounts['5m'].positions[0].id, 'v1-open');
-  assert.equal(persisted.strategyVersion, 3);
+  assert.equal(persisted.strategyVersion, 4);
   assert.equal(persisted.accounts['5m'].positions[0].id, 'v1-open');
 });

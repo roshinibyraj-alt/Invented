@@ -158,6 +158,7 @@ function compactDashboardState(state) {
       'maxStakePerWindowPct', 'maxOpenExposurePct', 'kellyFraction',
       'trainingSamplesPerWindow',
         'evaluationMode', 'maxEntriesPerWindow', 'riskBudgetPercent',
+        'maximumBuyPrice',
         'shadowEntriesPerWindow', 'shadowEntryRule',
         'modelUncertaintyHaircut', 'minimumNetEdge', 'entryRule',
     ]),
@@ -222,6 +223,7 @@ function compactDashboardState(state) {
         nextStakeUsd: sourceWindow.nextStakeUsd,
         nextEntryShares: sourceWindow.nextEntryShares,
         riskBudgetPercent: sourceWindow.riskBudgetPercent,
+        maximumBuyPrice: sourceWindow.maximumBuyPrice,
        indicator: pick(sourceWindow.indicator, [
          'status', 'reason', 'side', 'candidateSide', 'confidence',
          'upScore', 'downScore', 'scoreGap', 'upProbability', 'downProbability',
