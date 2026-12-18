@@ -428,6 +428,7 @@ class ClobDipStrategyBot extends CalibratedBot {
     this.events = [];
     this.windowSchedules = {};
     this.tradeSequence = 0;
+    this.strategyMigration = null;
     this.records['5m'].entryDepths = {};
     this.ledgerReset = {
       requestId,

@@ -2,7 +2,7 @@
 const test=require('node:test'),assert=require('node:assert/strict');
 const fs=require('node:fs'),os=require('node:os'),path=require('node:path'),net=require('node:net');
 const {spawn}=require('node:child_process');
-test('real process archives and preserves prior CLOB dip history during indicator migration', async t => {
+test('real process archives and resets prior CLOB dip history for the indicator strategy', async t => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'prewindow-ladder-start-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const file = path.join(dir, 'ledger.json');
@@ -10,19 +10,31 @@ test('real process archives and preserves prior CLOB dip history during indicato
   const Bot = require('../clob-dip-strategy-bot');
   const PreviousStrategyId = Bot.MIGRATABLE_STRATEGY_IDS[0];
   const oldTrade = {
-    id: 'legacy-trade-preserved', strategyId: PreviousStrategyId,
+    id: 'legacy-trade-archived', strategyId: PreviousStrategyId,
     side: 'UP', windowStart: start, windowEnd: start + 300000, timeframe: '5m',
     shares: 100, initialShares: 100, cost: 50, initialCost: 50, entryPrice: 0.5,
     entryFees: 1.25, exitFees: 0, fees: 1.25, proceeds: 100, payout: 100,
     pnl: 48.75, feeRate: 0, feeExponent: 1, openedAt: start + 1000,
     closedAt: now - 1000, status: 'TAKE_PROFIT',
   };
+  const openPosition = {
+    id: 'legacy-open-position',
+    strategyId: PreviousStrategyId,
+    side: 'DOWN',
+    initialShares: 10,
+    shares: 10,
+    cost: 4,
+    initialCost: 4,
+    entryPrice: 0.4,
+    entryFees: 0,
+    proceeds: 0,
+  };
   fs.writeFileSync(file, JSON.stringify({
     strategyId: oldTrade.strategyId,
     historyResetRequestId: Bot.RESET_REQUEST_ID,
     ledgerReset: { at: 1234, initialCapital: 5000 },
-    accounts: { '5m': { initialCapital: 5000, cash: 5048.75,
-      positions: [], history: [oldTrade], equityCurve: [] } },
+    accounts: { '5m': { initialCapital: 5000, cash: 5044.75,
+      positions: [openPosition], history: [oldTrade], equityCurve: [] } },
   }));
 
   let resetAt = null;
@@ -58,20 +70,21 @@ test('real process archives and preserves prior CLOB dip history during indicato
     assert.equal(state.strategy.liveTradingEnabled, false);
     assert.equal(state.model.type, 'Approximate TradingView-style BTC directional indicator');
     assert.equal(state.feed.btcPriceFeed, 'BINANCE_SPOT_PROXY');
-    assert.equal(state.accounts['5m'].cash, 5048.75);
+    assert.equal(state.accounts['5m'].cash, 5000);
     assert.equal(state.accounts['5m'].initialCapital, 5000);
-    assert.equal(state.accounts['5m'].history.length, 1);
+    assert.equal(state.accounts['5m'].history.length, 0);
     assert.equal(state.accounts['5m'].positions.length, 0);
     assert.equal(state.historyResetRequestId, Bot.RESET_REQUEST_ID);
-    if (run === 0) resetAt = state.strategyMigration.at;
-    assert.equal(state.strategyMigration.at, resetAt);
-    assert.equal(state.strategyMigration.historyPreserved, true);
-    assert.equal(state.strategyMigration.fromStrategyId, PreviousStrategyId);
+    if (run === 0) resetAt = state.ledgerReset.at;
+    assert.equal(state.ledgerReset.at, resetAt);
+    assert.equal(state.ledgerReset.archivedClosed, 1);
+    assert.equal(state.ledgerReset.archivedOpen, 1);
+    assert.equal(state.ledgerReset.fromStrategyId, PreviousStrategyId);
     const archives = fs.readdirSync(dir).filter(name => name.includes('.archive-'));
     assert.equal(archives.length, 1);
     const archivedLedger = JSON.parse(fs.readFileSync(path.join(dir, archives[0]), 'utf8'));
-    assert.equal(archivedLedger.accounts['5m'].history[0].id, 'legacy-trade-preserved');
-    assert.equal(state.accounts['5m'].history[0].id, 'legacy-trade-preserved');
+    assert.equal(archivedLedger.accounts['5m'].history[0].id, 'legacy-trade-archived');
+    assert.equal(archivedLedger.accounts['5m'].positions[0].id, 'legacy-open-position');
     assert.equal(JSON.parse(fs.readFileSync(file)).strategyId, state.strategy.id);
     child.kill('SIGTERM');
     await new Promise(resolve => child.once('exit', resolve));

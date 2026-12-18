@@ -221,7 +221,7 @@ test('paper position settles at the official market winner and preserves the led
   assert.equal(f.bot.accounts['5m'].history[0].pnl, 5.88);
 });
 
-test('migration archives and preserves the old balance, history, and open positions', async () => {
+test('strategy replacement archives and clears the prior ledger at $5,000', async () => {
   const f = fixture();
   const previous = {
     strategyId: OLD_STRATEGY_ID,
@@ -268,16 +268,17 @@ test('migration archives and preserves the old balance, history, and open positi
     save: async payload => { saved = payload; },
   };
 
-  assert.equal(await restoreOrResetLedger(f.bot, previous, ClobDipStrategyBot.STRATEGY.id), 'migrated');
+  assert.equal(await restoreOrResetLedger(f.bot, previous, ClobDipStrategyBot.STRATEGY.id), 'reset');
   assert.equal(archived, 1);
-  assert.equal(f.bot.accounts['5m'].cash, 4300);
-  assert.equal(f.bot.accounts['5m'].positions[0].id, 'old-open');
-  assert.equal(f.bot.accounts['5m'].history[0].id, 'old-closed');
+  assert.equal(f.bot.accounts['5m'].cash, 5000);
+  assert.equal(f.bot.accounts['5m'].positions.length, 0);
+  assert.equal(f.bot.accounts['5m'].history.length, 0);
   assert.equal(f.bot.accounts['5m'].initialCapital, 5000);
   assert.deepEqual(f.bot.windowSchedules, {});
   assert.equal(saved.strategyId, ClobDipStrategyBot.STRATEGY.id);
   assert.equal(saved.strategyVersion, 1);
-  assert.equal(saved.strategyMigration.historyPreserved, true);
-  assert.equal(saved.strategyMigration.archiveFile, 'old-ledger.json');
+  assert.equal(saved.ledgerReset.archivedClosed, 1);
+  assert.equal(saved.ledgerReset.archivedOpen, 1);
+  assert.equal(saved.ledgerReset.archiveFile, 'old-ledger.json');
   assert.equal(saved.historyResetRequestId, previous.historyResetRequestId);
 });

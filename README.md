@@ -9,7 +9,7 @@ The service paper-trades Polymarket BTC five-minute UP/DOWN markets. Binance BTC
 - Starting at second 20, evaluate every 10 seconds until fewer than 90 seconds remain. Require the selected side's modeled probability to be 40%–55%, apply a 5-percentage-point uncertainty haircut, and require at least 3¢ estimated edge after the actual Polymarket fee schedule.
 - Buy at most 10 shares once per window. Do not increase size based on the technical score; that score is not a measured win rate. If the score, data freshness, price edge, visible depth, fee schedule, or available cash does not meet the rules, skip that interval.
 - Positions remain open through official market resolution. There is no early take-profit or stop-loss.
-- The indicator strategy migration archives the previous ledger and preserves its cash, open positions, closed history, and balance; it does not reset the account. Explicit ledger resets archive the prior ledger before starting a fresh $5,000 balance.
+- Replacing the previous CLOB dip strategy archives its complete ledger, clears active positions and history, and starts a fresh $5,000 balance. Subsequent restarts restore this new ledger without resetting it.
 
 The mobile dashboard shows the current directional score, modeled side probability, conservative edge, Binance feed status, each side's CLOB best ask, next check, fixed size, entries, open-position floating P&L, recent settled trades, and paper equity. All published-rule calculations are approximations; exact Pine Script logic and profitability are not claimed.
 

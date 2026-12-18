@@ -29,12 +29,12 @@ async function restoreOrResetLedger(bot, savedLedger, strategyId) {
     }
     if (savedLedger && ClobDipStrategyBot.MIGRATABLE_STRATEGY_IDS.includes(savedStrategyId)) {
       if (!bot.ledgerStore?.archive) {
-        throw new Error('Cannot migrate the existing paper history without first archiving the complete ledger.');
+        throw new Error('Cannot reset the existing paper history without first archiving the complete ledger.');
       }
       const archive = await bot.ledgerStore.archive(savedLedger);
-      bot.migrateLedger(savedLedger, archive);
+      bot.resetPaperHistory(savedLedger, archive, ClobDipStrategyBot.RESET_REQUEST_ID);
       await bot.flushLedger();
-      return 'migrated';
+      return 'reset';
     }
     if (savedLedger && ![
       strategyId,
