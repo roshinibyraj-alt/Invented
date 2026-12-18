@@ -126,6 +126,8 @@ test('strategy is paper-only, tick-driven, value-gated and risk-sized per window
   assert.equal(strategy.version, 2);
   assert.equal(strategy.maxEntriesPerWindow, 1);
   assert.equal(strategy.riskBudgetPercent, 0.01);
+  assert.equal(Object.hasOwn(strategy, 'shadowEntriesPerWindow'), false);
+  assert.equal(Object.hasOwn(strategy, 'maximumBuyPrice'), false);
   assert.equal(strategy.minimumNetEdge, 0);
   assert.equal(strategy.modelUncertaintyHaircut, 0.05);
   assert.match(strategy.entryRule, /fresh Binance trade tick and CLOB book refresh/i);
@@ -168,6 +170,20 @@ test('buys at the first qualifying tick and caps the order at 1% of available ca
   f.at(30, { upAsk: 0.35, downAsk: 0.65 });
   assert.equal(f.bot.accounts['5m'].positions.length, 1, 'never adds a second entry in the same window');
   assert.equal(f.bot.records['5m'].decision.action, 'ENTRY_USED');
+});
+
+test('buy planning has no separate slippage ceiling', () => {
+  const f = fixture({ feesEnabled: false });
+  const plan = ClobDipStrategyBot.buildBuyPlan(
+    { asks: [{ price: 0.995, size: 100 }] },
+    f.market,
+    5000,
+    1,
+    50,
+  );
+  assert.ok(plan);
+  assert.equal(plan.fills[0].price, 0.995);
+  assert.ok(plan.totalCost <= 50);
 });
 
 test('new Binance ticks trigger evaluation immediately using the latest CLOB book', () => {
@@ -302,7 +318,73 @@ test('strategy replacement archives and clears the prior ledger at $5,000', asyn
   assert.equal(saved.ledgerReset.archivedClosed, 1);
   assert.equal(saved.ledgerReset.archivedOpen, 1);
   assert.equal(saved.ledgerReset.archiveFile, 'old-ledger.json');
-  assert.equal(saved.historyResetRequestId, previous.historyResetRequestId);
+  assert.equal(saved.historyResetRequestId, ClobDipStrategyBot.RESET_REQUEST_ID);
+  assert.notEqual(saved.historyResetRequestId, previous.historyResetRequestId);
+});
+
+test('reset archives the current shadow-era ledger and starts the 1% strategy fresh', async () => {
+  const f = fixture();
+  const previous = {
+    strategyId: ClobDipStrategyBot.STRATEGY.id,
+    strategyVersion: 4,
+    historyResetRequestId: 'invented-btc5m-clob-dip-10s-reset-20261218-v1',
+    accounts: {
+      '5m': {
+        initialCapital: 5000,
+        cash: 3000,
+        positions: [{
+          id: 'current-open',
+          strategyId: ClobDipStrategyBot.STRATEGY.id,
+          side: 'UP',
+          initialShares: 20,
+          shares: 20,
+          cost: 10,
+          entryFees: 0.2,
+          proceeds: 0,
+        }],
+        history: [{
+          id: 'current-closed',
+          strategyId: ClobDipStrategyBot.STRATEGY.id,
+          side: 'DOWN',
+          initialShares: 10,
+          cost: 5,
+          entryFees: 0.1,
+          proceeds: 0,
+          pnl: -5.1,
+        }],
+        equityCurve: [],
+      },
+    },
+    events: [],
+    tradeSequence: 22,
+    shadowPositions: [{ id: 'shadow-open' }],
+    shadowHistory: [{ id: 'shadow-closed' }],
+  };
+  let archivedLedger;
+  let saved;
+  f.bot.ledgerStore = {
+    archive: async ledger => {
+      archivedLedger = ledger;
+      return '/data/archives/shadow-era-ledger.json';
+    },
+    save: async payload => { saved = payload; },
+  };
+
+  assert.equal(
+    await restoreOrResetLedger(f.bot, previous, ClobDipStrategyBot.STRATEGY.id),
+    'reset',
+  );
+  assert.equal(archivedLedger, previous);
+  assert.equal(f.bot.accounts['5m'].cash, 5000);
+  assert.equal(f.bot.accounts['5m'].positions.length, 0);
+  assert.equal(f.bot.accounts['5m'].history.length, 0);
+  assert.equal(saved.strategyVersion, 2);
+  assert.equal(saved.historyResetRequestId, ClobDipStrategyBot.RESET_REQUEST_ID);
+  assert.equal(saved.ledgerReset.archivedClosed, 1);
+  assert.equal(saved.ledgerReset.archivedOpen, 1);
+  assert.equal(saved.ledgerReset.archiveFile, 'shadow-era-ledger.json');
+  assert.equal(Object.hasOwn(saved, 'shadowPositions'), false);
+  assert.equal(Object.hasOwn(saved, 'shadowHistory'), false);
 });
 
 test('version-one indicator ledger upgrades without resetting balance or trades', async () => {

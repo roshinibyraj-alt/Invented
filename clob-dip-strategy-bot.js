@@ -4,7 +4,7 @@ const { CalibratedBot, quote } = require('./calibrated-bot');
 const { ClobBtcDirectionalIndicator } = require('./clob-btc-directional-indicator');
 
 const STARTING_CAPITAL = 5000;
-const RESET_REQUEST_ID = 'invented-btc5m-clob-dip-10s-reset-20261218-v1';
+const RESET_REQUEST_ID = 'invented-btc5m-first-indicator-1pct-reset-20261219-v1';
 const PREVIOUS_STRATEGY_IDS = Object.freeze([
   'invented-btc5m-clob-dip-10s-v1',
   'invented-btc5m-autonomous-learning-v1',
@@ -75,7 +75,7 @@ function buildBuyPlan(
   for (const level of book.asks || []) {
     const price = Number(level.price);
     const depth = Number(level.size);
-    if (!Number.isFinite(price) || price <= 0 || price >= 0.99
+    if (!Number.isFinite(price) || price <= 0 || price >= 1
       || !Number.isFinite(depth) || depth <= 0) {
       continue;
     }

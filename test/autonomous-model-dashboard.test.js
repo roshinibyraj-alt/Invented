@@ -127,6 +127,8 @@ test('dashboard explains tick-driven value entries, risk sizing, and paper-only 
   assert.match(html, /No 10-second slots or fixed probability band/i);
   assert.match(html, /modeled probability after a 5-point uncertainty haircut is above the executable ask plus fees/i);
   assert.match(html, /capped at 1% of available paper cash/i);
+  assert.match(html, /There is no separate slippage ceiling/i);
+  assert.doesNotMatch(html, /Shadow test · signals 2 and 3/);
   assert.match(html, /id="nextShares"/);
   assert.match(html, /Binance proxy · not Chainlink/i);
   assert.match(html, /not a measured win probability/i);
