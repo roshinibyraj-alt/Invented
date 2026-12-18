@@ -25,7 +25,7 @@ function makeStubBot() {
 
 test('paper startup banner describes CLOB-only dip entries and blocks live orders', () => {
   const source = fs.readFileSync(require.resolve('../index'), 'utf8');
-  assert.match(source, /CLOB-only strategy monitors UP\/DOWN best asks/i);
+  assert.match(source, /selects the side with the lower best ask observed in the first 20 seconds/i);
   assert.match(source, /every 10 seconds/i);
   assert.match(source, /No BTC price feed/i);
   assert.match(source, /wallet signing, or live orders are enabled/i);

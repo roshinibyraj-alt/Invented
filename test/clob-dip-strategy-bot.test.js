@@ -67,7 +67,7 @@ test('strategy uses only CLOB prices and declares the requested schedule', () =>
   const strategy = ClobDipStrategyBot.STRATEGY;
   assert.equal(strategy.liveTradingEnabled, false);
   assert.equal(strategy.signalWindowSeconds, 20);
-  assert.equal(strategy.signalPriceBelow, 0.48);
+  assert.match(strategy.openingSelectionRule, /lowest observed best ask/i);
   assert.equal(strategy.entryIntervalSeconds, 10);
   assert.equal(strategy.sharesPerEntry, 10);
   assert.equal(strategy.minimumEntryAsk, 0.35);
@@ -78,24 +78,29 @@ test('strategy uses only CLOB prices and declares the requested schedule', () =>
   assert.match(bot.snapshot().feed.source, /CLOB/);
 });
 
-test('an opening dip signals a side, then buys 10 shares in each 10-second slot', () => {
+test('the lower opening low selects one side even when both prices stay above $0.48', () => {
   const f = fixture();
-  f.at(5, { upAsk: 0.47, downAsk: 0.6 });
+  f.at(5, { upAsk: 0.72, downAsk: 0.69 });
   assert.equal(f.bot.accounts['5m'].positions.length, 0);
-  assert.equal(f.bot.windowSchedules[String(START)].signals.UP.firstDipAsk, 0.47);
+  f.at(10, { upAsk: 0.71, downAsk: 0.68 });
+  f.at(19, { upAsk: 0.73, downAsk: 0.7 });
+  assert.equal(f.bot.windowSchedules[String(START)].signals.DOWN, null);
 
-  f.at(20, { upAsk: 0.4, downAsk: 0.6 });
+  f.at(20, { upAsk: 0.73, downAsk: 0.8 });
   assert.equal(f.bot.accounts['5m'].positions.length, 1);
-  assert.equal(f.bot.accounts['5m'].positions[0].side, 'UP');
+  assert.equal(f.bot.windowSchedules[String(START)].selectedSide, 'DOWN');
+  assert.equal(f.bot.windowSchedules[String(START)].signals.DOWN.minimumAsk, 0.68);
+  assert.equal(f.bot.accounts['5m'].positions[0].side, 'DOWN');
   assert.equal(f.bot.accounts['5m'].positions[0].initialShares, 10);
-  assert.equal(f.bot.accounts['5m'].positions[0].entryPrice, 0.4);
+  assert.equal(f.bot.accounts['5m'].positions[0].entryPrice, 0.8);
   assert.equal(f.bot.records['5m'].decision.action, 'TRADED');
 
-  f.at(22, { upAsk: 0.41, downAsk: 0.6 });
+  f.at(22, { upAsk: 0.73, downAsk: 0.79 });
   assert.equal(f.bot.accounts['5m'].positions.length, 1, 'a slot can fill only once');
-  f.at(30, { upAsk: 0.5, downAsk: 0.6 });
+  f.at(30, { upAsk: 0.73, downAsk: 0.67 });
   assert.equal(f.bot.accounts['5m'].positions.length, 2);
   assert.equal(f.bot.accounts['5m'].positions[0].slotSecond, 30);
+  assert.equal(f.bot.accounts['5m'].positions[0].side, 'DOWN');
 });
 
 test('the $0.35 floor and strict $0.90 cap apply separately at every slot', () => {
@@ -116,39 +121,104 @@ test('the $0.35 floor and strict $0.90 cap apply separately at every slot', () =
   assert.equal(f.bot.accounts['5m'].positions.length, 3);
 });
 
-test('both sides can qualify independently if both dip below $0.48 in the opening period', () => {
+test('the selected side follows whichever side reaches the lower minimum by second 20', () => {
   const f = fixture();
   f.at(8, { upAsk: 0.47, downAsk: 0.46 });
-  f.at(20, { upAsk: 0.4, downAsk: 0.45 });
-  assert.deepEqual(f.bot.accounts['5m'].positions.map(position => position.side).sort(), ['DOWN', 'UP']);
-  assert.equal(f.bot.accounts['5m'].positions.length, 2);
-  assert.equal(f.bot.accounts['5m'].positions.every(position => position.initialShares === 10), true);
+  f.at(12, { upAsk: 0.39, downAsk: 0.43 });
+  f.at(19, { upAsk: 0.4, downAsk: 0.42 });
+  f.at(20, { upAsk: 0.41, downAsk: 0.41 });
+  assert.equal(f.bot.windowSchedules[String(START)].selectedSide, 'UP');
+  assert.equal(f.bot.accounts['5m'].positions.length, 1);
+  assert.equal(f.bot.accounts['5m'].positions[0].side, 'UP');
+  assert.equal(f.bot.accounts['5m'].positions[0].initialShares, 10);
 });
 
-test('the signal threshold is strict and opening dips are not accepted after 20 seconds', () => {
-  const exactBoundary = fixture();
-  exactBoundary.at(10, { upAsk: 0.48 });
-  exactBoundary.at(20, { upAsk: 0.4 });
-  assert.equal(exactBoundary.bot.windowSchedules[String(START)].signals.UP, null);
-  assert.equal(exactBoundary.bot.accounts['5m'].positions.length, 0);
+test('equal opening lows produce no signal, and asks after second 20 cannot change the selection', () => {
+  const tie = fixture();
+  tie.at(5, { upAsk: 0.4, downAsk: 0.4 });
+  tie.at(20, { upAsk: 0.3, downAsk: 0.5 });
+  assert.equal(tie.bot.windowSchedules[String(START)].selectedSide, null);
+  assert.equal(tie.bot.records['5m'].decision.action, 'NO_SIGNAL');
+  assert.equal(tie.bot.accounts['5m'].positions.length, 0);
+
+  const abovePriorThreshold = fixture();
+  abovePriorThreshold.at(5, { upAsk: 0.52, downAsk: 0.6 });
+  abovePriorThreshold.at(10, { upAsk: 0.55, downAsk: 0.58 });
+  abovePriorThreshold.at(20, { upAsk: 0.51, downAsk: 0.59 });
+  assert.equal(abovePriorThreshold.bot.windowSchedules[String(START)].selectedSide, 'UP');
+  assert.equal(abovePriorThreshold.bot.accounts['5m'].positions.length, 1);
 
   const lateDip = fixture();
-  lateDip.at(21, { upAsk: 0.47 });
-  lateDip.at(30, { upAsk: 0.4 });
-  assert.equal(lateDip.bot.windowSchedules[String(START)].signals.UP, null);
+  lateDip.at(21, { upAsk: 0.3, downAsk: 0.9 });
+  assert.equal(lateDip.bot.windowSchedules[String(START)].selectedSide, null);
   assert.equal(lateDip.bot.accounts['5m'].positions.length, 0);
 });
 
-test('missing CLOB asks never act like a zero-price dip and a slot waits for fresh books', () => {
+test('missing opening data on either side prevents an unfair lowest-ask selection', () => {
   const f = fixture();
-  f.at(5, { upLevels: [] });
-  assert.equal(f.bot.windowSchedules[String(START)].signals.UP, null);
-  f.at(10, { upAsk: 0.47 });
-  f.at(20, { upLevels: [] });
+  f.at(5, { upLevels: [], downAsk: 0.6 });
+  f.at(10, { upLevels: [], downAsk: 0.55 });
+  f.at(20, { upAsk: 0.2, downAsk: 0.5 });
   assert.equal(f.bot.accounts['5m'].positions.length, 0);
-  assert.equal(f.bot.records['5m'].decision.action, 'WAIT');
+  assert.equal(f.bot.windowSchedules[String(START)].selectedSide, null);
+  assert.equal(f.bot.records['5m'].decision.action, 'NO_SIGNAL');
   f.at(22, { upAsk: 0.4 });
-  assert.equal(f.bot.accounts['5m'].positions.length, 1);
+  assert.equal(f.bot.accounts['5m'].positions.length, 0, 'later quotes cannot repair missing opening data');
+});
+
+test('a window already open at deployment waits for the next full window', () => {
+  const f = fixture();
+  f.bot.strategyActivatedAt = START + 10_000;
+  f.at(5, { upAsk: 0.2, downAsk: 0.8 });
+  f.at(20, { upAsk: 0.2, downAsk: 0.8 });
+  assert.equal(f.bot.accounts['5m'].positions.length, 0);
+  assert.match(f.bot.records['5m'].decision.reason, /next full window/);
+});
+
+test('restored threshold-based signals are cleared without resetting account history', () => {
+  const source = fixture();
+  const saved = {
+    strategyId: ClobDipStrategyBot.STRATEGY.id,
+    historyResetRequestId: ClobDipStrategyBot.RESET_REQUEST_ID,
+    accounts: {
+      '5m': {
+        ...source.bot.accounts['5m'],
+        history: [{
+          id: 'kept-history',
+          strategyId: ClobDipStrategyBot.STRATEGY.id,
+          side: 'UP',
+          initialShares: 10,
+          cost: 4,
+          entryFees: 0,
+          proceeds: 10,
+        }],
+      },
+    },
+    events: [],
+    tradeSequence: 0,
+    windowSchedules: {
+      [String(START)]: {
+        windowStart: START,
+        signals: {
+          UP: { side: 'UP', firstDipAt: START + 5000, firstDipAsk: 0.47, minimumAsk: 0.43 },
+          DOWN: null,
+        },
+        attempts: { t20: { UP: { status: 'TRADED' } } },
+      },
+    },
+    entryDepths: {},
+  };
+  const restored = fixture();
+  restored.bot.strategyActivatedAt = START + 10_000;
+  restored.bot.restoreLedger(saved);
+  const schedule = restored.bot.windowSchedules[String(START)];
+  assert.deepEqual(schedule.signals, { UP: null, DOWN: null });
+  assert.equal(schedule.selectedSide, null);
+  assert.equal(schedule.signalFinalized, false);
+  restored.at(30, { upAsk: 0.4, downAsk: 0.6 });
+  assert.equal(restored.bot.accounts['5m'].positions.length, 0);
+  assert.equal(restored.bot.accounts['5m'].history[0].id, 'kept-history');
+  assert.equal(restored.bot.records['5m'].decision.action, 'WAIT');
 });
 
 test('all 10 shares require visible asks strictly below $0.90 and sufficient cash', () => {

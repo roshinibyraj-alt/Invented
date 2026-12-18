@@ -61,8 +61,14 @@ test('mobile dashboard renders CLOB prices, persistent dip signals, buys and pap
       secondsRemaining: 270,
       phase: 'Bought UP shares',
       decision: { action: 'TRADED', reason: 'Bought 10 UP shares in the 30s slot.' },
+      openingLows: {
+        UP: { minimumAsk: 0.43, at: 1800 },
+        DOWN: { minimumAsk: 0.6, at: 1500 },
+      },
+      selectedSide: 'UP',
+      signalFinalized: true,
       signals: {
-        UP: { firstDipAt: 1000, firstDipAsk: 0.47, minimumAsk: 0.43 },
+        UP: { firstDipAt: 1800, firstDipAsk: 0.43, minimumAsk: 0.43 },
         DOWN: null,
       },
       quotes: {
@@ -76,9 +82,9 @@ test('mobile dashboard renders CLOB prices, persistent dip signals, buys and pap
   assert.equal(elements.get('status').textContent, 'RUNNING');
   assert.equal(elements.get('balance').textContent, '$5,010.00');
   assert.equal(elements.get('upAsk').textContent, '$0.500');
-  assert.match(elements.get('upSignal').textContent, /Signalled at \$0\.470/);
+  assert.match(elements.get('upSignal').textContent, /Selected · lowest \$0\.430/);
   assert.equal(elements.get('upCount').textContent, '2 buys this window');
-  assert.equal(elements.get('downSignal').textContent, 'No opening dip signal');
+  assert.match(elements.get('downSignal').textContent, /Not selected · opening low \$0\.600/);
   assert.equal(elements.get('openCount').textContent, '1');
   assert.match(elements.get('positions').innerHTML, /UP · 10 shares · entry \$0\.400/);
   assert.match(elements.get('positions').innerHTML, /\$1\.00/);
@@ -89,7 +95,8 @@ test('dashboard explains the CLOB-only opening dip rules and stays paper-only', 
   assert.match(html, /name="viewport"/);
   assert.match(html, /CLOB prices only/i);
   assert.match(html, /first 20 seconds/i);
-  assert.match(html, /below \$0\.48/);
+  assert.match(html, /lower low/i);
+  assert.match(html, /no fixed \$0\.48 signal threshold/i);
   assert.match(html, /every 10 seconds/i);
   assert.match(html, /at least \$0\.35 and below \$0\.90/i);
   assert.match(html, /BTC spot feed/i);

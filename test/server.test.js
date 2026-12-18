@@ -83,7 +83,8 @@ test('compact dashboard state keeps chart extrema and avoids returning the full 
     strategy: {
       id: 'buzzer', warning: 'Paper only', schedule: 'Every day',
       entryRule: '100 or 200 by candle color', maxBuysPerWindow: 4,
-      signalWindowSeconds: 20, signalPriceBelow: 0.48, entryIntervalSeconds: 10,
+      signalWindowSeconds: 20, openingSelectionRule: 'Select the lower observed opening ask',
+      entryIntervalSeconds: 10,
       sharesPerEntry: 10, minimumEntryAsk: 0.35, maximumEntryAskExclusive: 0.9,
       maxSharesPerWindow: 800, privateDetail: 'not for dashboard',
     },
@@ -99,6 +100,7 @@ test('compact dashboard state keeps chart extrema and avoids returning the full 
     orders: Array.from({ length: 300 }, (_, index) => ({ id: `order-${index}`, fills: Array(10).fill({ price: 0.3 }) })),
     currentWindow: {
       title: 'BTC window',
+      strategyActiveForWindow: true,
       secondsRemaining: 10,
       tradingMode: { mode: 'WEEKDAY_PATTERN', label: 'Pattern rules · every day' },
       previousCandleColor: 'GREEN',
@@ -109,6 +111,12 @@ test('compact dashboard state keeps chart extrema and avoids returning the full 
       signalWindowSeconds: 20,
       signalSides: ['UP'],
       signals: { UP: { firstDipAt: 1900, firstDipAsk: 0.47, minimumAsk: 0.43 }, DOWN: null },
+       openingLows: {
+         UP: { minimumAsk: 0.43, at: 1850 },
+         DOWN: { minimumAsk: 0.6, at: 1800 },
+       },
+       selectedSide: 'UP',
+       signalFinalized: true,
       currentSlotIndex: 1,
       slotAttempts: { t20: { UP: { status: 'TRADED' } } },
       buysBySide: { UP: 2, DOWN: 0 },
@@ -150,10 +158,15 @@ test('compact dashboard state keeps chart extrema and avoids returning the full 
   assert.equal(result.currentWindow.largeShareSide, 'UP');
   assert.equal(result.currentWindow.entries[0].shares, 200);
   assert.equal(result.currentWindow.signalWindowSeconds, 20);
+  assert.equal(result.currentWindow.strategyActiveForWindow, true);
   assert.deepEqual(result.currentWindow.signalSides, ['UP']);
   assert.equal(result.currentWindow.signals.UP.firstDipAsk, 0.47);
+  assert.equal(result.currentWindow.openingLows.UP.minimumAsk, 0.43);
+  assert.equal(result.currentWindow.selectedSide, 'UP');
+  assert.equal(result.currentWindow.signalFinalized, true);
   assert.equal(result.currentWindow.buysBySide.UP, 2);
   assert.equal(result.strategy.entryRule, '100 or 200 by candle color');
+  assert.equal(result.strategy.openingSelectionRule, 'Select the lower observed opening ask');
   assert.equal(result.strategy.maxBuysPerWindow, 4);
   assert.equal(result.strategy.sharesPerEntry, 10);
   assert.equal(result.feed.source, 'Polymarket CLOB UP/DOWN best asks');

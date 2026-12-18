@@ -19,15 +19,15 @@ const STRATEGY = Object.freeze({
   timeframes: Object.freeze(['5m']),
   startingCapital: STARTING_CAPITAL,
   signalWindowSeconds: 20,
-  signalPriceBelow: 0.48,
+  openingSelectionRule: 'Select only the side with the lowest observed best ask during the first 20 seconds; exact ties or missing data on either side produce no signal.',
   entryIntervalSeconds: 10,
   sharesPerEntry: 10,
   minimumEntryAsk: 0.35,
   maximumEntryAskExclusive: 0.90,
-  entryRule: 'During the first 20 seconds, mark each side whose CLOB best ask falls below $0.48. From second 20 onward, attempt 10 shares of each marked side every 10 seconds when its current best ask is at least $0.35 and below $0.90.',
+  entryRule: 'During the first 20 seconds, track both CLOB best asks and select only the side with the lower observed minimum. From second 20 onward, attempt 10 shares of the selected side every 10 seconds when its current best ask is at least $0.35 and below $0.90.',
   execution: 'Paper taker buys sweep fresh visible CLOB asks, apply the market fee schedule, and require all 10 shares to be available below $0.90. No BTC price feed, wallet, or live orders are used.',
   exitRule: 'Hold each paper position through official market resolution. No early take-profit or stop-loss.',
-  warning: 'CLOB prices alone determine signals and entries. The opening 20-second signal persists for the window; each later 10-second slot is checked independently. Prices below $0.35 or at/above $0.90 skip that slot.',
+  warning: 'CLOB prices alone determine signals and entries. The side with the lower observed ask during the opening 20 seconds is selected for the window; exact ties or incomplete opening data produce no signal. Each later 10-second slot is checked independently. Prices below $0.35 or at/above $0.90 skip that slot.',
 });
 
 function emptyAccount() {
@@ -94,6 +94,7 @@ function buildBuyPlan(book, market, cash, targetShares = STRATEGY.sharesPerEntry
 class ClobDipStrategyBot extends CalibratedBot {
   constructor(options = {}) {
     super(options);
+    this.strategyActivatedAt = this.now();
     this.accounts = { '5m': emptyAccount() };
     this.windowSchedules = {};
     this.tradeSequence = 0;
@@ -108,7 +109,10 @@ class ClobDipStrategyBot extends CalibratedBot {
     if (!this.windowSchedules[key]) {
       this.windowSchedules[key] = {
         windowStart: Number(market.start),
+        openingLows: { UP: null, DOWN: null },
         signals: { UP: null, DOWN: null },
+        selectedSide: null,
+        signalFinalized: false,
         attempts: {},
       };
       const keys = Object.keys(this.windowSchedules).sort((a, b) => Number(b) - Number(a));
@@ -162,31 +166,53 @@ class ClobDipStrategyBot extends CalibratedBot {
     record.decision = { at: this.now(), action, reason, ...details };
   }
 
-  rememberOpeningDips(schedule, record, market, now) {
+  rememberOpeningLows(schedule, record, market, now) {
     const elapsedSeconds = (now - Number(market.start)) / 1000;
     if (elapsedSeconds < 0 || elapsedSeconds >= STRATEGY.signalWindowSeconds) return [];
     const found = [];
     for (const side of SIDES) {
       const current = record.quotes[side];
       if (!this.freshQuote(record, market, side, now)) continue;
-      const signal = schedule.signals[side];
-      if (signal) {
-        signal.minimumAsk = Math.min(signal.minimumAsk, Number(current.bestAsk));
-        continue;
-      }
-      if (Number(current.bestAsk) < STRATEGY.signalPriceBelow) {
-        schedule.signals[side] = {
-          side,
-          firstDipAt: now,
-          firstDipAsk: Number(current.bestAsk),
-          minimumAsk: Number(current.bestAsk),
-        };
+      const ask = Number(current.bestAsk);
+      const low = schedule.openingLows[side];
+      if (!low || ask < low.minimumAsk) {
+        schedule.openingLows[side] = { minimumAsk: ask, at: now };
         found.push(side);
         this.dirty = true;
-        this.log(`${side} CLOB best ask dipped below $0.48 in the opening 20 seconds; side is eligible for scheduled buys.`);
+        this.log(`${side} CLOB best ask made a new opening low of $${ask.toFixed(3)}.`);
       }
     }
     return found;
+  }
+
+  finalizeOpeningSelection(schedule) {
+    if (schedule.signalFinalized) return schedule.selectedSide;
+    schedule.signalFinalized = true;
+    const upLow = schedule.openingLows.UP;
+    const downLow = schedule.openingLows.DOWN;
+    schedule.signals = { UP: null, DOWN: null };
+    if (!upLow || !downLow) {
+      schedule.selectedSide = null;
+      this.dirty = true;
+      return null;
+    }
+    if (Math.abs(upLow.minimumAsk - downLow.minimumAsk) <= EPS) {
+      schedule.selectedSide = null;
+      this.dirty = true;
+      return null;
+    }
+    const selectedSide = upLow.minimumAsk < downLow.minimumAsk ? 'UP' : 'DOWN';
+    const low = schedule.openingLows[selectedSide];
+    schedule.selectedSide = selectedSide;
+    schedule.signals[selectedSide] = {
+      side: selectedSide,
+      firstDipAt: low.at,
+      firstDipAsk: low.minimumAsk,
+      minimumAsk: low.minimumAsk,
+    };
+    this.dirty = true;
+    this.log(`${selectedSide} selected after the opening 20 seconds with the lowest observed ask of $${low.minimumAsk.toFixed(3)}.`);
+    return selectedSide;
   }
 
   attemptEntry(record, market, schedule, side, slotIndex, now) {
@@ -300,30 +326,43 @@ class ClobDipStrategyBot extends CalibratedBot {
       if (record) this.recordDecision(record, 'WAIT', 'Waiting for the current open BTC five-minute market.');
       return;
     }
-
-    const schedule = this.scheduleFor(market);
-    const elapsed = (now - Number(market.start)) / 1000;
-    const newSignals = this.rememberOpeningDips(schedule, record, market, now);
-    if (elapsed < STRATEGY.signalWindowSeconds) {
-      const triggered = SIDES.filter((side) => schedule.signals[side]);
-      this.recordDecision(record, 'MONITORING',
-        triggered.length
-          ? `Opening monitor active; ${triggered.join(' and ')} ${triggered.length === 1 ? 'has' : 'have'} dipped below $0.48.`
-          : 'Monitoring both CLOB best asks for a dip below $0.48 during the first 20 seconds.',
-        { signalSides: triggered, newSignals, secondsUntilEntryChecks: STRATEGY.signalWindowSeconds - elapsed });
+    if (Number(market.start) < this.strategyActivatedAt) {
+      this.recordDecision(record, 'WAIT', 'This window started before the strategy update; side selection begins with the next full window.');
       return;
     }
 
+    const schedule = this.scheduleFor(market);
+    const elapsed = (now - Number(market.start)) / 1000;
+    const newLows = this.rememberOpeningLows(schedule, record, market, now);
+    if (elapsed < STRATEGY.signalWindowSeconds) {
+      const lows = SIDES
+        .filter((side) => schedule.openingLows[side])
+        .map((side) => `${side} low $${schedule.openingLows[side].minimumAsk.toFixed(3)}`);
+      this.recordDecision(record, 'MONITORING',
+        `Comparing both sides through the opening 20 seconds${lows.length ? `; ${lows.join(', ')} so far` : ''}.`,
+        {
+          signalSides: [], newLows, openingLows: schedule.openingLows,
+          secondsUntilEntryChecks: STRATEGY.signalWindowSeconds - elapsed,
+        });
+      return;
+    }
+
+    const selectedSide = this.finalizeOpeningSelection(schedule);
     const slotIndex = Math.floor((elapsed - STRATEGY.signalWindowSeconds) / STRATEGY.entryIntervalSeconds);
     if (!Number.isInteger(slotIndex) || slotIndex < 0) {
       this.recordDecision(record, 'WAIT', 'Waiting for the first 10-second entry check.', { signalSides: [] });
       return;
     }
     const slotSecond = STRATEGY.signalWindowSeconds + slotIndex * STRATEGY.entryIntervalSeconds;
-    const signalSides = SIDES.filter((side) => schedule.signals[side]);
-    if (!signalSides.length) {
-      this.recordDecision(record, 'NO_SIGNAL', 'Neither side dipped below $0.48 during the opening 20 seconds.', {
-        signalSides, slotIndex, slotSecond,
+    const signalSides = selectedSide ? [selectedSide] : [];
+    if (!selectedSide) {
+      const upLow = schedule.openingLows.UP?.minimumAsk;
+      const downLow = schedule.openingLows.DOWN?.minimumAsk;
+      const reason = !upLow || !downLow
+        ? 'No side selected because both UP and DOWN need valid CLOB asks during the opening 20 seconds.'
+        : `No side selected because UP and DOWN reached the same opening low of $${upLow.toFixed(3)}.`;
+      this.recordDecision(record, 'NO_SIGNAL', reason, {
+        signalSides, openingLows: schedule.openingLows, slotIndex, slotSecond,
       });
       return;
     }
@@ -401,9 +440,18 @@ class ClobDipStrategyBot extends CalibratedBot {
     this.windowSchedules = {};
     for (const [key, schedule] of Object.entries(saved.windowSchedules || {})) {
       if (!schedule || !Number.isFinite(Number(schedule.windowStart))) continue;
+      const hasOpeningLows = Boolean(schedule.openingLows);
       this.windowSchedules[key] = {
         windowStart: Number(schedule.windowStart),
-        signals: { UP: schedule.signals?.UP || null, DOWN: schedule.signals?.DOWN || null },
+        openingLows: {
+          UP: schedule.openingLows?.UP || null,
+          DOWN: schedule.openingLows?.DOWN || null,
+        },
+        signals: hasOpeningLows
+          ? { UP: schedule.signals?.UP || null, DOWN: schedule.signals?.DOWN || null }
+          : { UP: null, DOWN: null },
+        selectedSide: hasOpeningLows && SIDES.includes(schedule.selectedSide) ? schedule.selectedSide : null,
+        signalFinalized: hasOpeningLows && Boolean(schedule.signalFinalized),
         attempts: schedule.attempts && typeof schedule.attempts === 'object' ? schedule.attempts : {},
       };
     }
@@ -450,12 +498,16 @@ class ClobDipStrategyBot extends CalibratedBot {
       end: Number(market.end),
       secondsElapsed: Math.max(0, Math.floor((now - Number(market.start)) / 1000)),
       secondsRemaining: Math.max(0, Math.ceil((Number(market.end) - now) / 1000)),
+      strategyActiveForWindow: Number(market.start) >= this.strategyActivatedAt,
       phase: record.status,
       status: record.status,
       decision: record.decision || null,
       signalWindowSeconds: STRATEGY.signalWindowSeconds,
       signalSides: SIDES.filter((side) => schedule?.signals?.[side]),
       signals: schedule?.signals || { UP: null, DOWN: null },
+       selectedSide: schedule?.selectedSide || null,
+       signalFinalized: Boolean(schedule?.signalFinalized),
+       openingLows: schedule?.openingLows || { UP: null, DOWN: null },
       currentSlotIndex: record.lastSlotIndex ?? null,
       slotAttempts: schedule?.attempts || {},
       quotes: Object.fromEntries(SIDES.map((side) => {
