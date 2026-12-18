@@ -6,13 +6,40 @@ const ClobDipStrategyBot = require('../clob-dip-strategy-bot');
 const { quote } = require('../calibrated-bot');
 const { restoreOrResetLedger } = require('../index');
 
-const START = 1_750_000_000_000;
+const START = Math.floor(1_750_000_000_000 / 300_000) * 300_000;
+const OLD_STRATEGY_ID = 'invented-btc5m-clob-dip-10s-v1';
 
-function fixture({ cash = 5000, feesEnabled = false, feeSchedule = null } = {}) {
+function signal(at, overrides = {}) {
+  return {
+    status: 'SIGNAL',
+    reason: 'UP signal from indicator score 82.',
+    at,
+    side: 'UP',
+    candidateSide: 'UP',
+    confidence: 82,
+    upScore: 82,
+    downScore: 18,
+    upProbability: 0.55,
+    downProbability: 0.45,
+    sideProbability: 0.55,
+    spot: 100_100,
+    windowOpen: 100_100,
+    priceSource: 'BINANCE_BTCUSDT_SPOT_PROXY',
+    components: {},
+    ...overrides,
+  };
+}
+
+function fixture({
+  cash = 5000,
+  feesEnabled = false,
+  feeSchedule = null,
+  indicatorResult,
+} = {}) {
   let now = START;
   const market = {
-    id: 'btc-5m-clob-dip-test',
-    slug: 'btc-updown-5m-clob-dip-test',
+    id: 'btc-5m-indicator-test',
+    slug: 'btc-updown-5m-indicator-test',
     title: 'BTC Up or Down',
     start: START,
     end: START + 300_000,
@@ -25,13 +52,27 @@ function fixture({ cash = 5000, feesEnabled = false, feeSchedule = null } = {}) 
     getMarket: async () => ({ ...market, winner: market.winner, closed: !!market.winner }),
     resolvedWinner: current => current.winner || null,
   };
-  const bot = new ClobDipStrategyBot({ marketData, now: () => now });
+  const indicator = {
+    evaluate: (_market, at) => indicatorResult ? indicatorResult(at) : signal(at),
+    start: () => Promise.resolve(),
+    stop: () => {},
+    snapshot: () => ({
+      source: 'test Binance feed',
+      priceSource: 'Binance proxy',
+      status: 'CONNECTED',
+      historyStatus: 'READY',
+      historyCandles: 40,
+      latestPrice: 100_100,
+      tickAgeMs: 0,
+    }),
+  };
+  const bot = new ClobDipStrategyBot({ marketData, now: () => now, indicator });
   bot.accounts['5m'].cash = cash;
   bot.records['5m'].market = market;
 
   function setBooks({
-    upAsk = 0.6,
-    downAsk = 0.6,
+    upAsk = 0.4,
+    downAsk = 0.4,
     upBid = upAsk - 0.01,
     downBid = downAsk - 0.01,
     upDepth = 1000,
@@ -60,271 +101,183 @@ function fixture({ cash = 5000, feesEnabled = false, feeSchedule = null } = {}) 
     bot.consider('5m', now);
     return bot.records['5m'].decision;
   }
+
   return { bot, market, at, setBooks, now: () => now };
 }
 
-test('strategy uses only CLOB prices and declares the requested schedule', () => {
+test('strategy is paper-only, weighted-indicator based, and fixed-size per window', () => {
   const strategy = ClobDipStrategyBot.STRATEGY;
   assert.equal(strategy.liveTradingEnabled, false);
-  assert.equal(strategy.signalWindowSeconds, 20);
-  assert.match(strategy.openingSelectionRule, /lowest observed best ask/i);
+  assert.equal(strategy.entryDelaySeconds, 15);
+  assert.equal(strategy.firstEntrySecond, 20);
   assert.equal(strategy.entryIntervalSeconds, 10);
   assert.equal(strategy.sharesPerEntry, 10);
-  assert.equal(strategy.sizeStepIntervalSeconds, 60);
-  assert.equal(strategy.sizeStepAskThreshold, 0.6);
-  assert.equal(strategy.minimumEntryAsk, 0.35);
-  assert.equal(strategy.maximumEntryAskExclusive, 0.9);
-  assert.match(strategy.execution, /No BTC price feed/);
-  const bot = new ClobDipStrategyBot({ now: () => START });
-  assert.equal(bot.snapshot().feed.btcPriceFeed, 'DISABLED');
-  assert.match(bot.snapshot().feed.source, /CLOB/);
+  assert.equal(strategy.maxEntriesPerWindow, 1);
+  assert.equal(strategy.minimumRemainingSeconds, 90);
+  assert.equal(strategy.confidenceThreshold, 70);
+  assert.equal(strategy.minimumModelProbability, 0.4);
+  assert.equal(strategy.maximumModelProbability, 0.55);
+  assert.equal(strategy.minimumNetEdge, 0.03);
+  assert.match(strategy.execution, /Binance BTCUSDT/);
+  assert.match(strategy.warning, /not a measured win probability/i);
 });
 
-test('buys double at 60-second trading checkpoints only when selected ask is above $0.60', () => {
-  const f = fixture();
-  f.at(5, { upAsk: 0.4, downAsk: 0.5 });
-  f.at(20, { upAsk: 0.5, downAsk: 0.6 });
-  assert.equal(f.bot.accounts['5m'].positions.at(-1).initialShares, 10);
-
-  f.at(80, { upAsk: 0.61, downAsk: 0.6 });
-  let schedule = f.bot.windowSchedules[String(START)];
-  assert.equal(schedule.lastSizeCheckpointSecond, 80);
-  assert.equal(schedule.lastSizeCheckpointAsk, 0.61);
-  assert.equal(schedule.lastSizeCheckpointQualified, true);
-  assert.equal(schedule.sizeMultiplier, 2);
-  assert.equal(f.bot.accounts['5m'].positions[0].initialShares, 20);
-
-  f.at(140, { upAsk: 0.6, downAsk: 0.59 });
-  schedule = f.bot.windowSchedules[String(START)];
-  assert.equal(schedule.lastSizeCheckpointSecond, 140);
-  assert.equal(schedule.lastSizeCheckpointQualified, false);
-  assert.equal(schedule.sizeMultiplier, 2);
-  assert.equal(f.bot.accounts['5m'].positions[0].initialShares, 20);
-
-  f.at(200, { upAsk: 0.61, downAsk: 0.59 });
-  schedule = f.bot.windowSchedules[String(START)];
-  assert.equal(schedule.sizeMultiplier, 4);
-  assert.equal(f.bot.accounts['5m'].positions[0].initialShares, 40);
-  assert.equal(f.bot.snapshot().currentWindow.nextEntryShares, 40);
-});
-
-test('the lower opening low selects one side even when both prices stay above $0.48', () => {
-  const f = fixture();
-  f.at(5, { upAsk: 0.72, downAsk: 0.69 });
+test('does not buy when the approximate indicator has no confirmed signal', () => {
+  const f = fixture({
+    indicatorResult: at => ({
+      status: 'NO_SIGNAL',
+      reason: 'Directional score below threshold.',
+      at,
+      candidateSide: 'UP',
+      confidence: 61,
+      upProbability: 0.51,
+      downProbability: 0.49,
+    }),
+  });
+  f.at(20);
   assert.equal(f.bot.accounts['5m'].positions.length, 0);
-  f.at(10, { upAsk: 0.71, downAsk: 0.68 });
-  f.at(19, { upAsk: 0.73, downAsk: 0.7 });
-  assert.equal(f.bot.windowSchedules[String(START)].signals.DOWN, null);
+  assert.equal(f.bot.records['5m'].decision.action, 'NO_SIGNAL');
+});
 
-  f.at(20, { upAsk: 0.73, downAsk: 0.8 });
-  assert.equal(f.bot.accounts['5m'].positions.length, 1);
-  assert.equal(f.bot.windowSchedules[String(START)].selectedSide, 'DOWN');
-  assert.equal(f.bot.windowSchedules[String(START)].signals.DOWN.minimumAsk, 0.68);
-  assert.equal(f.bot.accounts['5m'].positions[0].side, 'DOWN');
-  assert.equal(f.bot.accounts['5m'].positions[0].initialShares, 10);
-  assert.equal(f.bot.accounts['5m'].positions[0].entryPrice, 0.8);
+test('buys one flat 10-share position when score, probability, edge, and CLOB depth qualify', () => {
+  const f = fixture();
+  f.at(10, { upAsk: 0.4, downAsk: 0.6 });
+  assert.equal(f.bot.accounts['5m'].positions.length, 0, 'no entry during stabilization');
+
+  f.at(20, { upAsk: 0.4, downAsk: 0.6 });
+  const position = f.bot.accounts['5m'].positions[0];
+  assert.equal(position.side, 'UP');
+  assert.equal(position.initialShares, 10);
+  assert.equal(position.signalConfidence, 82);
+  assert.equal(position.signalProbability, 0.55);
+  assert.equal(position.conservativeProbability, 0.5);
+  assert.ok(Math.abs(position.expectedEdge - 0.1) < 1e-9);
+  assert.equal(f.bot.accounts['5m'].cash, 4996);
   assert.equal(f.bot.records['5m'].decision.action, 'TRADED');
 
-  f.at(22, { upAsk: 0.73, downAsk: 0.79 });
-  assert.equal(f.bot.accounts['5m'].positions.length, 1, 'a slot can fill only once');
-  f.at(30, { upAsk: 0.73, downAsk: 0.67 });
-  assert.equal(f.bot.accounts['5m'].positions.length, 2);
+  f.at(30, { upAsk: 0.35, downAsk: 0.65 });
+  assert.equal(f.bot.accounts['5m'].positions.length, 1, 'never adds a second entry in the same window');
+  assert.equal(f.bot.records['5m'].decision.action, 'ENTRY_USED');
+});
+
+test('a signal with insufficient edge skips that slot but can qualify at the next 10-second check', () => {
+  const f = fixture();
+  f.at(20, { upAsk: 0.48, downAsk: 0.52 });
+  assert.equal(f.bot.accounts['5m'].positions.length, 0);
+  assert.equal(f.bot.windowSchedules[String(START)].attempts.t20.status, 'SKIPPED');
+  assert.match(f.bot.windowSchedules[String(START)].attempts.t20.reason, /require at least 3¢/);
+
+  f.at(30, { upAsk: 0.45, downAsk: 0.55 });
+  assert.equal(f.bot.accounts['5m'].positions.length, 1);
   assert.equal(f.bot.accounts['5m'].positions[0].slotSecond, 30);
-  assert.equal(f.bot.accounts['5m'].positions[0].side, 'DOWN');
 });
 
-test('the $0.35 floor and strict $0.90 cap apply separately at every slot', () => {
-  const f = fixture();
-  f.at(5, { upAsk: 0.47 });
-  f.at(20, { upAsk: 0.34 });
-  assert.equal(f.bot.accounts['5m'].positions.length, 0);
-  assert.equal(f.bot.windowSchedules[String(START)].attempts.t20.UP.status, 'SKIPPED');
-  f.at(30, { upAsk: 0.9 });
-  assert.equal(f.bot.windowSchedules[String(START)].attempts.t30.UP.status, 'SKIPPED');
-  f.at(40, { upAsk: 0.35 });
-  assert.equal(f.bot.accounts['5m'].positions.length, 1);
-  f.at(50, { upAsk: 0.899 });
-  assert.equal(f.bot.accounts['5m'].positions.length, 2);
-  f.at(60, { upAsk: 0.9 });
-  assert.equal(f.bot.accounts['5m'].positions.length, 2);
-  f.at(70, { upAsk: 0.36 });
-  assert.equal(f.bot.accounts['5m'].positions.length, 3);
-});
-
-test('the selected side follows whichever side reaches the lower minimum by second 20', () => {
-  const f = fixture();
-  f.at(8, { upAsk: 0.47, downAsk: 0.46 });
-  f.at(12, { upAsk: 0.39, downAsk: 0.43 });
-  f.at(19, { upAsk: 0.4, downAsk: 0.42 });
-  f.at(20, { upAsk: 0.41, downAsk: 0.41 });
-  assert.equal(f.bot.windowSchedules[String(START)].selectedSide, 'UP');
-  assert.equal(f.bot.accounts['5m'].positions.length, 1);
-  assert.equal(f.bot.accounts['5m'].positions[0].side, 'UP');
-  assert.equal(f.bot.accounts['5m'].positions[0].initialShares, 10);
-});
-
-test('equal opening lows produce no signal, and asks after second 20 cannot change the selection', () => {
-  const tie = fixture();
-  tie.at(5, { upAsk: 0.4, downAsk: 0.4 });
-  tie.at(20, { upAsk: 0.3, downAsk: 0.5 });
-  assert.equal(tie.bot.windowSchedules[String(START)].selectedSide, null);
-  assert.equal(tie.bot.records['5m'].decision.action, 'NO_SIGNAL');
-  assert.equal(tie.bot.accounts['5m'].positions.length, 0);
-
-  const abovePriorThreshold = fixture();
-  abovePriorThreshold.at(5, { upAsk: 0.52, downAsk: 0.6 });
-  abovePriorThreshold.at(10, { upAsk: 0.55, downAsk: 0.58 });
-  abovePriorThreshold.at(20, { upAsk: 0.51, downAsk: 0.59 });
-  assert.equal(abovePriorThreshold.bot.windowSchedules[String(START)].selectedSide, 'UP');
-  assert.equal(abovePriorThreshold.bot.accounts['5m'].positions.length, 1);
-
-  const lateDip = fixture();
-  lateDip.at(21, { upAsk: 0.3, downAsk: 0.9 });
-  assert.equal(lateDip.bot.windowSchedules[String(START)].selectedSide, null);
-  assert.equal(lateDip.bot.accounts['5m'].positions.length, 0);
-});
-
-test('missing opening data on either side prevents an unfair lowest-ask selection', () => {
-  const f = fixture();
-  f.at(5, { upLevels: [], downAsk: 0.6 });
-  f.at(10, { upLevels: [], downAsk: 0.55 });
-  f.at(20, { upAsk: 0.2, downAsk: 0.5 });
-  assert.equal(f.bot.accounts['5m'].positions.length, 0);
-  assert.equal(f.bot.windowSchedules[String(START)].selectedSide, null);
-  assert.equal(f.bot.records['5m'].decision.action, 'NO_SIGNAL');
-  f.at(22, { upAsk: 0.4 });
-  assert.equal(f.bot.accounts['5m'].positions.length, 0, 'later quotes cannot repair missing opening data');
-});
-
-test('a window already open at deployment waits for the next full window', () => {
-  const f = fixture();
-  f.bot.strategyActivatedAt = START + 10_000;
-  f.at(5, { upAsk: 0.2, downAsk: 0.8 });
-  f.at(20, { upAsk: 0.2, downAsk: 0.8 });
-  assert.equal(f.bot.accounts['5m'].positions.length, 0);
-  assert.match(f.bot.records['5m'].decision.reason, /next full window/);
-});
-
-test('restored threshold-based signals are cleared without resetting account history', () => {
-  const source = fixture();
-  const saved = {
-    strategyId: ClobDipStrategyBot.STRATEGY.id,
-    historyResetRequestId: ClobDipStrategyBot.RESET_REQUEST_ID,
-    accounts: {
-      '5m': {
-        ...source.bot.accounts['5m'],
-        history: [{
-          id: 'kept-history',
-          strategyId: ClobDipStrategyBot.STRATEGY.id,
-          side: 'UP',
-          initialShares: 10,
-          cost: 4,
-          entryFees: 0,
-          proceeds: 10,
-        }],
-      },
-    },
-    events: [],
-    tradeSequence: 0,
-    windowSchedules: {
-      [String(START)]: {
-        windowStart: START,
-        signals: {
-          UP: { side: 'UP', firstDipAt: START + 5000, firstDipAsk: 0.47, minimumAsk: 0.43 },
-          DOWN: null,
-        },
-        attempts: { t20: { UP: { status: 'TRADED' } } },
-      },
-    },
-    entryDepths: {},
-  };
-  const restored = fixture();
-  restored.bot.strategyActivatedAt = START + 10_000;
-  restored.bot.restoreLedger(saved);
-  const schedule = restored.bot.windowSchedules[String(START)];
-  assert.deepEqual(schedule.signals, { UP: null, DOWN: null });
-  assert.equal(schedule.selectedSide, null);
-  assert.equal(schedule.signalFinalized, false);
-  restored.at(30, { upAsk: 0.4, downAsk: 0.6 });
-  assert.equal(restored.bot.accounts['5m'].positions.length, 0);
-  assert.equal(restored.bot.accounts['5m'].history[0].id, 'kept-history');
-  assert.equal(restored.bot.records['5m'].decision.action, 'WAIT');
-});
-
-test('all 10 shares require visible asks strictly below $0.90 and sufficient cash', () => {
-  const f = fixture();
-  f.at(5, { upAsk: 0.47 });
-  f.at(20, {
-    upAsk: 0.89,
-    upLevels: [{ price: 0.89, size: 5 }, { price: 0.9, size: 100 }],
+test('conservative edge is checked at every visible ask level and respects fees', () => {
+  const f = fixture({
+    feesEnabled: true,
+    feeSchedule: { rate: 0.05, exponent: 1 },
   });
-  assert.equal(f.bot.accounts['5m'].positions.length, 0);
-  assert.equal(f.bot.windowSchedules[String(START)].attempts.t20.UP.status, 'SKIPPED');
-  assert.match(f.bot.windowSchedules[String(START)].attempts.t20.UP.reason, /all 10/);
-
-  const lowCash = fixture({ cash: 1 });
-  lowCash.at(5, { upAsk: 0.47 });
-  lowCash.at(20, { upAsk: 0.4 });
-  assert.equal(lowCash.bot.accounts['5m'].positions.length, 0);
+  f.at(20, {
+    upAsk: 0.4,
+    downAsk: 0.6,
+    upLevels: [{ price: 0.4, size: 4 }, { price: 0.42, size: 20 }, { price: 0.47, size: 20 }],
+  });
+  const position = f.bot.accounts['5m'].positions[0];
+  assert.equal(position.initialShares, 10);
+  assert.equal(position.fills.reduce((sum, fill) => sum + fill.shares, 0), 10);
+  assert.ok(position.fills.every(fill => fill.expectedEdge >= 0.03));
+  assert.equal(position.entryFees, 0.12108);
 });
 
-test('paper entries use the market fee schedule and hold through official resolution', async () => {
-  const f = fixture({ feesEnabled: true, feeSchedule: { rate: 0.05, exponent: 1 } });
-  f.at(5, { upAsk: 0.47 });
-  f.at(20, { upAsk: 0.5 });
-  const position = f.bot.accounts['5m'].positions[0];
-  assert.equal(position.entryFees, 0.125);
-  assert.equal(f.bot.accounts['5m'].cash, 4994.875);
+test('does not reduce scheduled shares silently when cash or edge-qualified depth is insufficient', () => {
+  const lowCash = fixture({ cash: 1 });
+  lowCash.at(20, { upAsk: 0.4, downAsk: 0.6 });
+  assert.equal(lowCash.bot.accounts['5m'].positions.length, 0);
+  assert.equal(lowCash.bot.windowSchedules[String(START)].attempts.t20.status, 'SKIPPED');
 
+  const lowDepth = fixture();
+  lowDepth.at(20, { upAsk: 0.4, downAsk: 0.6, upDepth: 5 });
+  assert.equal(lowDepth.bot.accounts['5m'].positions.length, 0);
+});
+
+test('the entry cutoff blocks trades once fewer than 90 seconds remain', () => {
+  const f = fixture();
+  f.at(211, { upAsk: 0.4, downAsk: 0.6 });
+  assert.equal(f.bot.accounts['5m'].positions.length, 0);
+  assert.equal(f.bot.records['5m'].decision.action, 'TIME_CUTOFF');
+});
+
+test('paper position settles at the official market winner and preserves the ledger', async () => {
+  const f = fixture({
+    feesEnabled: true,
+    feeSchedule: { rate: 0.05, exponent: 1 },
+  });
+  f.at(20, { upAsk: 0.4, downAsk: 0.6 });
   f.market.winner = 'UP';
   await f.bot.settle(START + 300_001);
   assert.equal(f.bot.accounts['5m'].positions.length, 0);
   assert.equal(f.bot.accounts['5m'].history.length, 1);
   assert.equal(f.bot.accounts['5m'].history[0].winner, 'UP');
-  assert.equal(f.bot.accounts['5m'].history[0].pnl, 4.875);
+  assert.equal(f.bot.accounts['5m'].history[0].pnl, 5.88);
 });
 
-test('requested reset archives the prior full ledger and starts a fresh $5,000 account once', async () => {
+test('migration archives and preserves the old balance, history, and open positions', async () => {
   const f = fixture();
-  const previousLedger = {
-    strategyId: 'invented-btc5m-autonomous-learning-v1',
+  const previous = {
+    strategyId: OLD_STRATEGY_ID,
+    historyResetRequestId: 'invented-btc5m-clob-dip-10s-reset-20261218-v1',
     accounts: {
       '5m': {
         initialCapital: 5000,
-        cash: 4170.32,
-        history: Array.from({ length: 100 }, (_, index) => ({ id: `old-${index}`, pnl: -1 })),
-        positions: [{ id: 'old-open', shares: 10 }],
+        cash: 4300,
+        positions: [{
+          id: 'old-open',
+          strategyId: OLD_STRATEGY_ID,
+          side: 'DOWN',
+          initialShares: 10,
+          shares: 10,
+          cost: 6,
+          entryFees: 0,
+          proceeds: 0,
+        }],
+        history: [{
+          id: 'old-closed',
+          strategyId: OLD_STRATEGY_ID,
+          side: 'UP',
+          initialShares: 10,
+          cost: 5,
+          entryFees: 0,
+          proceeds: 8,
+          pnl: 3,
+        }],
+        equityCurve: [{ at: START, equity: 5003 }],
       },
     },
+    events: [],
+    tradeSequence: 18,
+    windowSchedules: { [String(START)]: { windowStart: START, sizeMultiplier: 8 } },
   };
-  let archiveCalls = 0;
+  let archived = 0;
   let saved;
   f.bot.ledgerStore = {
     archive: async ledger => {
-      archiveCalls += 1;
-      assert.equal(ledger, previousLedger);
-      return '/data/archives/previous-ledger.json';
+      archived += 1;
+      assert.equal(ledger, previous);
+      return '/data/archives/old-ledger.json';
     },
     save: async payload => { saved = payload; },
   };
 
-  assert.equal(await restoreOrResetLedger(f.bot, previousLedger, ClobDipStrategyBot.STRATEGY.id), 'reset');
-  assert.equal(archiveCalls, 1);
+  assert.equal(await restoreOrResetLedger(f.bot, previous, ClobDipStrategyBot.STRATEGY.id), 'migrated');
+  assert.equal(archived, 1);
+  assert.equal(f.bot.accounts['5m'].cash, 4300);
+  assert.equal(f.bot.accounts['5m'].positions[0].id, 'old-open');
+  assert.equal(f.bot.accounts['5m'].history[0].id, 'old-closed');
   assert.equal(f.bot.accounts['5m'].initialCapital, 5000);
-  assert.equal(f.bot.accounts['5m'].cash, 5000);
-  assert.equal(f.bot.accounts['5m'].history.length, 0);
-  assert.equal(f.bot.accounts['5m'].positions.length, 0);
-  assert.equal(saved.ledgerReset.archivedClosed, 100);
-  assert.equal(saved.ledgerReset.archivedOpen, 1);
-  assert.equal(saved.ledgerReset.archiveFile, 'previous-ledger.json');
-  assert.equal(saved.historyResetRequestId, ClobDipStrategyBot.RESET_REQUEST_ID);
-
-  const restored = fixture();
-  restored.bot.ledgerStore = {
-    save: async () => {},
-    archive: async () => { throw new Error('must not archive the same reset twice'); },
-  };
-  assert.equal(await restoreOrResetLedger(restored.bot, saved, ClobDipStrategyBot.STRATEGY.id), 'restored');
-  assert.equal(restored.bot.accounts['5m'].cash, 5000);
-  assert.equal(restored.bot.ledgerReset.archivedClosed, 100);
+  assert.deepEqual(f.bot.windowSchedules, {});
+  assert.equal(saved.strategyId, ClobDipStrategyBot.STRATEGY.id);
+  assert.equal(saved.strategyVersion, 1);
+  assert.equal(saved.strategyMigration.historyPreserved, true);
+  assert.equal(saved.strategyMigration.archiveFile, 'old-ledger.json');
+  assert.equal(saved.historyResetRequestId, previous.historyResetRequestId);
 });

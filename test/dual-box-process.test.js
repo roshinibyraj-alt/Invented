@@ -2,15 +2,15 @@
 const test=require('node:test'),assert=require('node:assert/strict');
 const fs=require('node:fs'),os=require('node:os'),path=require('node:path'),net=require('node:net');
 const {spawn}=require('node:child_process');
-test('real process archives the prior ledger, resets the CLOB dip bot to $5,000, and restores cleanly', async t => {
+test('real process archives and preserves prior CLOB dip history during indicator migration', async t => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'prewindow-ladder-start-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const file = path.join(dir, 'ledger.json');
   const now = Date.now(), start = Math.floor(now / 300000) * 300000 - 300000;
   const Bot = require('../clob-dip-strategy-bot');
-  const PreviousBot = require('../price-rung-ladder-bot');
+  const PreviousStrategyId = Bot.MIGRATABLE_STRATEGY_IDS[0];
   const oldTrade = {
-    id: 'legacy-trade-archived', strategyId: PreviousBot.STRATEGY.id,
+    id: 'legacy-trade-preserved', strategyId: PreviousStrategyId,
     side: 'UP', windowStart: start, windowEnd: start + 300000, timeframe: '5m',
     shares: 100, initialShares: 100, cost: 50, initialCost: 50, entryPrice: 0.5,
     entryFees: 1.25, exitFees: 0, fees: 1.25, proceeds: 100, payout: 100,
@@ -19,7 +19,7 @@ test('real process archives the prior ledger, resets the CLOB dip bot to $5,000,
   };
   fs.writeFileSync(file, JSON.stringify({
     strategyId: oldTrade.strategyId,
-    historyResetRequestId: PreviousBot.RESET_REQUEST_ID,
+    historyResetRequestId: Bot.RESET_REQUEST_ID,
     ledgerReset: { at: 1234, initialCapital: 5000 },
     accounts: { '5m': { initialCapital: 5000, cash: 5048.75,
       positions: [], history: [oldTrade], equityCurve: [] } },
@@ -52,24 +52,26 @@ test('real process archives the prior ledger, resets the CLOB dip bot to $5,000,
     }
     assert.ok(state, `HTTP startup timed out: ${output}`);
     assert.equal(state.strategy.id, Bot.STRATEGY.id);
-    assert.match(state.strategy.name, /CLOB opening dip entries/i);
-    assert.match(state.strategy.entryRule, /first 20 seconds/i);
-    assert.match(state.strategy.execution, /fresh visible CLOB asks/i);
+    assert.match(state.strategy.name, /weighted BTC direction indicator/i);
+    assert.match(state.strategy.entryRule, /70\/100 directional score/i);
+    assert.match(state.strategy.execution, /Binance BTCUSDT public aggregate trades/i);
     assert.equal(state.strategy.liveTradingEnabled, false);
-    assert.equal(state.model.type, 'CLOB price-only dip strategy');
-    assert.equal(state.feed.btcPriceFeed, 'DISABLED');
-    assert.equal(state.accounts['5m'].cash, 5000);
+    assert.equal(state.model.type, 'Approximate TradingView-style BTC directional indicator');
+    assert.equal(state.feed.btcPriceFeed, 'BINANCE_SPOT_PROXY');
+    assert.equal(state.accounts['5m'].cash, 5048.75);
     assert.equal(state.accounts['5m'].initialCapital, 5000);
-    assert.equal(state.accounts['5m'].history.length, 0);
+    assert.equal(state.accounts['5m'].history.length, 1);
     assert.equal(state.accounts['5m'].positions.length, 0);
     assert.equal(state.historyResetRequestId, Bot.RESET_REQUEST_ID);
-    if (run === 0) resetAt = state.ledgerReset.at;
-    assert.equal(state.ledgerReset.at, resetAt);
-    assert.equal(state.ledgerReset.archivedClosed, 1);
+    if (run === 0) resetAt = state.strategyMigration.at;
+    assert.equal(state.strategyMigration.at, resetAt);
+    assert.equal(state.strategyMigration.historyPreserved, true);
+    assert.equal(state.strategyMigration.fromStrategyId, PreviousStrategyId);
     const archives = fs.readdirSync(dir).filter(name => name.includes('.archive-'));
     assert.equal(archives.length, 1);
     const archivedLedger = JSON.parse(fs.readFileSync(path.join(dir, archives[0]), 'utf8'));
-    assert.equal(archivedLedger.accounts['5m'].history[0].id, 'legacy-trade-archived');
+    assert.equal(archivedLedger.accounts['5m'].history[0].id, 'legacy-trade-preserved');
+    assert.equal(state.accounts['5m'].history[0].id, 'legacy-trade-preserved');
     assert.equal(JSON.parse(fs.readFileSync(file)).strategyId, state.strategy.id);
     child.kill('SIGTERM');
     await new Promise(resolve => child.once('exit', resolve));

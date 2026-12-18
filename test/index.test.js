@@ -23,14 +23,15 @@ function makeStubBot() {
   };
 }
 
-test('paper startup banner describes CLOB-only dip entries and blocks live orders', () => {
-  const source = fs.readFileSync(require.resolve('../index'), 'utf8');
-  assert.match(source, /selects the side with the lower best ask observed in the first 20 seconds/i);
+test('paper startup banner describes the BTC indicator strategy and blocks live orders', () => {
+  const source = fs.readFileSync(require.resolve('../index'), 'utf8')
+    + fs.readFileSync(require.resolve('../clob-dip-strategy-bot'), 'utf8');
+  assert.match(source, /approximate BTC directional indicator/i);
+  assert.match(source, /weighted score must reach 70/i);
+  assert.match(source, /at least 3¢ conservative edge/i);
   assert.match(source, /every 10 seconds/i);
-  assert.match(source, /60-second trading checkpoint/i);
-  assert.match(source, /above \$0\.60/i);
-  assert.match(source, /No BTC price feed/i);
-  assert.match(source, /wallet signing, or live orders are enabled/i);
+  assert.match(source, /buys at most 10 shares once per window/i);
+  assert.match(source, /no live orders are enabled/i);
   assert.match(source, /const Bot = ClobDipStrategyBot/);
 });
 

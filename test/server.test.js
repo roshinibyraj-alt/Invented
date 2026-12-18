@@ -83,9 +83,12 @@ test('compact dashboard state keeps chart extrema and avoids returning the full 
     strategy: {
       id: 'buzzer', warning: 'Paper only', schedule: 'Every day',
       entryRule: '100 or 200 by candle color', maxBuysPerWindow: 4,
-      signalWindowSeconds: 20, openingSelectionRule: 'Select the lower observed opening ask',
+       entryDelaySeconds: 15, firstEntrySecond: 20,
       entryIntervalSeconds: 10,
-      sharesPerEntry: 10, minimumEntryAsk: 0.35, maximumEntryAskExclusive: 0.9,
+       sharesPerEntry: 10, maxEntriesPerWindow: 1, minimumRemainingSeconds: 90,
+       confidenceThreshold: 70, minimumModelProbability: 0.4,
+       maximumModelProbability: 0.55, modelUncertaintyHaircut: 0.05,
+       minimumNetEdge: 0.03, openingRangeAtrMultiple: 0.75,
       maxSharesPerWindow: 800, privateDetail: 'not for dashboard',
     },
     accounts: { '5m': {
@@ -108,15 +111,28 @@ test('compact dashboard state keeps chart extrema and avoids returning the full 
       smallShareSide: 'DOWN',
       directionReason: 'The previous 5m candle sets the size.',
       entries: [{ positionId: 'p1', side: 'UP', shares: 200, ask: 0.55, openedAt: 1900, stage: 'minute-1', reason: 'red close' }],
-      signalWindowSeconds: 20,
+       entryDelaySeconds: 15,
+       firstEntrySecond: 20,
+       entryIntervalSeconds: 10,
+       maximumEntriesPerWindow: 1,
       signalSides: ['UP'],
-      signals: { UP: { firstDipAt: 1900, firstDipAsk: 0.47, minimumAsk: 0.43 }, DOWN: null },
+       signals: { UP: { at: 1900, confidence: 82 }, DOWN: null },
        openingLows: {
          UP: { minimumAsk: 0.43, at: 1850 },
          DOWN: { minimumAsk: 0.6, at: 1800 },
        },
        selectedSide: 'UP',
        signalFinalized: true,
+       indicator: {
+         status: 'SIGNAL',
+         side: 'UP',
+         candidateSide: 'UP',
+         confidence: 82,
+         sideProbability: 0.52,
+         upScore: 82,
+         downScore: 18,
+         components: { volumePressure: { weight: 20, upSupport: 0.8, downSupport: 0.2 } },
+       },
       currentSlotIndex: 1,
       slotAttempts: { t20: { UP: { status: 'TRADED' } } },
       buysBySide: { UP: 2, DOWN: 0 },
@@ -131,7 +147,19 @@ test('compact dashboard state keeps chart extrema and avoids returning the full 
     persistence: { enabled: true, error: null },
     orderSummary: { active: 3, reservedCash: 120 },
     marketStream: { status: 'CONNECTED', debugFrames: Array(500).fill('unused') },
-    feed: { source: 'Polymarket CLOB UP/DOWN best asks', btcPriceFeed: 'DISABLED', secret: 'must not expose' },
+     feed: {
+       source: 'Polymarket CLOB + Binance',
+       btcPriceFeed: 'BINANCE_SPOT_PROXY',
+       indicator: {
+         source: 'Binance tick stream',
+         priceSource: 'Binance spot proxy',
+         status: 'CONNECTED',
+         historyCandles: 40,
+         latestPrice: 100000,
+         secret: 'must not expose',
+       },
+       secret: 'must not expose',
+     },
   };
   const server = startServer({ snapshot: () => snapshot }, 0);
   await new Promise(resolve => server.once('listening', resolve));
@@ -157,20 +185,25 @@ test('compact dashboard state keeps chart extrema and avoids returning the full 
   assert.equal(result.currentWindow.buzzer.trigger.side, 'UP');
   assert.equal(result.currentWindow.largeShareSide, 'UP');
   assert.equal(result.currentWindow.entries[0].shares, 200);
-  assert.equal(result.currentWindow.signalWindowSeconds, 20);
+   assert.equal(result.currentWindow.entryDelaySeconds, 15);
+   assert.equal(result.currentWindow.firstEntrySecond, 20);
   assert.equal(result.currentWindow.strategyActiveForWindow, true);
   assert.deepEqual(result.currentWindow.signalSides, ['UP']);
-  assert.equal(result.currentWindow.signals.UP.firstDipAsk, 0.47);
+   assert.equal(result.currentWindow.signals.UP.confidence, 82);
+   assert.equal(result.currentWindow.indicator.sideProbability, 0.52);
   assert.equal(result.currentWindow.openingLows.UP.minimumAsk, 0.43);
   assert.equal(result.currentWindow.selectedSide, 'UP');
   assert.equal(result.currentWindow.signalFinalized, true);
   assert.equal(result.currentWindow.buysBySide.UP, 2);
   assert.equal(result.strategy.entryRule, '100 or 200 by candle color');
-  assert.equal(result.strategy.openingSelectionRule, 'Select the lower observed opening ask');
-  assert.equal(result.strategy.maxBuysPerWindow, 4);
+   assert.equal(result.strategy.confidenceThreshold, 70);
+   assert.equal(result.strategy.maxEntriesPerWindow, 1);
+   assert.equal(result.strategy.minimumNetEdge, 0.03);
   assert.equal(result.strategy.sharesPerEntry, 10);
-  assert.equal(result.feed.source, 'Polymarket CLOB UP/DOWN best asks');
-  assert.equal(result.feed.btcPriceFeed, 'DISABLED');
+   assert.equal(result.feed.source, 'Polymarket CLOB + Binance');
+   assert.equal(result.feed.btcPriceFeed, 'BINANCE_SPOT_PROXY');
+   assert.equal(result.feed.indicator.latestPrice, 100000);
+   assert.equal(result.feed.indicator.secret, undefined);
   assert.equal(result.feed.secret, undefined);
   assert.equal(result.events.length, 8);
   assert.equal(result.orders, undefined);
@@ -270,7 +303,7 @@ test('history export requires a bearer token and returns paginated no-cache data
   assert.deepEqual(calls, [{ offset: 100, limit: 10 }]);
 });
 
-test('root and paired routes serve the CLOB dip-strategy dashboard', async t => {
+test('root and paired routes serve the BTC indicator paper dashboard', async t => {
   const server = startServer({ snapshot: () => ({}) }, 0);
   await new Promise(resolve => server.once('listening', resolve));
   t.after(() => new Promise(resolve => server.close(resolve)));
@@ -280,14 +313,14 @@ test('root and paired routes serve the CLOB dip-strategy dashboard', async t => 
   const paired = await (await fetch(`${base}/paired`)).text();
   assert.equal(response.status, 200);
   assert.equal(html, paired);
-  assert.match(html, /BTC CLOB dip bot/i);
-  assert.match(html, /CLOB prices only · paper trading/i);
+  assert.match(html, /BTC direction paper bot/i);
+  assert.match(html, /BTC indicator \+ CLOB paper fills/i);
   assert.match(html, /id="upAsk"/);
   assert.match(html, /id="downAsk"/);
-  assert.match(html, /first 20 seconds/i);
+  assert.match(html, /weighted BTC score/i);
   assert.match(html, /id="tradeCount"/);
   assert.match(html, /every 10 seconds/i);
-  assert.match(html, /\$0\.35 to &lt;\$0\.90/);
+  assert.match(html, /Binance proxy · not Chainlink/i);
   assert.match(html, /PAPER ONLY/i);
   assert.match(html, /color-scheme:\s*dark/i);
   assert.match(html, /viewport/);

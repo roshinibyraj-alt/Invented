@@ -1,17 +1,17 @@
-# BTC 5-minute CLOB dip-entry paper bot
+# BTC 5-minute directional-indicator paper bot
 
-The service trades Polymarket BTC five-minute UP/DOWN markets in paper mode using only CLOB prices. It does not read a BTC spot feed, connect to a wallet, sign, or submit live orders.
+The service paper-trades Polymarket BTC five-minute UP/DOWN markets. Binance BTCUSDT spot and one-minute candles provide approximate indicator inputs; fresh Polymarket CLOB books provide paper execution prices and depth. The Binance feed is a spot proxy, not Chainlink settlement data. The service never connects to a wallet, signs, or submits live orders.
 
 ## Active strategy
 
-- For each five-minute window, record the lowest UP and DOWN CLOB best asks during the first 20 seconds. Select only the side with the lower low; no fixed $0.48 threshold is used. A tie or missing opening data on either side produces no signal.
-- Starting at second 20, check only the selected side every 10 seconds. Attempt a buy when its current best ask is at least $0.35 and below $0.90. A price outside that range skips that interval, not the whole window.
-- Start with 10 shares. At 60-second checkpoints measured from the start of trading (first checkpoint at window second 80), if the selected side's best ask is strictly above $0.60, double the checkpoint buy and all later buy sizes (10 → 20 → 40 → 80...). A checkpoint at or below $0.60 does not change size.
-- Paper taker buys use fresh visible ask depth and the current market fee schedule. The full scheduled share amount must be available below $0.90 and fit the available cash; otherwise that interval is skipped.
-- Positions are held to official market resolution. There is no early take-profit or stop-loss.
-- This strategy update preserves the existing paper ledger. Explicit ledger resets archive the prior ledger before starting a fresh $5,000 balance.
+- Approximate the published TradingView indicator weights: intrabar momentum 25%, probability acceleration 25%, volume pressure 20%, trend alignment 15%, RSI 10%, and breakout confirmation 5%. Use a 70/100 balanced technical-confirmation threshold. The score is not a calibrated win probability.
+- Use Binance BTCUSDT aggregate-trade ticks and one-minute klines for the calculations. Require a fresh stream, a matching five-minute Binance candle open, at least 22 closed one-minute candles, a 15-second opening stabilization period, and an opening-range ATR guard.
+- Starting at second 20, evaluate every 10 seconds until fewer than 90 seconds remain. Require the selected side's modeled probability to be 40%–55%, apply a 5-percentage-point uncertainty haircut, and require at least 3¢ estimated edge after the actual Polymarket fee schedule.
+- Buy at most 10 shares once per window. Do not increase size based on the technical score; that score is not a measured win rate. If the score, data freshness, price edge, visible depth, fee schedule, or available cash does not meet the rules, skip that interval.
+- Positions remain open through official market resolution. There is no early take-profit or stop-loss.
+- The indicator strategy migration archives the previous ledger and preserves its cash, open positions, closed history, and balance; it does not reset the account. Explicit ledger resets archive the prior ledger before starting a fresh $5,000 balance.
 
-The mobile dashboard shows each side's CLOB best ask and opening low, the selected side, next 10-second check, next buy size and size checkpoint, entries, open-position floating P&L, recent settled trades, and paper equity. No BTC price feed is used.
+The mobile dashboard shows the current directional score, modeled side probability, conservative edge, Binance feed status, each side's CLOB best ask, next check, fixed size, entries, open-position floating P&L, recent settled trades, and paper equity. All published-rule calculations are approximations; exact Pine Script logic and profitability are not claimed.
 
 ## Run
 

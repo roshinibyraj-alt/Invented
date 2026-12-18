@@ -33,7 +33,7 @@ test('mobile dashboard renders CLOB prices, persistent dip signals, buys and pap
   const elements = await render({
     status: 'RUNNING',
     mode: 'PAPER',
-    strategy: { name: 'CLOB opening dip entries' },
+    strategy: { name: 'weighted BTC direction indicator' },
     accounts: { '5m': {
       settledBalance: 5010,
       realizedPnl: 10,
@@ -44,6 +44,7 @@ test('mobile dashboard renders CLOB prices, persistent dip signals, buys and pap
       positions: [{
         side: 'UP', initialShares: 10, entryPrice: 0.4, cost: 4,
         entryFees: 0, openedAt: 1000, slotSecond: 20, unrealizedPnl: 1,
+        signalConfidence: 82, expectedEdge: 0.08,
       }],
       history: [{
         side: 'DOWN', winner: 'DOWN', pnl: 10, initialShares: 10,
@@ -51,8 +52,12 @@ test('mobile dashboard renders CLOB prices, persistent dip signals, buys and pap
       }],
       equityCurve: [{ at: 1, equity: 5000 }, { at: 2, equity: 5008 }],
     } },
-    model: { status: 'READY', type: 'CLOB price-only dip strategy' },
-    feed: { source: 'Polymarket CLOB UP/DOWN best asks', btcPriceFeed: 'DISABLED' },
+    model: { status: 'SIGNAL', type: 'Approximate TradingView-style BTC directional indicator' },
+    feed: {
+      source: 'Polymarket CLOB books + Binance BTCUSDT',
+      btcPriceFeed: 'BINANCE_SPOT_PROXY',
+      indicator: { status: 'CONNECTED', historyCandles: 40, latestPrice: 100000 },
+    },
     currentWindow: {
       title: 'BTC Up or Down',
       start: 100,
@@ -67,11 +72,23 @@ test('mobile dashboard renders CLOB prices, persistent dip signals, buys and pap
       },
       selectedSide: 'UP',
       signalFinalized: true,
-      nextEntryShares: 20,
-      sizeMultiplier: 2,
-      nextSizeCheckpointSecond: 140,
+      nextEntryShares: 10,
+      indicator: {
+        status: 'SIGNAL',
+        reason: 'UP signal from score 82.',
+        side: 'UP',
+        candidateSide: 'UP',
+        confidence: 82,
+        sideProbability: 0.52,
+        expectedEdge: 0.08,
+        spot: 100000,
+        components: {
+          intrabarMomentum: { weight: 25, upSupport: 0.8, downSupport: 0.2 },
+          volumePressure: { weight: 20, upSupport: 0.9, downSupport: 0.1 },
+        },
+      },
       signals: {
-        UP: { firstDipAt: 1800, firstDipAsk: 0.43, minimumAsk: 0.43 },
+        UP: { at: 1800, confidence: 82 },
         DOWN: null,
       },
       quotes: {
@@ -84,31 +101,35 @@ test('mobile dashboard renders CLOB prices, persistent dip signals, buys and pap
   });
   assert.equal(elements.get('status').textContent, 'RUNNING');
   assert.equal(elements.get('balance').textContent, '$5,010.00');
-  assert.equal(elements.get('nextShares').textContent, '20 shares (2×)');
-  assert.equal(elements.get('sizeCheckpoint').textContent, '140s · ask >$0.60');
+  assert.equal(elements.get('nextShares').textContent, '10 shares');
+  assert.equal(elements.get('indicatorScore').textContent, '82.0/100 UP');
+  assert.equal(elements.get('modelProbability').textContent, '52.0%');
+  assert.equal(elements.get('netEdge').textContent, '8.0¢');
+  assert.equal(elements.get('btcSpot').textContent, '$100,000');
   assert.equal(elements.get('upAsk').textContent, '$0.500');
-  assert.match(elements.get('upSignal').textContent, /Selected · lowest \$0\.430/);
+  assert.match(elements.get('upSignal').textContent, /Selected · score 82\.0/);
   assert.equal(elements.get('upCount').textContent, '2 buys this window');
-  assert.match(elements.get('downSignal').textContent, /Not selected · opening low \$0\.600/);
+  assert.match(elements.get('downSignal').textContent, /Not selected · other side scored higher/);
   assert.equal(elements.get('openCount').textContent, '1');
   assert.match(elements.get('positions').innerHTML, /UP · 10 shares · entry \$0\.400/);
   assert.match(elements.get('positions').innerHTML, /\$1\.00/);
   assert.match(elements.get('history').innerHTML, /DOWN · WIN/);
 });
 
-test('dashboard explains the CLOB-only opening dip rules and stays paper-only', () => {
+test('dashboard explains the indicator approximation, risk gates, and paper-only execution', () => {
   assert.match(html, /name="viewport"/);
-  assert.match(html, /CLOB prices only/i);
-  assert.match(html, /first 20 seconds/i);
-  assert.match(html, /lower low/i);
-  assert.match(html, /no fixed \$0\.48 signal threshold/i);
+  assert.match(html, /BTC indicator \+ CLOB paper fills/i);
+  assert.match(html, /intrabar momentum 25%/i);
+  assert.match(html, /probability acceleration 25%/i);
+  assert.match(html, /70\/100 technical score/i);
   assert.match(html, /every 10 seconds/i);
-  assert.match(html, /at least \$0\.35 and below \$0\.90/i);
-  assert.match(html, /60-second checkpoints/i);
-  assert.match(html, /above \$0\.60/i);
+  assert.match(html, /40% to 55%/i);
+  assert.match(html, /at least 3¢ expected edge after market fees/i);
+  assert.match(html, /fixed 10 shares once per five-minute window/i);
   assert.match(html, /id="nextShares"/);
-  assert.match(html, /BTC spot feed/i);
-  assert.match(html, /Not used/);
+  assert.match(html, /Binance proxy · not Chainlink/i);
+  assert.match(html, /not a measured win probability/i);
+  assert.match(html, /not an exact Pine port/i);
   assert.match(html, /PAPER ONLY/i);
   assert.ok(html.indexOf('id="positions"') < html.indexOf('id="chart"'));
   assert.ok(html.indexOf('id="history"') < html.indexOf('id="chart"'));

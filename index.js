@@ -27,6 +27,15 @@ async function restoreOrResetLedger(bot, savedLedger, strategyId) {
       await bot.flushLedger();
       return 'restored';
     }
+    if (savedLedger && ClobDipStrategyBot.MIGRATABLE_STRATEGY_IDS.includes(savedStrategyId)) {
+      if (!bot.ledgerStore?.archive) {
+        throw new Error('Cannot migrate the existing paper history without first archiving the complete ledger.');
+      }
+      const archive = await bot.ledgerStore.archive(savedLedger);
+      bot.migrateLedger(savedLedger, archive);
+      await bot.flushLedger();
+      return 'migrated';
+    }
     if (savedLedger && ![
       strategyId,
       ...ClobDipStrategyBot.PREVIOUS_STRATEGY_IDS,
@@ -412,7 +421,7 @@ async function main() {
   bot.start();
   const server = startServer(bot, process.env.PORT || 3000);
 
-  console.log('MODE: PAPER ONLY -- The CLOB-only strategy selects the side with the lower best ask observed in the first 20 seconds, then buys every 10 seconds while its ask is $0.35 to below $0.90. Starting with 10 shares, it doubles size at each 60-second trading checkpoint when the selected-side ask is above $0.60. No BTC price feed, wallet signing, or live orders are enabled.');
+  console.log('MODE: PAPER ONLY -- The approximate BTC directional indicator uses public Binance BTCUSDT spot/volume inputs; the weighted score must reach 70, modeled side probability must be 40%-55%, and the CLOB ask must leave at least 3¢ conservative edge after fees and a 5-point uncertainty haircut. It buys at most 10 shares once per window, only through the CLOB paper-fill simulator, and holds to resolution. Binance is a spot proxy, not Chainlink; no live orders are enabled.');
 
   let stopping = false;
   const shutdown = async () => {
