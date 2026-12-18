@@ -70,12 +70,42 @@ test('strategy uses only CLOB prices and declares the requested schedule', () =>
   assert.match(strategy.openingSelectionRule, /lowest observed best ask/i);
   assert.equal(strategy.entryIntervalSeconds, 10);
   assert.equal(strategy.sharesPerEntry, 10);
+  assert.equal(strategy.sizeStepIntervalSeconds, 60);
+  assert.equal(strategy.sizeStepAskThreshold, 0.6);
   assert.equal(strategy.minimumEntryAsk, 0.35);
   assert.equal(strategy.maximumEntryAskExclusive, 0.9);
   assert.match(strategy.execution, /No BTC price feed/);
   const bot = new ClobDipStrategyBot({ now: () => START });
   assert.equal(bot.snapshot().feed.btcPriceFeed, 'DISABLED');
   assert.match(bot.snapshot().feed.source, /CLOB/);
+});
+
+test('buys double at 60-second trading checkpoints only when selected ask is above $0.60', () => {
+  const f = fixture();
+  f.at(5, { upAsk: 0.4, downAsk: 0.5 });
+  f.at(20, { upAsk: 0.5, downAsk: 0.6 });
+  assert.equal(f.bot.accounts['5m'].positions.at(-1).initialShares, 10);
+
+  f.at(80, { upAsk: 0.61, downAsk: 0.6 });
+  let schedule = f.bot.windowSchedules[String(START)];
+  assert.equal(schedule.lastSizeCheckpointSecond, 80);
+  assert.equal(schedule.lastSizeCheckpointAsk, 0.61);
+  assert.equal(schedule.lastSizeCheckpointQualified, true);
+  assert.equal(schedule.sizeMultiplier, 2);
+  assert.equal(f.bot.accounts['5m'].positions[0].initialShares, 20);
+
+  f.at(140, { upAsk: 0.6, downAsk: 0.59 });
+  schedule = f.bot.windowSchedules[String(START)];
+  assert.equal(schedule.lastSizeCheckpointSecond, 140);
+  assert.equal(schedule.lastSizeCheckpointQualified, false);
+  assert.equal(schedule.sizeMultiplier, 2);
+  assert.equal(f.bot.accounts['5m'].positions[0].initialShares, 20);
+
+  f.at(200, { upAsk: 0.61, downAsk: 0.59 });
+  schedule = f.bot.windowSchedules[String(START)];
+  assert.equal(schedule.sizeMultiplier, 4);
+  assert.equal(f.bot.accounts['5m'].positions[0].initialShares, 40);
+  assert.equal(f.bot.snapshot().currentWindow.nextEntryShares, 40);
 });
 
 test('the lower opening low selects one side even when both prices stay above $0.48', () => {

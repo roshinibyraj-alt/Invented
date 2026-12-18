@@ -27,6 +27,8 @@ test('paper startup banner describes CLOB-only dip entries and blocks live order
   const source = fs.readFileSync(require.resolve('../index'), 'utf8');
   assert.match(source, /selects the side with the lower best ask observed in the first 20 seconds/i);
   assert.match(source, /every 10 seconds/i);
+  assert.match(source, /60-second trading checkpoint/i);
+  assert.match(source, /above \$0\.60/i);
   assert.match(source, /No BTC price feed/i);
   assert.match(source, /wallet signing, or live orders are enabled/i);
   assert.match(source, /const Bot = ClobDipStrategyBot/);

@@ -22,12 +22,14 @@ const STRATEGY = Object.freeze({
   openingSelectionRule: 'Select only the side with the lowest observed best ask during the first 20 seconds; exact ties or missing data on either side produce no signal.',
   entryIntervalSeconds: 10,
   sharesPerEntry: 10,
+  sizeStepIntervalSeconds: 60,
+  sizeStepAskThreshold: 0.60,
   minimumEntryAsk: 0.35,
   maximumEntryAskExclusive: 0.90,
-  entryRule: 'During the first 20 seconds, track both CLOB best asks and select only the side with the lower observed minimum. From second 20 onward, attempt 10 shares of the selected side every 10 seconds when its current best ask is at least $0.35 and below $0.90.',
-  execution: 'Paper taker buys sweep fresh visible CLOB asks, apply the market fee schedule, and require all 10 shares to be available below $0.90. No BTC price feed, wallet, or live orders are used.',
+  entryRule: 'During the first 20 seconds, track both CLOB best asks and select only the side with the lower observed minimum. From second 20 onward, attempt a buy every 10 seconds when its current best ask is at least $0.35 and below $0.90. Every 60 seconds after trading begins, if the selected side ask is above $0.60, double the size of that checkpoint buy and subsequent buys.',
+  execution: 'Paper taker buys sweep fresh visible CLOB asks, apply the market fee schedule, and require the full scheduled share amount to be available below $0.90. No BTC price feed, wallet, or live orders are used.',
   exitRule: 'Hold each paper position through official market resolution. No early take-profit or stop-loss.',
-  warning: 'CLOB prices alone determine signals and entries. The side with the lower observed ask during the opening 20 seconds is selected for the window; exact ties or incomplete opening data produce no signal. Each later 10-second slot is checked independently. Prices below $0.35 or at/above $0.90 skip that slot.',
+  warning: 'CLOB prices alone determine signals and entries. The side with the lower observed ask during the opening 20 seconds is selected for the window; exact ties or incomplete opening data produce no signal. Each later 10-second slot is checked independently. Prices below $0.35 or at/above $0.90 skip that slot. At 60-second checkpoints from the start of trading, an ask strictly above $0.60 doubles the scheduled size for that checkpoint and later slots.',
 });
 
 function emptyAccount() {
@@ -113,6 +115,11 @@ class ClobDipStrategyBot extends CalibratedBot {
         signals: { UP: null, DOWN: null },
         selectedSide: null,
         signalFinalized: false,
+        sizeMultiplier: 1,
+        nextSizeCheckpointSecond: STRATEGY.signalWindowSeconds + STRATEGY.sizeStepIntervalSeconds,
+        lastSizeCheckpointSecond: null,
+        lastSizeCheckpointAsk: null,
+        lastSizeCheckpointQualified: null,
         attempts: {},
       };
       const keys = Object.keys(this.windowSchedules).sort((a, b) => Number(b) - Number(a));
@@ -242,12 +249,13 @@ class ClobDipStrategyBot extends CalibratedBot {
 
     const account = this.accounts['5m'];
     const availableBook = this.entryBook(record, market, side);
-    const plan = buildBuyPlan(availableBook, market, account.cash);
+    const targetShares = STRATEGY.sharesPerEntry * schedule.sizeMultiplier;
+    const plan = buildBuyPlan(availableBook, market, account.cash, targetShares);
     if (!plan) {
       const fees = feeSchedule(market);
       const reason = !fees
         ? 'The current Polymarket fee schedule is unavailable; skipped this check.'
-        : `Could not fill all 10 ${side} shares from visible asks below $0.90 within available paper cash; skipped this check.`;
+        : `Could not fill all ${targetShares} ${side} shares from visible asks below $0.90 within available paper cash; skipped this check.`;
       schedule.attempts[slotKey][side] = { status: 'SKIPPED', at: now, ask, reason };
       this.dirty = true;
       this.recordDecision(record, 'SKIPPED', reason, { side, ask, slotIndex, slotSecond });
@@ -299,7 +307,7 @@ class ClobDipStrategyBot extends CalibratedBot {
       if (level) level.available = Math.max(0, Number(level.available) - fill.shares);
     }
 
-    const reason = `Bought 10 ${side} shares at a $${plan.entryPrice.toFixed(3)} average ask in the ${slotSecond}s slot; signal first dipped to $${signal.firstDipAsk.toFixed(3)}.`;
+    const reason = `Bought ${plan.shares} ${side} shares at a $${plan.entryPrice.toFixed(3)} average ask in the ${slotSecond}s slot; signal first dipped to $${signal.firstDipAsk.toFixed(3)}.`;
     schedule.attempts[slotKey][side] = {
       status: 'TRADED',
       at: now,
@@ -315,7 +323,32 @@ class ClobDipStrategyBot extends CalibratedBot {
       side, ask, shares: plan.shares, averageEntryPrice: plan.entryPrice,
       fees: plan.fees, slotIndex, slotSecond, positionId: position.id,
     });
-    this.log(`${side}: bought 10 paper shares at $${plan.entryPrice.toFixed(4)} plus $${plan.fees.toFixed(4)} fees (${slotSecond}s slot).`);
+    this.log(`${side}: bought ${plan.shares} paper shares at $${plan.entryPrice.toFixed(4)} plus $${plan.fees.toFixed(4)} fees (${slotSecond}s slot).`);
+  }
+
+  updateShareScale(record, market, schedule, side, slotSecond, now) {
+    const checkpoint = Number(schedule.nextSizeCheckpointSecond);
+    if (!Number.isFinite(checkpoint) || slotSecond < checkpoint) return;
+
+    if (slotSecond > checkpoint) {
+      const missedIntervals = Math.floor((slotSecond - checkpoint) / STRATEGY.sizeStepIntervalSeconds) + 1;
+      schedule.nextSizeCheckpointSecond = checkpoint + missedIntervals * STRATEGY.sizeStepIntervalSeconds;
+      this.dirty = true;
+      return;
+    }
+
+    if (!this.freshQuote(record, market, side, now)) return;
+
+    const ask = Number(record.quotes[side].bestAsk);
+    schedule.lastSizeCheckpointSecond = slotSecond;
+    schedule.lastSizeCheckpointAsk = ask;
+    schedule.lastSizeCheckpointQualified = ask > STRATEGY.sizeStepAskThreshold;
+    if (schedule.lastSizeCheckpointQualified) {
+      schedule.sizeMultiplier *= 2;
+      this.log(`${side} ask was $${ask.toFixed(3)} at the ${slotSecond}s size checkpoint; buy size doubled to ${STRATEGY.sharesPerEntry * schedule.sizeMultiplier} shares.`);
+    }
+    schedule.nextSizeCheckpointSecond = slotSecond + STRATEGY.sizeStepIntervalSeconds;
+    this.dirty = true;
   }
 
   consider(timeframe, now) {
@@ -366,6 +399,7 @@ class ClobDipStrategyBot extends CalibratedBot {
       });
       return;
     }
+    this.updateShareScale(record, market, schedule, selectedSide, slotSecond, now);
     for (const side of signalSides) {
       this.attemptEntry(record, market, schedule, side, slotIndex, now);
     }
@@ -452,6 +486,19 @@ class ClobDipStrategyBot extends CalibratedBot {
           : { UP: null, DOWN: null },
         selectedSide: hasOpeningLows && SIDES.includes(schedule.selectedSide) ? schedule.selectedSide : null,
         signalFinalized: hasOpeningLows && Boolean(schedule.signalFinalized),
+        sizeMultiplier: Number.isInteger(schedule.sizeMultiplier) && schedule.sizeMultiplier > 0
+          ? schedule.sizeMultiplier : 1,
+        nextSizeCheckpointSecond: Number.isFinite(Number(schedule.nextSizeCheckpointSecond))
+          ? Number(schedule.nextSizeCheckpointSecond)
+          : STRATEGY.signalWindowSeconds + STRATEGY.sizeStepIntervalSeconds,
+        lastSizeCheckpointSecond: schedule.lastSizeCheckpointSecond != null
+          && Number.isFinite(Number(schedule.lastSizeCheckpointSecond))
+          ? Number(schedule.lastSizeCheckpointSecond) : null,
+        lastSizeCheckpointAsk: schedule.lastSizeCheckpointAsk != null
+          && Number.isFinite(Number(schedule.lastSizeCheckpointAsk))
+          ? Number(schedule.lastSizeCheckpointAsk) : null,
+        lastSizeCheckpointQualified: typeof schedule.lastSizeCheckpointQualified === 'boolean'
+          ? schedule.lastSizeCheckpointQualified : null,
         attempts: schedule.attempts && typeof schedule.attempts === 'object' ? schedule.attempts : {},
       };
     }
@@ -508,6 +555,12 @@ class ClobDipStrategyBot extends CalibratedBot {
        selectedSide: schedule?.selectedSide || null,
        signalFinalized: Boolean(schedule?.signalFinalized),
        openingLows: schedule?.openingLows || { UP: null, DOWN: null },
+      nextEntryShares: STRATEGY.sharesPerEntry * (schedule?.sizeMultiplier || 1),
+      sizeMultiplier: schedule?.sizeMultiplier || 1,
+      nextSizeCheckpointSecond: schedule?.nextSizeCheckpointSecond ?? null,
+      lastSizeCheckpointSecond: schedule?.lastSizeCheckpointSecond ?? null,
+      lastSizeCheckpointAsk: schedule?.lastSizeCheckpointAsk ?? null,
+      lastSizeCheckpointQualified: schedule?.lastSizeCheckpointQualified ?? null,
       currentSlotIndex: record.lastSlotIndex ?? null,
       slotAttempts: schedule?.attempts || {},
       quotes: Object.fromEntries(SIDES.map((side) => {

@@ -412,7 +412,7 @@ async function main() {
   bot.start();
   const server = startServer(bot, process.env.PORT || 3000);
 
-  console.log('MODE: PAPER ONLY -- The CLOB-only strategy selects the side with the lower best ask observed in the first 20 seconds, then attempts 10 shares on that side every 10 seconds while its ask is at least $0.35 and below $0.90. No BTC price feed, wallet signing, or live orders are enabled.');
+  console.log('MODE: PAPER ONLY -- The CLOB-only strategy selects the side with the lower best ask observed in the first 20 seconds, then buys every 10 seconds while its ask is $0.35 to below $0.90. Starting with 10 shares, it doubles size at each 60-second trading checkpoint when the selected-side ask is above $0.60. No BTC price feed, wallet signing, or live orders are enabled.');
 
   let stopping = false;
   const shutdown = async () => {

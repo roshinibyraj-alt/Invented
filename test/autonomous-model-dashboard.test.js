@@ -67,6 +67,9 @@ test('mobile dashboard renders CLOB prices, persistent dip signals, buys and pap
       },
       selectedSide: 'UP',
       signalFinalized: true,
+      nextEntryShares: 20,
+      sizeMultiplier: 2,
+      nextSizeCheckpointSecond: 140,
       signals: {
         UP: { firstDipAt: 1800, firstDipAsk: 0.43, minimumAsk: 0.43 },
         DOWN: null,
@@ -81,6 +84,8 @@ test('mobile dashboard renders CLOB prices, persistent dip signals, buys and pap
   });
   assert.equal(elements.get('status').textContent, 'RUNNING');
   assert.equal(elements.get('balance').textContent, '$5,010.00');
+  assert.equal(elements.get('nextShares').textContent, '20 shares (2×)');
+  assert.equal(elements.get('sizeCheckpoint').textContent, '140s · ask >$0.60');
   assert.equal(elements.get('upAsk').textContent, '$0.500');
   assert.match(elements.get('upSignal').textContent, /Selected · lowest \$0\.430/);
   assert.equal(elements.get('upCount').textContent, '2 buys this window');
@@ -99,6 +104,9 @@ test('dashboard explains the CLOB-only opening dip rules and stays paper-only', 
   assert.match(html, /no fixed \$0\.48 signal threshold/i);
   assert.match(html, /every 10 seconds/i);
   assert.match(html, /at least \$0\.35 and below \$0\.90/i);
+  assert.match(html, /60-second checkpoints/i);
+  assert.match(html, /above \$0\.60/i);
+  assert.match(html, /id="nextShares"/);
   assert.match(html, /BTC spot feed/i);
   assert.match(html, /Not used/);
   assert.match(html, /PAPER ONLY/i);
