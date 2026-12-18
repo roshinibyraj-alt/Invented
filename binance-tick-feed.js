@@ -30,6 +30,7 @@ class BinanceTickFeed {
     this.candles = [];
     this.recentTrades = [];
     this.priceHistory = [];
+    this.tickListeners = new Set();
     this.socket = null;
     this.retryTimer = null;
     this.historyTimer = null;
@@ -64,6 +65,12 @@ class BinanceTickFeed {
     }
     this.socket = null;
     this.status = 'STOPPED';
+  }
+
+  onTick(listener) {
+    if (typeof listener !== 'function') return () => {};
+    this.tickListeners.add(listener);
+    return () => this.tickListeners.delete(listener);
   }
 
   async refreshHistory() {
@@ -240,6 +247,13 @@ class BinanceTickFeed {
       this.currentCandle.high = Math.max(this.currentCandle.high, price);
       this.currentCandle.low = Math.min(this.currentCandle.low, price);
       this.currentCandle.close = price;
+      for (const listener of this.tickListeners) {
+        try {
+          listener({ price, at: tickAt, quantity, aggressor: message.m === true ? 'SELL' : 'BUY' });
+        } catch (error) {
+          this.setError(error);
+        }
+      }
     } catch (error) {
       this.setError(error);
     }

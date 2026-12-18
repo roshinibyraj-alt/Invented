@@ -65,3 +65,24 @@ test('uses Binance one-minute kline open and cumulative volume when refreshing t
   }, { start, open: 99, high: 103, low: 98, close: 101, volume: 12 });
   feed.stop();
 });
+
+test('notifies listeners on every incoming Binance aggregate-trade tick', () => {
+  const feed = new BinanceTickFeed({
+    now: () => 1_800_000_080_000,
+    fetchImpl: null,
+    WebSocketImpl: null,
+  });
+  const received = [];
+  const unsubscribe = feed.onTick(tick => received.push(tick));
+  feed.handleMessage(JSON.stringify({ p: '101.25', q: '0.2', T: 1_800_000_079_000, m: false }));
+  assert.deepEqual(received, [{
+    price: 101.25,
+    at: 1_800_000_079_000,
+    quantity: 0.2,
+    aggressor: 'BUY',
+  }]);
+  unsubscribe();
+  feed.handleMessage(JSON.stringify({ p: '101.3', q: '0.1', T: 1_800_000_079_500, m: true }));
+  assert.equal(received.length, 1);
+  feed.stop();
+});

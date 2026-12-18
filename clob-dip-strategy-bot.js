@@ -16,25 +16,17 @@ const EPS = 1e-7;
 const MAX_SCHEDULES = 600;
 const STRATEGY = Object.freeze({
   id: 'invented-btc5m-btc-indicator-paper-v1',
-  version: 1,
+  version: 2,
   name: 'BTC 5m · weighted BTC direction indicator',
   mode: 'PAPER',
   liveTradingEnabled: false,
   timeframes: Object.freeze(['5m']),
   startingCapital: STARTING_CAPITAL,
-  entryDelaySeconds: 15,
-  firstEntrySecond: 20,
-  entryIntervalSeconds: 10,
-  sharesPerEntry: 10,
   maxEntriesPerWindow: 1,
-  minimumRemainingSeconds: 90,
-  confidenceThreshold: 70,
-  minimumModelProbability: 0.40,
-  maximumModelProbability: 0.55,
+  riskBudgetPercent: 0.01,
   modelUncertaintyHaircut: 0.05,
-  minimumNetEdge: 0.03,
-  openingRangeAtrMultiple: 0.75,
-  entryRule: 'After a 15-second stabilization period, check the approximate weighted BTC indicator every 10 seconds from window second 20 through the point where 90 seconds remain. Require a 70/100 directional score, modeled side probability from 40% to 55%, and at least 3¢ conservative edge after fees and a 5-point uncertainty haircut. Buy at most once per window for 10 shares.',
+  minimumNetEdge: 0,
+  entryRule: 'Re-evaluate on each fresh Binance trade tick and CLOB book refresh. Use the weighted indicator to choose a side, then enter once per window only when conservative modeled probability exceeds the executable ask plus the actual fee and a 5-point uncertainty haircut. Size from positive-edge visible depth and cap total order cost plus fees at 1% of available paper cash.',
   execution: 'Use Binance BTCUSDT public aggregate trades and one-minute klines as explicitly labeled spot proxies for indicator inputs. Use only fresh Polymarket CLOB asks for paper execution, visible depth, and actual market fees. Do not send live orders.',
   exitRule: 'Hold each paper position through official market resolution. No early take-profit or stop-loss.',
   warning: 'This is a documented-rule approximation, not an exact Pine Script port. The weighted technical score is not a measured win probability, and Binance BTCUSDT spot is not Polymarket Chainlink settlement data. Paper-only; no profitability is established.',
@@ -66,12 +58,14 @@ function buildBuyPlan(
   book,
   market,
   cash,
-  targetShares = STRATEGY.sharesPerEntry,
   conservativeProbability = null,
+  maxStakeUsd = cash,
 ) {
   const fees = feeSchedule(market);
   if (!book || !fees || !Number.isFinite(cash) || cash <= 0
-    || !Number.isFinite(conservativeProbability)) return null;
+    || !Number.isFinite(conservativeProbability)
+    || !Number.isFinite(maxStakeUsd) || maxStakeUsd <= 0) return null;
+  const spendingLimit = Math.min(cash, maxStakeUsd);
 
   let shares = 0;
   let cost = 0;
@@ -87,8 +81,13 @@ function buildBuyPlan(
     }
     const perShareFee = unitFee(price, fees);
     const expectedEdge = conservativeProbability - price - perShareFee;
-    if (expectedEdge < STRATEGY.minimumNetEdge) continue;
-    const quantity = Math.min(targetShares - shares, depth);
+    if (expectedEdge <= STRATEGY.minimumNetEdge) continue;
+    const roundingBuffer = fees.rate > 0 ? 0.00001 : 0;
+    const remainingBudget = spendingLimit - cost - totalFees - roundingBuffer;
+    const affordableShares = Math.floor(
+      (Math.max(0, remainingBudget) / (price + perShareFee)) * 1_000_000,
+    ) / 1_000_000;
+    const quantity = Math.floor(Math.min(affordableShares, depth) * 1_000_000) / 1_000_000;
     if (quantity <= EPS) continue;
     const fee = Number((quantity * perShareFee).toFixed(5));
     fills.push({ price, shares: quantity, fee, expectedEdge });
@@ -96,17 +95,16 @@ function buildBuyPlan(
     cost += quantity * price;
     totalFees += fee;
     minimumExpectedEdge = Math.min(minimumExpectedEdge, expectedEdge);
-    if (shares >= targetShares - EPS) break;
   }
 
-  if (shares < targetShares - EPS || cost + totalFees > cash + EPS) return null;
+  if (shares <= EPS || cost + totalFees > spendingLimit + EPS) return null;
   return {
-    shares: targetShares,
+    shares,
     cost: Number(cost.toFixed(6)),
     fees: Number(totalFees.toFixed(5)),
     totalCost: Number((cost + totalFees).toFixed(5)),
     fills,
-    entryPrice: cost / targetShares,
+    entryPrice: cost / shares,
     feeRate: fees.rate,
     feeExponent: fees.exponent,
     conservativeProbability,
@@ -131,6 +129,9 @@ class ClobDipStrategyBot extends CalibratedBot {
     this.historyResetRequestId = null;
     this.records['5m'].decision = null;
     this.records['5m'].entryDepths = {};
+    this.removeTickListener = this.indicator.feed?.onTick?.(() => {
+      if (this.running && this.records['5m']?.market) this.consider('5m', this.now());
+    }) || null;
   }
 
   start() {
@@ -144,6 +145,8 @@ class ClobDipStrategyBot extends CalibratedBot {
   stop() {
     super.stop();
     this.indicator.stop();
+    this.removeTickListener?.();
+    this.removeTickListener = null;
   }
 
   scheduleFor(market) {
@@ -157,7 +160,6 @@ class ClobDipStrategyBot extends CalibratedBot {
         indicator: null,
         probabilitySamples: [],
         entryUsed: false,
-        lastEvaluatedSlotIndex: null,
         attempts: {},
       };
       const keys = Object.keys(this.windowSchedules).sort((a, b) => Number(b) - Number(a));
@@ -216,25 +218,27 @@ class ClobDipStrategyBot extends CalibratedBot {
     schedule.indicator = indicator;
     if (Number.isFinite(Number(indicator?.upProbability))) {
       const previous = schedule.probabilitySamples.at(-1);
-      if (!previous || now - Number(previous.at) >= 1_000) {
+      let samplesChanged = false;
+      if (!previous || now - Number(previous.at) >= 5_000) {
         schedule.probabilitySamples.push({ at: now, upProbability: Number(indicator.upProbability) });
+        samplesChanged = true;
       }
-      schedule.probabilitySamples = schedule.probabilitySamples
+      const retained = schedule.probabilitySamples
         .filter(sample => now - Number(sample.at) <= 30_000)
         .slice(-20);
+      if (retained.length !== schedule.probabilitySamples.length) samplesChanged = true;
+      schedule.probabilitySamples = retained;
+      if (samplesChanged) this.dirty = true;
     }
     return indicator;
   }
 
-  attemptEntry(record, market, schedule, signal, slotIndex, now) {
+  attemptEntry(record, market, schedule, signal, now) {
     const side = signal.side;
-    const slotSecond = STRATEGY.firstEntrySecond + slotIndex * STRATEGY.entryIntervalSeconds;
-    const slotKey = `t${slotSecond}`;
-    if (schedule.attempts[slotKey]) return;
 
     if (!this.freshQuote(record, market, side, now)) {
-      this.recordDecision(record, 'WAIT', `Waiting for a fresh ${side} CLOB ask for the ${slotSecond}s check.`, {
-        side, slotIndex, slotSecond, indicator: signal,
+      this.recordDecision(record, 'WAIT', `Waiting for a fresh ${side} CLOB ask before sizing this entry.`, {
+        side, indicator: signal,
       });
       return;
     }
@@ -244,6 +248,7 @@ class ClobDipStrategyBot extends CalibratedBot {
     const account = this.accounts['5m'];
     const availableBook = this.entryBook(record, market, side);
     const conservativeProbability = Math.max(0, Number(signal.sideProbability) - STRATEGY.modelUncertaintyHaircut);
+    const riskBudget = Math.min(account.cash, Math.max(0, account.cash * STRATEGY.riskBudgetPercent));
     const fees = feeSchedule(market);
     const bestAskFee = fees && ask > 0 ? unitFee(ask, fees) : null;
     const bestAskEdge = bestAskFee == null ? null : conservativeProbability - ask - bestAskFee;
@@ -253,31 +258,35 @@ class ClobDipStrategyBot extends CalibratedBot {
 
     if (!fees) {
       const reason = 'The current Polymarket fee schedule is unavailable; skipped this signal.';
-      schedule.attempts[slotKey] = { status: 'SKIPPED', at: now, side, ask, reason };
-      this.dirty = true;
-      this.recordDecision(record, 'SKIPPED', reason, { side, ask, slotIndex, slotSecond, indicator: signal });
+      schedule.attempts.last = { status: 'WAITING_FOR_FEES', at: now, side, ask, reason };
+      this.recordDecision(record, 'WAIT', reason, { side, ask, indicator: signal, riskBudget });
       return;
     }
-    if (!(ask > 0) || bestAskEdge < STRATEGY.minimumNetEdge) {
-      const reason = `Skipped ${side}: its best ask leaves only ${((bestAskEdge || 0) * 100).toFixed(1)}¢ conservative edge after the uncertainty haircut and fees; require at least 3¢.`;
-      schedule.attempts[slotKey] = { status: 'SKIPPED', at: now, side, ask, expectedEdge: bestAskEdge, reason };
-      this.dirty = true;
-      this.recordDecision(record, 'SKIPPED', reason, { side, ask, slotIndex, slotSecond, indicator: signal });
+    if (!(ask > 0) || !(bestAskEdge > 0)) {
+      const reason = `Waiting: ${side} has no positive conservative edge after fees and the 5-point uncertainty haircut.`;
+      schedule.attempts.last = { status: 'NO_EDGE', at: now, side, ask, expectedEdge: bestAskEdge, reason };
+      this.recordDecision(record, 'WAITING_FOR_EDGE', reason, {
+        side, ask, expectedEdge: bestAskEdge, indicator: signal, riskBudget,
+      });
       return;
     }
 
-    const targetShares = STRATEGY.sharesPerEntry;
-    const plan = buildBuyPlan(availableBook, market, account.cash, targetShares, conservativeProbability);
+    const plan = buildBuyPlan(
+      availableBook, market, account.cash, conservativeProbability, riskBudget,
+    );
     if (!plan) {
-      const reason = `Could not fill all ${targetShares} ${side} shares from visible asks with at least 3¢ conservative edge within available paper cash; skipped this check.`;
-      schedule.attempts[slotKey] = { status: 'SKIPPED', at: now, side, ask, expectedEdge: bestAskEdge, reason };
-      this.dirty = true;
-      this.recordDecision(record, 'SKIPPED', reason, { side, ask, slotIndex, slotSecond, indicator: signal });
+      const reason = `Waiting for visible ${side} ask depth with positive conservative edge within the $${riskBudget.toFixed(2)} total-cost cap.`;
+      schedule.attempts.last = { status: 'WAITING_FOR_DEPTH', at: now, side, ask, expectedEdge: bestAskEdge, reason };
+      this.recordDecision(record, 'WAITING_FOR_DEPTH', reason, {
+        side, ask, riskBudget, expectedEdge: bestAskEdge, indicator: signal,
+      });
       return;
     }
 
+    signal.bestAskEdge = bestAskEdge;
+    signal.expectedEdge = plan.expectedEdge;
     const position = {
-      id: `btc-indicator-${market.start}-${slotIndex}-${side}-${++this.tradeSequence}`,
+      id: `btc-indicator-${market.start}-${Math.floor((now - Number(market.start)) / 1000)}-${side}-${++this.tradeSequence}`,
       strategyId: STRATEGY.id,
       timeframe: '5m',
       marketId: market.id,
@@ -313,9 +322,11 @@ class ClobDipStrategyBot extends CalibratedBot {
       expectedEdge: plan.expectedEdge,
       signalConfidence: signal.confidence,
       signalReason: signal.reason,
-      entryReason: 'Documented-rule BTC directional approximation; one flat-size CLOB paper entry for this window.',
-      slotIndex,
-      slotSecond,
+      stakePercent: STRATEGY.riskBudgetPercent,
+      riskBudget,
+      entryReason: 'Tick-driven BTC directional approximation; one fee- and uncertainty-adjusted CLOB paper entry capped at 1% of available cash.',
+      slotIndex: null,
+      slotSecond: Math.floor((now - Number(market.start)) / 1000),
     };
     account.cash -= plan.totalCost;
     account.positions.unshift(position);
@@ -326,7 +337,7 @@ class ClobDipStrategyBot extends CalibratedBot {
     }
 
     const reason = `Bought ${plan.shares} ${side} shares at a $${plan.entryPrice.toFixed(3)} average ask; indicator score ${signal.confidence.toFixed(1)}/100 and modeled side probability ${(signal.sideProbability * 100).toFixed(1)}%.`;
-    schedule.attempts[slotKey] = {
+    schedule.attempts.last = {
       status: 'TRADED',
       at: now,
       side,
@@ -335,6 +346,7 @@ class ClobDipStrategyBot extends CalibratedBot {
       averageEntryPrice: plan.entryPrice,
       fees: plan.fees,
       expectedEdge: plan.expectedEdge,
+      riskBudget,
       positionId: position.id,
       reason,
     };
@@ -346,9 +358,10 @@ class ClobDipStrategyBot extends CalibratedBot {
     this.recordDecision(record, 'TRADED', reason, {
       side, ask, shares: plan.shares, averageEntryPrice: plan.entryPrice,
       fees: plan.fees, expectedEdge: plan.expectedEdge,
-      slotIndex, slotSecond, positionId: position.id, indicator: signal,
+      riskBudget, slotIndex: null, slotSecond: position.slotSecond,
+      positionId: position.id, indicator: signal,
     });
-    this.log(`${side}: bought ${plan.shares} paper shares at $${plan.entryPrice.toFixed(4)} plus $${plan.fees.toFixed(4)} fees; conservative modeled edge ${(plan.expectedEdge * 100).toFixed(1)}¢ (${slotSecond}s slot).`);
+    this.log(`${side}: bought ${plan.shares.toFixed(4)} paper shares at $${plan.entryPrice.toFixed(4)} plus $${plan.fees.toFixed(4)} fees; risk cap $${riskBudget.toFixed(2)}; conservative edge ${(plan.expectedEdge * 100).toFixed(1)}¢.`);
   }
 
   consider(timeframe, now) {
@@ -365,25 +378,7 @@ class ClobDipStrategyBot extends CalibratedBot {
     }
 
     const schedule = this.scheduleFor(market);
-    const elapsed = (now - Number(market.start)) / 1000;
     const indicator = this.captureIndicator(schedule, market, now);
-    if (elapsed < STRATEGY.firstEntrySecond) {
-      this.recordDecision(record, 'MONITORING',
-        `Waiting until second ${STRATEGY.firstEntrySecond} for the first 10-second indicator entry check.`,
-        { indicator, secondsUntilEntryChecks: STRATEGY.firstEntrySecond - elapsed });
-      return;
-    }
-
-    const lastEntrySecond = STRATEGY.firstEntrySecond
-      + Math.floor((300 - STRATEGY.minimumRemainingSeconds - STRATEGY.firstEntrySecond)
-        / STRATEGY.entryIntervalSeconds) * STRATEGY.entryIntervalSeconds;
-    if (elapsed > lastEntrySecond
-      || Number(market.end) - now < STRATEGY.minimumRemainingSeconds * 1000) {
-      this.recordDecision(record, 'TIME_CUTOFF',
-        `No new entry is allowed with fewer than ${STRATEGY.minimumRemainingSeconds} seconds remaining.`,
-        { indicator });
-      return;
-    }
 
     const hasWindowTrade = [...this.accounts['5m'].positions, ...this.accounts['5m'].history]
       .some(trade => Number(trade.windowStart) === Number(market.start));
@@ -393,34 +388,16 @@ class ClobDipStrategyBot extends CalibratedBot {
       return;
     }
 
-    const slotIndex = Math.floor((elapsed - STRATEGY.firstEntrySecond) / STRATEGY.entryIntervalSeconds);
-    const slotSecond = STRATEGY.firstEntrySecond + slotIndex * STRATEGY.entryIntervalSeconds;
-    const slotKey = `t${slotSecond}`;
-    if (schedule.lastEvaluatedSlotIndex === slotIndex) {
-      this.recordDecision(record, 'WAIT', `Waiting for the next scheduled ${STRATEGY.entryIntervalSeconds}-second indicator check.`, {
-        indicator, slotIndex, slotSecond,
-      });
-      return;
-    }
-    schedule.lastEvaluatedSlotIndex = slotIndex;
-    this.dirty = true;
-    if (schedule.attempts[slotKey]) {
-      const attempt = schedule.attempts[slotKey];
-      this.recordDecision(record, attempt.status, attempt.reason || indicator.reason, {
-        indicator, slotIndex, slotSecond, side: attempt.side,
-      });
-      return;
-    }
     if (indicator.status !== 'SIGNAL' || !SIDES.includes(indicator.side)) {
       const action = indicator.status === 'NO_SIGNAL' ? 'NO_SIGNAL' : 'WAIT';
       this.recordDecision(record, action, indicator.reason || 'Waiting for an eligible BTC indicator signal.', {
-        indicator, slotIndex, slotSecond,
+        indicator,
       });
       return;
     }
 
     schedule.signals = { UP: null, DOWN: null, [indicator.side]: { ...indicator } };
-    this.attemptEntry(record, market, schedule, indicator, slotIndex, now);
+    this.attemptEntry(record, market, schedule, indicator, now);
   }
 
   resetPaperHistory(savedLedger, archiveFile, requestId = RESET_REQUEST_ID) {
@@ -450,7 +427,7 @@ class ClobDipStrategyBot extends CalibratedBot {
     const account = saved?.accounts?.['5m'];
     if (saved?.strategyId !== STRATEGY.id
       || saved?.historyResetRequestId !== RESET_REQUEST_ID
-      || Number(saved?.strategyVersion) !== STRATEGY.version
+      || ![1, STRATEGY.version].includes(Number(saved?.strategyVersion))
       || !account || Number(account.initialCapital) !== STARTING_CAPITAL
       || !Number.isFinite(Number(account.cash)) || Number(account.cash) < -EPS
       || !Array.isArray(account.positions) || !Array.isArray(account.history)
@@ -482,9 +459,7 @@ class ClobDipStrategyBot extends CalibratedBot {
         indicator: schedule.indicator || null,
         probabilitySamples: Array.isArray(schedule.probabilitySamples) ? schedule.probabilitySamples.slice(-20) : [],
         entryUsed: Boolean(schedule.entryUsed),
-        lastEvaluatedSlotIndex: Number.isInteger(schedule.lastEvaluatedSlotIndex)
-          ? schedule.lastEvaluatedSlotIndex : null,
-        attempts: schedule.attempts && typeof schedule.attempts === 'object' ? schedule.attempts : {},
+        attempts: {},
       };
     }
     this.records['5m'].entryDepths = {};
@@ -559,6 +534,18 @@ class ClobDipStrategyBot extends CalibratedBot {
     const market = record.market;
     const schedule = market ? this.windowSchedules[String(market.start)] || null : null;
     const account = this.accounts['5m'];
+    const nextStakeUsd = schedule?.entryUsed
+      ? null
+      : Math.min(account.cash, Math.max(0, account.cash * STRATEGY.riskBudgetPercent));
+    const nextSide = schedule?.indicator?.side || schedule?.indicator?.candidateSide;
+    const nextQuote = nextSide && market && this.freshQuote(record, market, nextSide, now)
+      ? record.quotes[nextSide] : null;
+    const nextFees = market ? feeSchedule(market) : null;
+    const nextAsk = Number(nextQuote?.bestAsk);
+    const nextUnitFee = nextFees && nextAsk > 0 ? unitFee(nextAsk, nextFees) : null;
+    const estimatedSharesAtBestAsk = nextStakeUsd != null && nextUnitFee != null
+      ? Math.floor((nextStakeUsd / (nextAsk + nextUnitFee)) * 1_000_000) / 1_000_000
+      : null;
     const currentWindow = market ? {
       title: market.title,
       marketId: market.id,
@@ -571,24 +558,17 @@ class ClobDipStrategyBot extends CalibratedBot {
       phase: record.status,
       status: record.status,
       decision: record.decision || null,
-       entryDelaySeconds: STRATEGY.entryDelaySeconds,
-       firstEntrySecond: STRATEGY.firstEntrySecond,
-       entryIntervalSeconds: STRATEGY.entryIntervalSeconds,
-       maximumEntriesPerWindow: STRATEGY.maxEntriesPerWindow,
+      evaluationMode: 'Every fresh Binance trade tick and CLOB book refresh',
+      maximumEntriesPerWindow: STRATEGY.maxEntriesPerWindow,
       signalSides: SIDES.filter((side) => schedule?.signals?.[side]),
       signals: schedule?.signals || { UP: null, DOWN: null },
-       selectedSide: schedule?.selectedSide || null,
-       signalFinalized: Boolean(schedule?.signalFinalized),
-       indicator: schedule?.indicator || null,
-       openingLows: { UP: null, DOWN: null },
-       nextEntryShares: schedule?.entryUsed ? null : STRATEGY.sharesPerEntry,
-       sizeMultiplier: 1,
-       nextSizeCheckpointSecond: null,
-       lastSizeCheckpointSecond: null,
-       lastSizeCheckpointAsk: null,
-       lastSizeCheckpointQualified: null,
-      currentSlotIndex: record.lastSlotIndex ?? null,
-      slotAttempts: schedule?.attempts || {},
+      selectedSide: schedule?.selectedSide || null,
+      signalFinalized: Boolean(schedule?.signalFinalized),
+      indicator: schedule?.indicator || null,
+      nextEntryShares: estimatedSharesAtBestAsk,
+      nextStakeUsd,
+      riskBudgetPercent: STRATEGY.riskBudgetPercent,
+      entryAttempts: schedule?.attempts || {},
       quotes: Object.fromEntries(SIDES.map((side) => {
         const current = record.quotes[side];
         const fresh = this.freshQuote(record, market, side, now);
@@ -611,7 +591,7 @@ class ClobDipStrategyBot extends CalibratedBot {
           ask: trade.entryPrice,
           openedAt: trade.openedAt,
           status: trade.status,
-          slotSecond: trade.slotSecond,
+          entrySecond: trade.slotSecond,
         })),
     } : null;
     return {

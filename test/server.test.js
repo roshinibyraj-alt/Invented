@@ -83,12 +83,9 @@ test('compact dashboard state keeps chart extrema and avoids returning the full 
     strategy: {
       id: 'buzzer', warning: 'Paper only', schedule: 'Every day',
       entryRule: '100 or 200 by candle color', maxBuysPerWindow: 4,
-       entryDelaySeconds: 15, firstEntrySecond: 20,
-      entryIntervalSeconds: 10,
-       sharesPerEntry: 10, maxEntriesPerWindow: 1, minimumRemainingSeconds: 90,
-       confidenceThreshold: 70, minimumModelProbability: 0.4,
-       maximumModelProbability: 0.55, modelUncertaintyHaircut: 0.05,
-       minimumNetEdge: 0.03, openingRangeAtrMultiple: 0.75,
+      maxEntriesPerWindow: 1, riskBudgetPercent: 0.01,
+      modelUncertaintyHaircut: 0.05,
+      minimumNetEdge: 0, evaluationMode: 'Every fresh Binance trade tick and CLOB book refresh',
       maxSharesPerWindow: 800, privateDetail: 'not for dashboard',
     },
     accounts: { '5m': {
@@ -111,10 +108,11 @@ test('compact dashboard state keeps chart extrema and avoids returning the full 
       smallShareSide: 'DOWN',
       directionReason: 'The previous 5m candle sets the size.',
       entries: [{ positionId: 'p1', side: 'UP', shares: 200, ask: 0.55, openedAt: 1900, stage: 'minute-1', reason: 'red close' }],
-       entryDelaySeconds: 15,
-       firstEntrySecond: 20,
-       entryIntervalSeconds: 10,
+        evaluationMode: 'Every fresh Binance trade tick and CLOB book refresh',
        maximumEntriesPerWindow: 1,
+        nextStakeUsd: 50,
+        nextEntryShares: 100,
+        riskBudgetPercent: 0.01,
       signalSides: ['UP'],
        signals: { UP: { at: 1900, confidence: 82 }, DOWN: null },
        openingLows: {
@@ -185,9 +183,10 @@ test('compact dashboard state keeps chart extrema and avoids returning the full 
   assert.equal(result.currentWindow.buzzer.trigger.side, 'UP');
   assert.equal(result.currentWindow.largeShareSide, 'UP');
   assert.equal(result.currentWindow.entries[0].shares, 200);
-   assert.equal(result.currentWindow.entryDelaySeconds, 15);
-   assert.equal(result.currentWindow.firstEntrySecond, 20);
   assert.equal(result.currentWindow.strategyActiveForWindow, true);
+    assert.equal(result.currentWindow.nextStakeUsd, 50);
+    assert.equal(result.currentWindow.nextEntryShares, 100);
+    assert.equal(result.currentWindow.riskBudgetPercent, 0.01);
   assert.deepEqual(result.currentWindow.signalSides, ['UP']);
    assert.equal(result.currentWindow.signals.UP.confidence, 82);
    assert.equal(result.currentWindow.indicator.sideProbability, 0.52);
@@ -196,10 +195,10 @@ test('compact dashboard state keeps chart extrema and avoids returning the full 
   assert.equal(result.currentWindow.signalFinalized, true);
   assert.equal(result.currentWindow.buysBySide.UP, 2);
   assert.equal(result.strategy.entryRule, '100 or 200 by candle color');
-   assert.equal(result.strategy.confidenceThreshold, 70);
    assert.equal(result.strategy.maxEntriesPerWindow, 1);
-   assert.equal(result.strategy.minimumNetEdge, 0.03);
-  assert.equal(result.strategy.sharesPerEntry, 10);
+    assert.equal(result.strategy.minimumNetEdge, 0);
+    assert.equal(result.strategy.riskBudgetPercent, 0.01);
+    assert.equal(result.strategy.modelUncertaintyHaircut, 0.05);
    assert.equal(result.feed.source, 'Polymarket CLOB + Binance');
    assert.equal(result.feed.btcPriceFeed, 'BINANCE_SPOT_PROXY');
    assert.equal(result.feed.indicator.latestPrice, 100000);
@@ -319,7 +318,8 @@ test('root and paired routes serve the BTC indicator paper dashboard', async t =
   assert.match(html, /id="downAsk"/);
   assert.match(html, /weighted BTC score/i);
   assert.match(html, /id="tradeCount"/);
-  assert.match(html, /every 10 seconds/i);
+  assert.match(html, /each Binance trade tick/i);
+  assert.match(html, /capped at 1% of available paper cash/i);
   assert.match(html, /Binance proxy · not Chainlink/i);
   assert.match(html, /PAPER ONLY/i);
   assert.match(html, /color-scheme:\s*dark/i);

@@ -80,32 +80,14 @@ function evaluateDirectionalIndicator({
   minuteCandles,
   now,
   previousProbabilities = [],
-  settings = {},
 }) {
   const blocked = (status, reason, extras = {}) => ({ status, reason, at: now, ...extras });
-  const entryDelaySeconds = settings.entryDelaySeconds ?? 15;
-  const minimumRemainingSeconds = settings.minimumRemainingSeconds ?? 90;
-  const confidenceThreshold = settings.confidenceThreshold ?? 70;
-  const minimumProbability = settings.minimumProbability ?? 0.40;
-  const maximumProbability = settings.maximumProbability ?? 0.55;
-  const openingRangeAtrMultiple = settings.openingRangeAtrMultiple ?? 0.75;
 
   const start = Number(market?.start);
   const end = Number(market?.end);
-  const elapsedSeconds = (now - start) / 1000;
   const remainingSeconds = (end - now) / 1000;
   if (!Number.isFinite(start) || !Number.isFinite(end) || end <= now) {
     return blocked('WAITING', 'Waiting for the active BTC five-minute market.');
-  }
-  if (elapsedSeconds < entryDelaySeconds) {
-    return blocked('OPEN_WAIT', `Waiting for the ${entryDelaySeconds}-second opening stabilization period.`, {
-      secondsUntilEntry: Math.ceil(entryDelaySeconds - elapsedSeconds),
-    });
-  }
-  if (remainingSeconds < minimumRemainingSeconds) {
-    return blocked('TIME_CUTOFF', `Entry window closed with fewer than ${minimumRemainingSeconds} seconds remaining.`, {
-      secondsRemaining: Math.max(0, remainingSeconds),
-    });
   }
 
   const tickAt = Number(feed?.tickAt);
@@ -173,31 +155,6 @@ function evaluateDirectionalIndicator({
   }
 
   const priceHistory = Array.isArray(feed.priceHistory) ? feed.priceHistory : [];
-  const openingTicks = priceHistory.filter(point => Number(point.at) >= start
-    && Number(point.at) <= start + entryDelaySeconds * 1000
-    && Number(point.at) <= now
-    && Number(point.price) > 0);
-  if (openingTicks.length < 2) {
-    return blocked('WAITING_FOR_OPENING_RANGE', 'Waiting for enough Binance ticks to check opening volatility.', {
-      spot,
-      tickAgeMs,
-      atrUsd: atr,
-      priceSource: 'BINANCE_BTCUSDT_SPOT_PROXY',
-    });
-  }
-  const openingHigh = Math.max(...openingTicks.map(point => Number(point.price)));
-  const openingLow = Math.min(...openingTicks.map(point => Number(point.price)));
-  const openingRangeUsd = openingHigh - openingLow;
-  if (openingRangeUsd > atr * openingRangeAtrMultiple) {
-    return blocked('OPENING_VOLATILITY_WAIT', 'Opening BTC movement exceeded the ATR volatility guard; no entry this window.', {
-      spot,
-      tickAgeMs,
-      atrUsd: atr,
-      openingRangeUsd,
-      openingRangeLimitUsd: atr * openingRangeAtrMultiple,
-      priceSource: 'BINANCE_BTCUSDT_SPOT_PROXY',
-    });
-  }
 
   const probabilityStd = Math.sqrt(
     volatilityPerMinute ** 2 * Math.max(remainingSeconds, 1) / 60
@@ -220,7 +177,6 @@ function evaluateDirectionalIndicator({
         spot,
         tickAgeMs,
         atrUsd: atr,
-        openingRangeUsd,
         upProbability,
         downProbability: 1 - upProbability,
         priceSource: 'BINANCE_BTCUSDT_SPOT_PROXY',
@@ -264,13 +220,8 @@ function evaluateDirectionalIndicator({
   const confidence = side === 'UP' ? upScore : downScore;
   const sideProbability = side === 'UP' ? upProbability : 1 - upProbability;
   const scoreGap = Math.abs(upScore - downScore);
-  let status = 'NO_SIGNAL';
-  let reason = `No directional confirmation: best score ${confidence.toFixed(1)} is below ${settings.confidenceThreshold ?? 70} or the model probability is outside its entry band.`;
-  if (confidence >= confidenceThreshold && scoreGap >= 8
-    && sideProbability >= minimumProbability && sideProbability <= maximumProbability) {
-    status = 'SIGNAL';
-    reason = `${side} signal: weighted technical score ${confidence.toFixed(1)}/100; modeled side probability ${(sideProbability * 100).toFixed(1)}%.`;
-  }
+  const status = 'SIGNAL';
+  const reason = `${side} candidate from the higher weighted technical score (${confidence.toFixed(1)} vs ${Math.min(upScore, downScore).toFixed(1)}); modeled side probability ${(sideProbability * 100).toFixed(1)}%.`;
 
   const componentDetails = Object.fromEntries(
     Object.entries(upSupports).map(([key, value]) => [key, {
@@ -301,8 +252,6 @@ function evaluateDirectionalIndicator({
     tickAgeMs,
     atrUsd: Number(atr.toFixed(4)),
     volatilityPerMinuteUsd: Number(volatilityPerMinute.toFixed(4)),
-    openingRangeUsd: Number(openingRangeUsd.toFixed(4)),
-    openingRangeLimitUsd: Number((atr * openingRangeAtrMultiple).toFixed(4)),
     ema9,
     ema21,
     rsi: Number(rsi.toFixed(2)),
@@ -400,7 +349,7 @@ class ClobBtcDirectionalIndicator {
     }
   }
 
-  evaluate(market, now = this.now(), previousProbabilities = [], settings = {}) {
+  evaluate(market, now = this.now(), previousProbabilities = []) {
     if (this.historyUpdatedAt == null || now - this.historyUpdatedAt > 120_000) {
       return {
         status: 'WAITING_FOR_HISTORY',
@@ -415,7 +364,6 @@ class ClobBtcDirectionalIndicator {
       minuteCandles: this.minuteCandles,
       now,
       previousProbabilities,
-      settings,
     });
   }
 

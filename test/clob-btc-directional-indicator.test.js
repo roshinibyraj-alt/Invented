@@ -30,27 +30,27 @@ function candleHistory(now = NOW) {
   });
 }
 
-function feedFixture({ price = SPOT, status = 'CONNECTED', tickAge = 0 } = {}) {
+function feedFixture({ now = NOW, price = SPOT, status = 'CONNECTED', tickAge = 0 } = {}) {
   const history = [
-    { at: START, price: SPOT - 0.3 },
-    { at: START + 5_000, price: SPOT - 0.2 },
-    { at: START + 10_000, price: SPOT - 0.1 },
-    { at: START + 15_000, price: SPOT },
-    { at: NOW, price },
+    { at: now - 20_000, price: SPOT - 0.3 },
+    { at: now - 15_000, price: SPOT - 0.2 },
+    { at: now - 10_000, price: SPOT - 0.1 },
+    { at: now - 5_000, price: SPOT },
+    { at: now, price },
   ];
   return {
     status,
     price,
-    tickAt: NOW - tickAge,
+    tickAt: now - tickAge,
     currentCandle: { start: START, open: SPOT, openSource: 'BINANCE_KLINE' },
     currentMinuteCandle: {
-      start: Math.floor(NOW / 60_000) * 60_000,
+      start: Math.floor(now / 60_000) * 60_000,
       open: SPOT - 0.3,
       high: SPOT,
       low: SPOT - 0.3,
       close: price,
       volume: 2,
-      updatedAt: NOW - tickAge,
+      updatedAt: now - tickAge,
     },
     priceHistory: history,
     tradeFlow: () => ({ imbalance: 0.9, tradeCount: 20 }),
@@ -58,12 +58,13 @@ function feedFixture({ price = SPOT, status = 'CONNECTED', tickAge = 0 } = {}) {
 }
 
 function evaluate(overrides = {}) {
+  const now = overrides.now ?? NOW;
   return evaluateDirectionalIndicator({
-    market: { start: START, end: START + 300_000 },
-    feed: feedFixture(),
-    minuteCandles: candleHistory(),
-    now: NOW,
-    previousProbabilities: [{ at: NOW - 10_000, upProbability: 0.45 }],
+    market: overrides.market || { start: START, end: START + 300_000 },
+    feed: overrides.feed || feedFixture({ now }),
+    minuteCandles: overrides.minuteCandles || candleHistory(now),
+    now,
+    previousProbabilities: overrides.previousProbabilities || [{ at: now - 10_000, upProbability: 0.45 }],
     ...overrides,
   });
 }
@@ -88,28 +89,66 @@ test('technical helper calculations return finite EMA, RSI, and ATR values', () 
   assert.ok(averageTrueRange(candles, 14) > 0);
 });
 
-test('a strong weighted UP setup produces a signal but labels probability as a model estimate', () => {
+test('a strong weighted UP setup produces a signal and labels probability as an estimate', () => {
   const result = evaluate();
   assert.equal(result.status, 'SIGNAL');
   assert.equal(result.side, 'UP');
   assert.ok(result.confidence >= 70);
-  assert.ok(result.sideProbability >= 0.4 && result.sideProbability <= 0.55);
+  assert.ok(result.sideProbability > 0);
   assert.equal(result.priceSource, 'BINANCE_BTCUSDT_SPOT_PROXY');
   assert.match(result.warning, /not a measured win probability/i);
   assert.ok(result.components.volumePressure.upSupport > 0.9);
 });
 
-test('opening delay, stale ticks, missing window open, and late windows block signals', () => {
-  assert.equal(evaluate({ now: START + 10_000 }).status, 'OPEN_WAIT');
+test('the highest weighted score still selects a side without an arbitrary score cutoff', () => {
+  const now = START + 60_000;
+  const flatPrice = 100_000;
+  const feed = feedFixture({ now, price: flatPrice });
+  feed.currentCandle.open = flatPrice;
+  feed.currentMinuteCandle = {
+    start: Math.floor(now / 60_000) * 60_000,
+    open: flatPrice,
+    high: flatPrice,
+    low: flatPrice,
+    close: flatPrice,
+    volume: 0,
+    updatedAt: now,
+  };
+  feed.tradeFlow = () => ({ imbalance: 0, tradeCount: 0 });
+  const flatCandles = candleHistory(now).map(candle => ({
+    ...candle,
+    open: flatPrice,
+    high: flatPrice + 1,
+    low: flatPrice - 1,
+    close: flatPrice,
+  }));
+  const result = evaluate({
+    now,
+    feed,
+    minuteCandles: flatCandles,
+    previousProbabilities: [{ at: now - 10_000, upProbability: 0.5 }],
+  });
+  assert.equal(result.status, 'SIGNAL');
+  assert.ok(result.confidence < 70);
+  assert.ok(['UP', 'DOWN'].includes(result.side));
+});
+
+test('fresh data can produce signals early and late in a market window', () => {
+  const early = START + 1_000;
+  const late = START + 270_000;
+  assert.notEqual(evaluate({ now: early }).status, 'OPEN_WAIT');
+  assert.notEqual(evaluate({ now: late }).status, 'TIME_CUTOFF');
+});
+
+test('stale ticks and a missing matching window open block signals', () => {
   assert.equal(evaluate({ feed: feedFixture({ tickAge: 4_000 }) }).status, 'WAITING_FOR_BTC');
   assert.equal(evaluate({
     market: { start: START, end: START + 300_000 },
     feed: { ...feedFixture(), currentCandle: { start: START - 300_000, open: SPOT } },
   }).status, 'WAITING_FOR_WINDOW_OPEN');
-  assert.equal(evaluate({ now: START + 220_000 }).status, 'TIME_CUTOFF');
 });
 
-test('excessive first-15-second movement triggers the ATR opening guard', () => {
+test('the approximate signal is not blocked by a fixed opening-range ATR gate', () => {
   const feed = feedFixture();
   feed.priceHistory = [
     { at: START, price: SPOT - 100 },
@@ -119,7 +158,19 @@ test('excessive first-15-second movement triggers the ATR opening guard', () => 
     { at: NOW, price: SPOT },
   ];
   const result = evaluate({ feed });
-  assert.equal(result.status, 'OPENING_VOLATILITY_WAIT');
-  assert.ok(result.openingRangeUsd > result.openingRangeLimitUsd);
+  assert.notEqual(result.status, 'OPENING_VOLATILITY_WAIT');
+});
+
+test('a modeled probability above 55% remains eligible for value evaluation', () => {
+  const now = START + 60_000;
+  const feed = feedFixture({ now, price: SPOT + 10 });
+  const result = evaluate({
+    now,
+    feed,
+    minuteCandles: candleHistory(now),
+    previousProbabilities: [{ at: now - 10_000, upProbability: 0.5 }],
+  });
+  assert.ok(result.sideProbability > 0.55, `expected >55%, received ${result.sideProbability}`);
+  assert.equal(result.status, 'SIGNAL');
 });
 

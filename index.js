@@ -421,7 +421,7 @@ async function main() {
   bot.start();
   const server = startServer(bot, process.env.PORT || 3000);
 
-  console.log('MODE: PAPER ONLY -- The approximate BTC directional indicator uses public Binance BTCUSDT spot/volume inputs; the weighted score must reach 70, modeled side probability must be 40%-55%, and the CLOB ask must leave at least 3¢ conservative edge after fees and a 5-point uncertainty haircut. It buys at most 10 shares once per window, only through the CLOB paper-fill simulator, and holds to resolution. Binance is a spot proxy, not Chainlink; no live orders are enabled.');
+  console.log('MODE: PAPER ONLY -- The approximate BTC directional indicator uses public Binance BTCUSDT spot/volume inputs; it re-evaluates on each Binance trade tick and fresh CLOB book refresh. It enters once per window only with positive conservative edge after actual fees and a 5-point uncertainty haircut, capped at 1% of available paper cash. Positions hold to resolution. Binance is a spot proxy, not Chainlink; no live orders are enabled.');
 
   let stopping = false;
   const shutdown = async () => {

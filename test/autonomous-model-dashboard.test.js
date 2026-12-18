@@ -43,7 +43,7 @@ test('mobile dashboard renders CLOB prices, persistent dip signals, buys and pap
       equity: 5008,
       positions: [{
         side: 'UP', initialShares: 10, entryPrice: 0.4, cost: 4,
-        entryFees: 0, openedAt: 1000, slotSecond: 20, unrealizedPnl: 1,
+        entryFees: 0, openedAt: 1000, slotSecond: 20, riskBudget: 50, unrealizedPnl: 1,
         signalConfidence: 82, expectedEdge: 0.08,
       }],
       history: [{
@@ -65,14 +65,15 @@ test('mobile dashboard renders CLOB prices, persistent dip signals, buys and pap
       secondsElapsed: 30,
       secondsRemaining: 270,
       phase: 'Bought UP shares',
-      decision: { action: 'TRADED', reason: 'Bought 10 UP shares in the 30s slot.' },
+      decision: { action: 'TRADED', reason: 'Bought risk-sized UP shares at positive edge.' },
       openingLows: {
         UP: { minimumAsk: 0.43, at: 1800 },
         DOWN: { minimumAsk: 0.6, at: 1500 },
       },
       selectedSide: 'UP',
       signalFinalized: true,
-      nextEntryShares: 10,
+      nextEntryShares: 100,
+      nextStakeUsd: 50,
       indicator: {
         status: 'SIGNAL',
         reason: 'UP signal from score 82.',
@@ -101,7 +102,7 @@ test('mobile dashboard renders CLOB prices, persistent dip signals, buys and pap
   });
   assert.equal(elements.get('status').textContent, 'RUNNING');
   assert.equal(elements.get('balance').textContent, '$5,010.00');
-  assert.equal(elements.get('nextShares').textContent, '10 shares');
+  assert.equal(elements.get('nextShares').textContent, '$50.00 max · 100.00 shares est.');
   assert.equal(elements.get('indicatorScore').textContent, '82.0/100 UP');
   assert.equal(elements.get('modelProbability').textContent, '52.0%');
   assert.equal(elements.get('netEdge').textContent, '8.0¢');
@@ -116,16 +117,16 @@ test('mobile dashboard renders CLOB prices, persistent dip signals, buys and pap
   assert.match(elements.get('history').innerHTML, /DOWN · WIN/);
 });
 
-test('dashboard explains the indicator approximation, risk gates, and paper-only execution', () => {
+test('dashboard explains tick-driven value entries, risk sizing, and paper-only execution', () => {
   assert.match(html, /name="viewport"/);
   assert.match(html, /BTC indicator \+ CLOB paper fills/i);
   assert.match(html, /intrabar momentum 25%/i);
   assert.match(html, /probability acceleration 25%/i);
-  assert.match(html, /70\/100 technical score/i);
-  assert.match(html, /every 10 seconds/i);
-  assert.match(html, /40% to 55%/i);
-  assert.match(html, /at least 3¢ expected edge after market fees/i);
-  assert.match(html, /fixed 10 shares once per five-minute window/i);
+  assert.match(html, /higher weighted score selects direction/i);
+  assert.match(html, /each Binance trade tick/i);
+  assert.match(html, /No 10-second slots or fixed probability band/i);
+  assert.match(html, /modeled probability after a 5-point uncertainty haircut is above the executable ask plus fees/i);
+  assert.match(html, /capped at 1% of available paper cash/i);
   assert.match(html, /id="nextShares"/);
   assert.match(html, /Binance proxy · not Chainlink/i);
   assert.match(html, /not a measured win probability/i);
