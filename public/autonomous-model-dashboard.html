@@ -72,6 +72,12 @@
   </section>
 
   <section class="card">
+    <div class="head"><div><h2>Shadow test · signals 2 and 3</h2><div class="sub">Direction changes only; separate from the main paper account</div></div><span id="shadowRecord" class="badge">0 settled</span></div>
+    <div id="shadowSummary" class="notice">Shadow entries use the main entry checks and do not change main cash.</div>
+    <div id="shadowEntries" class="list" style="margin-top:8px"><div class="empty">Waiting for a direction change.</div></div>
+  </section>
+
+  <section class="card">
     <div class="head"><h2>Recent settled buys</h2><span id="tradeCount" class="badge">0</span></div>
     <div id="history" class="list"><div class="empty">No settled trades yet</div></div>
   </section>
@@ -90,6 +96,7 @@
         <div class="row"><div class="rowMain"><b>Directional score</b><small>Approximate the published weights: intrabar momentum 25%, probability acceleration 25%, volume pressure 20%, trend 15%, RSI 10%, and breakout 5%. The higher weighted score selects direction; it is not a measured win probability.</small></div></div>
         <div class="row"><div class="rowMain"><b>Entry filters</b><small>Re-evaluate on each Binance trade tick and fresh CLOB book refresh. No 10-second slots or fixed probability band. Enter only when modeled probability after a 5-point uncertainty haircut is above the executable ask plus fees; otherwise wait.</small></div></div>
         <div class="row"><div class="rowMain"><b>Position size</b><small>One order per five-minute window. Size uses positively priced visible ask depth and is capped at 1% of available paper cash including fees. The technical score is not a measured win rate.</small></div></div>
+        <div class="row"><div class="rowMain"><b>Shadow entries</b><small>Signals two and three count only when the candidate direction changes. They use the same entry filters, simulated ask fills, fees, sizing, and settlement, but never debit the main account.</small></div></div>
         <div class="row"><div class="rowMain"><b>Paper fills and exits</b><small>Sweep fresh visible CLOB ask depth and apply the market fee schedule. Hold positions to official market resolution. No wallet or live order is used.</small></div></div>
         <div class="row"><div class="rowMain"><b>Data limitation</b><small>Binance BTCUSDT spot and volume are proxies, not Polymarket Chainlink settlement data. This is an approximation of the TradingView description, not an exact Pine port or proven profitable strategy.</small></div></div>
       </div>
@@ -167,6 +174,23 @@
       const pnl=num(p.unrealizedPnl);
       return `<div class="row"><div class="rowMain"><b>${esc(p.side)} · ${Number(p.initialShares||p.shares||0).toFixed(0)} shares · entry ${price(p.entryPrice)}</b><small>${when(p.openedAt)} · score ${Number(p.signalConfidence||0).toFixed(1)} · edge ${num(p.expectedEdge)==null?'—':`${(Number(p.expectedEdge)*100).toFixed(1)}¢`}</small></div><span class="${pnl==null?'amber':pnl>=0?'green':'red'}">${pnl==null?'Unpriced':money(pnl)}</span></div>`;
     }).join(''):'<div class="empty">No open positions</div>';
+    const shadow=s.shadowTesting||{},shadowSummary=shadow.summary||{};
+    $('shadowRecord').textContent=`${shadowSummary.totalSettled||0} settled`;
+    $('shadowSummary').textContent=`${shadowSummary.wins||0} wins / ${shadowSummary.losses||0} losses · net ${money(shadowSummary.realizedPnl||0)} · shadow only`;
+    const currentShadows=shadow.currentWindowSignals||w.shadowSignals||[];
+    const oldOpen=(shadow.openPositions||[]).filter(p=>Number(p.windowStart)!==Number(w.start));
+    const recent=(shadow.recentHistory||[]).filter(p=>Number(p.windowStart)!==Number(w.start));
+    const shadowRows=[
+      ...currentShadows.map(p=>({...p,displayStatus:p.status})),
+      ...oldOpen.map(p=>({...p,displayStatus:'AWAITING RESOLUTION',reason:'Earlier-window shadow position; awaiting official resolution.'})),
+      ...recent.map(p=>({...p,displayStatus:p.winner?'RESOLVED':'CLOSED'})),
+    ].slice(0,8);
+    $('shadowEntries').innerHTML=shadowRows.length?shadowRows.map(p=>{
+      const result=p.pnl==null?p.unrealizedPnl:p.pnl;
+      const resultText=result==null?'':` · ${money(result)}`;
+      const details=p.reason||`${Number(p.shares||p.initialShares||0).toFixed(2)} shares at ${price(p.entryPrice)}`;
+      return `<div class="row"><div class="rowMain"><b>Signal ${Number(p.signalNumber||0)} · ${esc(p.side||'—')} · ${esc(p.displayStatus||p.status||'—')}${p.winner?` · ${esc(p.winner)} won`:''}${resultText}</b><small>${when(p.signalAt||p.openedAt||p.closedAt)} · ${esc(details)}</small></div></div>`;
+    }).join(''):`<div class="empty">${Number(w.signalCount||0)<1?'Waiting for the first direction signal.':`Signal 1 was ${esc(w.lastSignalSide||'—')}; waiting for a direction change.`}</div>`;
     $('tradeCount').textContent=`${a.totalClosed||0} closed`;
     $('history').innerHTML=(a.history||[]).length?(a.history||[]).slice(0,8).map(p=>{
       const outcome=p.winner===p.side?'WIN':'LOSS';

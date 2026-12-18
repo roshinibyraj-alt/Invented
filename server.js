@@ -158,6 +158,7 @@ function compactDashboardState(state) {
       'maxStakePerWindowPct', 'maxOpenExposurePct', 'kellyFraction',
       'trainingSamplesPerWindow',
         'evaluationMode', 'maxEntriesPerWindow', 'riskBudgetPercent',
+        'shadowEntriesPerWindow', 'shadowEntryRule',
         'modelUncertaintyHaircut', 'minimumNetEdge', 'entryRule',
     ]),
     model: pick(state.model, [
@@ -208,6 +209,13 @@ function compactDashboardState(state) {
        signals: sourceWindow.signals,
        selectedSide: sourceWindow.selectedSide,
        signalFinalized: sourceWindow.signalFinalized,
+       signalCount: sourceWindow.signalCount,
+       lastSignalSide: sourceWindow.lastSignalSide,
+       shadowSignals: (sourceWindow.shadowSignals || []).map(entry => pick(entry, [
+         'id', 'signalNumber', 'side', 'windowStart', 'signalAt', 'status',
+         'reason', 'shares', 'entryPrice', 'entryFees', 'expectedEdge',
+         'winner', 'pnl', 'closedAt', 'unrealizedPnl',
+       ])),
        openingLows: sourceWindow.openingLows,
         evaluationMode: sourceWindow.evaluationMode,
        maximumEntriesPerWindow: sourceWindow.maximumEntriesPerWindow,
@@ -256,6 +264,26 @@ function compactDashboardState(state) {
       buzzer: compactBuzzer,
       quotes: compactQuotes,
     },
+    shadowTesting: state.shadowTesting ? {
+      summary: pick(state.shadowTesting.summary, [
+        'totalSettled', 'wins', 'losses', 'realizedPnl',
+      ]),
+      currentWindowSignals: (state.shadowTesting.currentWindowSignals || []).map(entry => pick(entry, [
+        'id', 'signalNumber', 'side', 'windowStart', 'signalAt', 'status',
+        'reason', 'shares', 'entryPrice', 'entryFees', 'expectedEdge',
+        'winner', 'pnl', 'closedAt', 'unrealizedPnl',
+      ])),
+      openPositions: (state.shadowTesting.openPositions || []).map(position => pick(position, [
+        'id', 'signalNumber', 'side', 'windowStart', 'windowEnd', 'signalAt',
+        'status', 'shares', 'initialShares', 'entryPrice', 'cost', 'entryFees',
+        'expectedEdge', 'winner', 'pnl', 'unrealizedPnl',
+      ])),
+      recentHistory: (state.shadowTesting.recentHistory || []).slice(0, 8).map(position => pick(position, [
+        'id', 'signalNumber', 'side', 'windowStart', 'openedAt', 'closedAt',
+        'status', 'shares', 'initialShares', 'entryPrice', 'entryFees',
+        'winner', 'pnl',
+      ])),
+    } : null,
     events: (state.events || []).slice(0, 8).map(event => pick(event, ['at', 'message', 'type'])),
     persistence: pick(state.persistence, ['enabled', 'lastSavedAt', 'error']),
     orderSummary: pick(state.orderSummary, ['active', 'reservedCash']),

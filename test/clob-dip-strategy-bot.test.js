@@ -123,8 +123,10 @@ function fixture({
 test('strategy is paper-only, tick-driven, value-gated and risk-sized per window', () => {
   const strategy = ClobDipStrategyBot.STRATEGY;
   assert.equal(strategy.liveTradingEnabled, false);
-  assert.equal(strategy.version, 2);
+  assert.equal(strategy.version, 3);
   assert.equal(strategy.maxEntriesPerWindow, 1);
+  assert.equal(strategy.shadowEntriesPerWindow, 2);
+  assert.match(strategy.shadowEntryRule, /second and third distinct directional signals/i);
   assert.equal(strategy.riskBudgetPercent, 0.01);
   assert.equal(strategy.minimumNetEdge, 0);
   assert.equal(strategy.modelUncertaintyHaircut, 0.05);
@@ -177,6 +179,91 @@ test('new Binance ticks trigger evaluation immediately using the latest CLOB boo
   f.emitTick();
   assert.equal(f.bot.accounts['5m'].positions.length, 1);
   assert.equal(f.bot.accounts['5m'].positions[0].slotSecond, 1);
+});
+
+test('only direction changes two and three create independent shadow entries', async () => {
+  const f = fixture({
+    indicatorResult: at => {
+      const signalNumber = Math.floor((at - START) / 1000);
+      const side = signalNumber === 2 ? 'DOWN' : 'UP';
+      return signal(at, {
+        side,
+        candidateSide: side,
+        sideProbability: 0.55,
+        reason: `${side} direction signal.`,
+      });
+    },
+  });
+
+  f.at(1);
+  const cashAfterMainEntry = f.bot.accounts['5m'].cash;
+  f.at(2, { upAsk: 0.4, downAsk: 0.4 });
+  f.at(3, { upAsk: 0.4, downAsk: 0.4 });
+  f.at(4, { upAsk: 0.4, downAsk: 0.4 });
+
+  assert.equal(f.bot.accounts['5m'].positions.length, 1);
+  assert.equal(f.bot.accounts['5m'].positions[0].side, 'UP');
+  assert.equal(f.bot.accounts['5m'].cash, cashAfterMainEntry, 'shadow trades do not debit main cash');
+  assert.deepEqual(
+    f.bot.shadowPositions.map(position => [position.signalNumber, position.side]),
+    [[3, 'UP'], [2, 'DOWN']],
+  );
+  assert.ok(f.bot.shadowPositions.every(position => position.status === 'OPEN'));
+  assert.ok(f.bot.shadowPositions.every(position => position.riskBudget <= 50));
+  assert.equal(f.bot.windowSchedules[String(START)].signalCount, 3);
+  assert.equal(f.bot.windowSchedules[String(START)].shadowSignals.length, 2);
+
+  f.market.winner = 'DOWN';
+  await f.bot.settle(START + 300_001);
+  assert.equal(f.bot.shadowPositions.length, 0);
+  assert.deepEqual(
+    [...f.bot.shadowHistory]
+      .sort((left, right) => left.signalNumber - right.signalNumber)
+      .map(position => [position.signalNumber, position.winner]),
+    [[2, 'DOWN'], [3, 'DOWN']],
+  );
+  assert.ok(f.bot.shadowHistory.find(position => position.signalNumber === 2).pnl > 0);
+  assert.ok(f.bot.shadowHistory.find(position => position.signalNumber === 3).pnl < 0);
+  assert.equal(f.bot.accounts['5m'].cash, cashAfterMainEntry, 'shadow settlement never changes main cash');
+});
+
+test('same-side reevaluations do not consume the second or third signal slots', () => {
+  const f = fixture();
+  f.at(1);
+  f.at(2);
+  f.at(3);
+  assert.equal(f.bot.windowSchedules[String(START)].signalCount, 1);
+  assert.equal(f.bot.windowSchedules[String(START)].shadowSignals.length, 0);
+});
+
+test('shadow entries and signal counts survive a restart without migrating main cash', async () => {
+  const f = fixture({
+    indicatorResult: at => signal(at, {
+      side: Math.floor((at - START) / 1000) === 2 ? 'DOWN' : 'UP',
+      candidateSide: Math.floor((at - START) / 1000) === 2 ? 'DOWN' : 'UP',
+    }),
+  });
+  f.at(1);
+  f.at(2);
+  const mainCash = f.bot.accounts['5m'].cash;
+  f.bot.historyResetRequestId = ClobDipStrategyBot.RESET_REQUEST_ID;
+  let saved;
+  f.bot.ledgerStore = { save: async payload => { saved = payload; } };
+  await f.bot.flushLedger();
+
+  const restored = fixture();
+  restored.bot.restoreLedger(saved);
+  assert.equal(restored.bot.accounts['5m'].cash, mainCash);
+  assert.equal(restored.bot.accounts['5m'].positions.length, 1);
+  assert.equal(restored.bot.shadowPositions.length, 1);
+  assert.equal(restored.bot.shadowPositions[0].signalNumber, 2);
+  assert.equal(restored.bot.windowSchedules[String(START)].signalCount, 2);
+  assert.equal(restored.bot.windowSchedules[String(START)].shadowSignals[0].status, 'OPEN');
+
+  saved.strategyVersion = 2;
+  const legacyVersion = fixture();
+  legacyVersion.bot.restoreLedger(saved);
+  assert.equal(legacyVersion.bot.accounts['5m'].cash, mainCash);
 });
 
 test('a signal with no positive edge waits and can enter on a later fresh quote', () => {
@@ -298,7 +385,7 @@ test('strategy replacement archives and clears the prior ledger at $5,000', asyn
   assert.equal(f.bot.accounts['5m'].initialCapital, 5000);
   assert.deepEqual(f.bot.windowSchedules, {});
   assert.equal(saved.strategyId, ClobDipStrategyBot.STRATEGY.id);
-  assert.equal(saved.strategyVersion, 2);
+  assert.equal(saved.strategyVersion, 3);
   assert.equal(saved.ledgerReset.archivedClosed, 1);
   assert.equal(saved.ledgerReset.archivedOpen, 1);
   assert.equal(saved.ledgerReset.archiveFile, 'old-ledger.json');
@@ -352,6 +439,6 @@ test('version-one indicator ledger upgrades without resetting balance or trades'
   assert.equal(archives, 0);
   assert.equal(f.bot.accounts['5m'].cash, 4959.5);
   assert.equal(f.bot.accounts['5m'].positions[0].id, 'v1-open');
-  assert.equal(persisted.strategyVersion, 2);
+  assert.equal(persisted.strategyVersion, 3);
   assert.equal(persisted.accounts['5m'].positions[0].id, 'v1-open');
 });

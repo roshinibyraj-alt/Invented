@@ -16,13 +16,15 @@ const EPS = 1e-7;
 const MAX_SCHEDULES = 600;
 const STRATEGY = Object.freeze({
   id: 'invented-btc5m-btc-indicator-paper-v1',
-  version: 2,
+  version: 3,
   name: 'BTC 5m · weighted BTC direction indicator',
   mode: 'PAPER',
   liveTradingEnabled: false,
   timeframes: Object.freeze(['5m']),
   startingCapital: STARTING_CAPITAL,
   maxEntriesPerWindow: 1,
+  shadowEntriesPerWindow: 2,
+  shadowEntryRule: 'Track the second and third distinct directional signals (candidate-side changes) as independent paper-only entries; they never affect the main account.',
   riskBudgetPercent: 0.01,
   modelUncertaintyHaircut: 0.05,
   minimumNetEdge: 0,
@@ -125,6 +127,10 @@ class ClobDipStrategyBot extends CalibratedBot {
     this.accounts = { '5m': emptyAccount() };
     this.windowSchedules = {};
     this.tradeSequence = 0;
+    this.shadowSequence = 0;
+    this.shadowPositions = [];
+    this.shadowHistory = [];
+    this.lastShadowSettlement = 0;
     this.ledgerReset = null;
     this.historyResetRequestId = null;
     this.records['5m'].decision = null;
@@ -160,6 +166,9 @@ class ClobDipStrategyBot extends CalibratedBot {
         indicator: null,
         probabilitySamples: [],
         entryUsed: false,
+        signalCount: 0,
+        lastSignalSide: null,
+        shadowSignals: [],
         attempts: {},
       };
       const keys = Object.keys(this.windowSchedules).sort((a, b) => Number(b) - Number(a));
@@ -364,6 +373,160 @@ class ClobDipStrategyBot extends CalibratedBot {
     this.log(`${side}: bought ${plan.shares.toFixed(4)} paper shares at $${plan.entryPrice.toFixed(4)} plus $${plan.fees.toFixed(4)} fees; risk cap $${riskBudget.toFixed(2)}; conservative edge ${(plan.expectedEdge * 100).toFixed(1)}¢.`);
   }
 
+  trackDirectionalSignal(record, market, schedule, signal, now) {
+    if (signal.status !== 'SIGNAL' || !SIDES.includes(signal.side)) return;
+
+    if (!schedule.lastSignalSide) {
+      schedule.lastSignalSide = signal.side;
+      schedule.signalCount = 1;
+      this.dirty = true;
+      return;
+    }
+    if (schedule.lastSignalSide === signal.side) return;
+
+    schedule.lastSignalSide = signal.side;
+    schedule.signalCount = (Number(schedule.signalCount) || 1) + 1;
+    this.dirty = true;
+    if (schedule.signalCount === 2 || schedule.signalCount === 3) {
+      this.attemptShadowEntry(record, market, schedule, signal, schedule.signalCount, now);
+    }
+  }
+
+  attemptShadowEntry(record, market, schedule, signal, signalNumber, now) {
+    const side = signal.side;
+    const shadow = {
+      id: `shadow-${market.start}-${signalNumber}-${++this.shadowSequence}`,
+      signalNumber,
+      side,
+      windowStart: Number(market.start),
+      windowEnd: Number(market.end),
+      marketId: market.id,
+      marketSlug: market.slug,
+      title: market.title,
+      signalAt: now,
+      signalConfidence: signal.confidence,
+      signalProbability: Number(signal.sideProbability),
+      status: 'NO_ENTRY',
+      reason: '',
+    };
+    schedule.shadowSignals.push(shadow);
+
+    if (!this.freshQuote(record, market, side, now)) {
+      shadow.reason = `Signal ${signalNumber} had no fresh ${side} ask; no shadow entry.`;
+      this.dirty = true;
+      return;
+    }
+
+    const quoteNow = record.quotes[side];
+    const ask = Number(quoteNow.bestAsk);
+    const fees = feeSchedule(market);
+    const conservativeProbability = Number(signal.sideProbability) - STRATEGY.modelUncertaintyHaircut;
+    const riskBudget = Math.min(
+      this.accounts['5m'].cash,
+      Math.max(0, this.accounts['5m'].cash * STRATEGY.riskBudgetPercent),
+    );
+    if (!fees || !Number.isFinite(conservativeProbability) || !(ask > 0)) {
+      shadow.reason = `Signal ${signalNumber} lacked valid price, fee, or probability data; no shadow entry.`;
+      this.dirty = true;
+      return;
+    }
+
+    const plan = buildBuyPlan(
+      quoteNow,
+      market,
+      this.accounts['5m'].cash,
+      conservativeProbability,
+      riskBudget,
+    );
+    if (!plan) {
+      shadow.reason = `Signal ${signalNumber} did not pass the main strategy’s edge, fee, depth, and 1% sizing rules.`;
+      this.dirty = true;
+      return;
+    }
+
+    Object.assign(shadow, {
+      status: 'OPEN',
+      reason: `Shadow entry for directional signal ${signalNumber}; main account and cash unchanged.`,
+      tokenId: market.tokens[side],
+      shares: plan.shares,
+      initialShares: plan.shares,
+      cost: plan.cost,
+      totalCost: plan.totalCost,
+      entryPrice: plan.entryPrice,
+      feeRate: plan.feeRate,
+      feeExponent: plan.feeExponent,
+      entryFees: plan.fees,
+      fees: plan.fees,
+      exitFees: 0,
+      payout: 0,
+      fills: plan.fills,
+      openedAt: now,
+      riskBudget,
+      conservativeProbability,
+      expectedEdge: plan.expectedEdge,
+      mark: this.mark({
+        ...shadow,
+        shares: plan.shares,
+        tokenId: market.tokens[side],
+        feeRate: plan.feeRate,
+        feeExponent: plan.feeExponent,
+      }, quoteNow, now),
+    });
+    this.shadowPositions.unshift(shadow);
+    this.dirty = true;
+    this.log(`Shadow #${signalNumber} ${side}: simulated ${plan.shares.toFixed(4)} shares at $${plan.entryPrice.toFixed(4)}; main account unchanged.`);
+  }
+
+  async settle(now) {
+    await super.settle(now);
+    if (now - this.lastShadowSettlement < 10_000) return;
+    this.lastShadowSettlement = now;
+
+    const marketCache = new Map();
+    for (const position of [...this.shadowPositions]) {
+      if (now < position.windowEnd) continue;
+      position.status = 'AWAITING_RESOLUTION';
+      position.mark = null;
+      try {
+        let market = marketCache.get(String(position.marketId));
+        if (!market) {
+          market = await this.data.getMarket(position.marketId);
+          if (String(market.id) !== String(position.marketId)) {
+            throw new Error('Shadow resolution market mismatch');
+          }
+          marketCache.set(String(position.marketId), market);
+        }
+        const winner = this.data.resolvedWinner(market);
+        if (!winner) continue;
+
+        const payout = winner === position.side ? position.initialShares : 0;
+        position.closedAt = this.now();
+        position.winner = winner;
+        position.payout = payout;
+        position.pnl = payout - position.cost - position.entryFees;
+        position.exitPrice = winner === position.side ? 1 : 0;
+        position.status = 'RESOLVED';
+        position.shares = position.initialShares;
+        this.shadowPositions = this.shadowPositions.filter(item => item.id !== position.id);
+        this.shadowHistory.unshift(position);
+        this.shadowHistory = this.shadowHistory.slice(0, 2000);
+        for (const schedule of Object.values(this.windowSchedules)) {
+          const row = schedule.shadowSignals?.find(item => item.id === position.id);
+          if (row) Object.assign(row, {
+            status: 'RESOLVED',
+            winner,
+            pnl: position.pnl,
+            closedAt: position.closedAt,
+          });
+        }
+        this.dirty = true;
+        this.log(`Shadow #${position.signalNumber} ${position.side} resolved ${winner}: ${position.pnl >= 0 ? '+' : ''}$${position.pnl.toFixed(2)}; main account unchanged.`);
+      } catch (error) {
+        this.lastError = `Shadow resolution: ${error.message}`;
+      }
+    }
+  }
+
   consider(timeframe, now) {
     const record = this.records[timeframe];
     const market = record?.market;
@@ -379,6 +542,11 @@ class ClobDipStrategyBot extends CalibratedBot {
 
     const schedule = this.scheduleFor(market);
     const indicator = this.captureIndicator(schedule, market, now);
+    this.trackDirectionalSignal(record, market, schedule, indicator, now);
+    for (const position of this.shadowPositions) {
+      if (Number(position.windowStart) !== Number(market.start)) continue;
+      position.mark = this.mark(position, record.quotes[position.side], now);
+    }
 
     const hasWindowTrade = [...this.accounts['5m'].positions, ...this.accounts['5m'].history]
       .some(trade => Number(trade.windowStart) === Number(market.start));
@@ -405,6 +573,10 @@ class ClobDipStrategyBot extends CalibratedBot {
     this.events = [];
     this.windowSchedules = {};
     this.tradeSequence = 0;
+    this.shadowSequence = 0;
+    this.shadowPositions = [];
+    this.shadowHistory = [];
+    this.lastShadowSettlement = 0;
     this.strategyMigration = null;
     this.records['5m'].entryDepths = {};
     this.ledgerReset = {
@@ -427,7 +599,7 @@ class ClobDipStrategyBot extends CalibratedBot {
     const account = saved?.accounts?.['5m'];
     if (saved?.strategyId !== STRATEGY.id
       || saved?.historyResetRequestId !== RESET_REQUEST_ID
-      || ![1, STRATEGY.version].includes(Number(saved?.strategyVersion))
+      || ![1, 2, STRATEGY.version].includes(Number(saved?.strategyVersion))
       || !account || Number(account.initialCapital) !== STARTING_CAPITAL
       || !Number.isFinite(Number(account.cash)) || Number(account.cash) < -EPS
       || !Array.isArray(account.positions) || !Array.isArray(account.history)
@@ -445,6 +617,10 @@ class ClobDipStrategyBot extends CalibratedBot {
     this.accounts = saved.accounts;
     this.events = Array.isArray(saved.events) ? saved.events : [];
     this.tradeSequence = Number(saved.tradeSequence) || 0;
+    this.shadowSequence = Number(saved.shadowSequence) || 0;
+    this.shadowPositions = Array.isArray(saved.shadowPositions) ? saved.shadowPositions : [];
+    this.shadowHistory = Array.isArray(saved.shadowHistory) ? saved.shadowHistory : [];
+    this.lastShadowSettlement = 0;
     this.ledgerReset = saved.ledgerReset || null;
     this.strategyMigration = saved.strategyMigration || null;
     this.historyResetRequestId = saved.historyResetRequestId;
@@ -459,6 +635,9 @@ class ClobDipStrategyBot extends CalibratedBot {
         indicator: schedule.indicator || null,
         probabilitySamples: Array.isArray(schedule.probabilitySamples) ? schedule.probabilitySamples.slice(-20) : [],
         entryUsed: Boolean(schedule.entryUsed),
+        signalCount: Math.max(0, Number(schedule.signalCount) || 0),
+        lastSignalSide: SIDES.includes(schedule.lastSignalSide) ? schedule.lastSignalSide : null,
+        shadowSignals: Array.isArray(schedule.shadowSignals) ? schedule.shadowSignals : [],
         attempts: {},
       };
     }
@@ -485,6 +664,9 @@ class ClobDipStrategyBot extends CalibratedBot {
     this.accounts = saved.accounts;
     this.events = Array.isArray(saved.events) ? saved.events : [];
     this.tradeSequence = Number(saved.tradeSequence) || 0;
+    this.shadowSequence = Number(saved.shadowSequence) || 0;
+    this.shadowPositions = Array.isArray(saved.shadowPositions) ? saved.shadowPositions : [];
+    this.shadowHistory = Array.isArray(saved.shadowHistory) ? saved.shadowHistory : [];
     this.ledgerReset = saved.ledgerReset || null;
     this.historyResetRequestId = saved.historyResetRequestId || RESET_REQUEST_ID;
     this.windowSchedules = {};
@@ -509,6 +691,9 @@ class ClobDipStrategyBot extends CalibratedBot {
       accounts: this.accounts,
       events: this.events,
       tradeSequence: this.tradeSequence,
+      shadowSequence: this.shadowSequence,
+      shadowPositions: this.shadowPositions,
+      shadowHistory: this.shadowHistory,
       windowSchedules: this.windowSchedules,
       entryDepths: this.records['5m'].entryDepths || {},
       ledgerReset: this.ledgerReset,
@@ -564,6 +749,14 @@ class ClobDipStrategyBot extends CalibratedBot {
       signals: schedule?.signals || { UP: null, DOWN: null },
       selectedSide: schedule?.selectedSide || null,
       signalFinalized: Boolean(schedule?.signalFinalized),
+      signalCount: Number(schedule?.signalCount) || 0,
+      lastSignalSide: schedule?.lastSignalSide || null,
+      shadowSignals: (schedule?.shadowSignals || []).map(shadow => ({
+        ...shadow,
+        unrealizedPnl: shadow.status === 'OPEN' && shadow.mark?.value != null
+          ? shadow.mark.value - shadow.cost - shadow.entryFees
+          : null,
+      })),
       indicator: schedule?.indicator || null,
       nextEntryShares: estimatedSharesAtBestAsk,
       nextStakeUsd,
@@ -620,6 +813,22 @@ class ClobDipStrategyBot extends CalibratedBot {
       },
       currentWindow,
       schedule: schedule ? { ...schedule } : null,
+      shadowTesting: {
+        summary: {
+        totalSettled: this.shadowHistory.length,
+          wins: this.shadowHistory.filter(position => position.pnl > 0).length,
+          losses: this.shadowHistory.filter(position => position.pnl < 0).length,
+          realizedPnl: this.shadowHistory.reduce((total, position) => total + (Number(position.pnl) || 0), 0),
+        },
+        currentWindowSignals: schedule?.shadowSignals || [],
+        openPositions: this.shadowPositions.map(position => ({
+          ...position,
+          unrealizedPnl: position.mark?.value == null
+            ? null
+            : position.mark.value - position.cost - position.entryFees,
+        })),
+        recentHistory: this.shadowHistory.slice(0, 8),
+      },
       ledgerReset: this.ledgerReset,
       historyResetRequestId: this.historyResetRequestId,
       strategyMigration: this.strategyMigration || null,

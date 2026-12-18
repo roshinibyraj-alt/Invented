@@ -84,6 +84,8 @@ test('compact dashboard state keeps chart extrema and avoids returning the full 
       id: 'buzzer', warning: 'Paper only', schedule: 'Every day',
       entryRule: '100 or 200 by candle color', maxBuysPerWindow: 4,
       maxEntriesPerWindow: 1, riskBudgetPercent: 0.01,
+      shadowEntriesPerWindow: 2,
+      shadowEntryRule: 'Track second and third distinct signals',
       modelUncertaintyHaircut: 0.05,
       minimumNetEdge: 0, evaluationMode: 'Every fresh Binance trade tick and CLOB book refresh',
       maxSharesPerWindow: 800, privateDetail: 'not for dashboard',
@@ -121,6 +123,12 @@ test('compact dashboard state keeps chart extrema and avoids returning the full 
        },
        selectedSide: 'UP',
        signalFinalized: true,
+        signalCount: 2,
+        lastSignalSide: 'DOWN',
+        shadowSignals: [{
+          id: 'shadow-2', signalNumber: 2, side: 'DOWN',
+          status: 'OPEN', shares: 10, entryPrice: 0.4,
+        }],
        indicator: {
          status: 'SIGNAL',
          side: 'UP',
@@ -140,6 +148,18 @@ test('compact dashboard state keeps chart extrema and avoids returning the full 
         { id: 'current', type: 'LIMIT_BUY', side: 'UP', rungId: 'rung-030', status: 'RESTING', fills: Array(30).fill({ price: 0.3 }) },
         { id: 'tp', type: 'LIMIT_SELL', side: 'UP', rungId: 'take-profit-085', status: 'RESTING', requestedShares: 200, filledShares: 0, remainingShares: 200, limitPrice: 0.85 },
       ],
+    },
+    shadowTesting: {
+      summary: { totalSettled: 1, wins: 1, losses: 0, realizedPnl: 2 },
+      currentWindowSignals: [{
+        id: 'shadow-2', signalNumber: 2, side: 'DOWN',
+        status: 'OPEN', shares: 10, entryPrice: 0.4,
+      }],
+      openPositions: [{
+        id: 'shadow-2', signalNumber: 2, side: 'DOWN',
+        status: 'OPEN', shares: 10, entryPrice: 0.4,
+      }],
+      recentHistory: [],
     },
     events: Array.from({ length: 100 }, (_, index) => ({ at: index, message: `event-${index}` })),
     persistence: { enabled: true, error: null },
@@ -193,11 +213,16 @@ test('compact dashboard state keeps chart extrema and avoids returning the full 
   assert.equal(result.currentWindow.openingLows.UP.minimumAsk, 0.43);
   assert.equal(result.currentWindow.selectedSide, 'UP');
   assert.equal(result.currentWindow.signalFinalized, true);
+   assert.equal(result.currentWindow.signalCount, 2);
+   assert.equal(result.currentWindow.shadowSignals[0].signalNumber, 2);
   assert.equal(result.currentWindow.buysBySide.UP, 2);
   assert.equal(result.strategy.entryRule, '100 or 200 by candle color');
    assert.equal(result.strategy.maxEntriesPerWindow, 1);
     assert.equal(result.strategy.minimumNetEdge, 0);
     assert.equal(result.strategy.riskBudgetPercent, 0.01);
+     assert.equal(result.strategy.shadowEntriesPerWindow, 2);
+     assert.equal(result.shadowTesting.summary.totalSettled, 1);
+     assert.equal(result.shadowTesting.currentWindowSignals[0].side, 'DOWN');
     assert.equal(result.strategy.modelUncertaintyHaircut, 0.05);
    assert.equal(result.feed.source, 'Polymarket CLOB + Binance');
    assert.equal(result.feed.btcPriceFeed, 'BINANCE_SPOT_PROXY');

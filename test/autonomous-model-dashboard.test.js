@@ -97,6 +97,33 @@ test('mobile dashboard renders CLOB prices, persistent dip signals, buys and pap
         DOWN: { bestAsk: 0.49 },
       },
       buysBySide: { UP: 2, DOWN: 0 },
+      signalCount: 2,
+      lastSignalSide: 'DOWN',
+      shadowSignals: [{
+        id: 'shadow-1',
+        signalNumber: 2,
+        side: 'DOWN',
+        status: 'OPEN',
+        shares: 12,
+        entryPrice: 0.4,
+        signalAt: 1900,
+        reason: 'Shadow entry for directional signal 2.',
+      }],
+    },
+    shadowTesting: {
+      summary: { totalSettled: 4, wins: 3, losses: 1, realizedPnl: 8.5 },
+      currentWindowSignals: [{
+        id: 'shadow-1',
+        signalNumber: 2,
+        side: 'DOWN',
+        status: 'OPEN',
+        shares: 12,
+        entryPrice: 0.4,
+        signalAt: 1900,
+        reason: 'Shadow entry for directional signal 2.',
+      }],
+      openPositions: [],
+      recentHistory: [],
     },
     events: [],
   });
@@ -115,6 +142,9 @@ test('mobile dashboard renders CLOB prices, persistent dip signals, buys and pap
   assert.match(elements.get('positions').innerHTML, /UP · 10 shares · entry \$0\.400/);
   assert.match(elements.get('positions').innerHTML, /\$1\.00/);
   assert.match(elements.get('history').innerHTML, /DOWN · WIN/);
+  assert.equal(elements.get('shadowRecord').textContent, '4 settled');
+  assert.match(elements.get('shadowSummary').textContent, /3 wins \/ 1 losses · net \$8\.50/);
+  assert.match(elements.get('shadowEntries').innerHTML, /Signal 2 · DOWN · OPEN/);
 });
 
 test('dashboard explains tick-driven value entries, risk sizing, and paper-only execution', () => {
@@ -128,6 +158,8 @@ test('dashboard explains tick-driven value entries, risk sizing, and paper-only 
   assert.match(html, /modeled probability after a 5-point uncertainty haircut is above the executable ask plus fees/i);
   assert.match(html, /capped at 1% of available paper cash/i);
   assert.match(html, /id="nextShares"/);
+  assert.match(html, /Shadow test · signals 2 and 3/);
+  assert.match(html, /direction changes only/i);
   assert.match(html, /Binance proxy · not Chainlink/i);
   assert.match(html, /not a measured win probability/i);
   assert.match(html, /not an exact Pine port/i);
