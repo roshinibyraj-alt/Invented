@@ -511,3 +511,51 @@ test('version-two indicator ledger upgrades without archiving or resetting histo
   assert.equal(persisted.strategyVersion, 3);
   assert.equal(persisted.accounts['5m'].history[0].id, 'v2-closed');
 });
+
+test('requested reset archives the existing same-strategy ledger and starts at $5,000', async () => {
+  const f = fixture();
+  const priorTrade = {
+    id: 'pre-reset-trade',
+    strategyId: ClobDipStrategyBot.STRATEGY.id,
+    side: 'UP',
+    initialShares: 10,
+    shares: 10,
+    cost: 5,
+    entryFees: 0,
+    proceeds: 0,
+    pnl: -5,
+  };
+  const previous = {
+    strategyId: ClobDipStrategyBot.STRATEGY.id,
+    strategyVersion: 2,
+    historyResetRequestId: 'invented-btc5m-first-indicator-1pct-reset-20261219-v1',
+    accounts: {
+      '5m': {
+        initialCapital: 5000,
+        cash: 4995,
+        positions: [],
+        history: [priorTrade],
+        equityCurve: [],
+      },
+    },
+    events: [],
+    tradeSequence: 1,
+    windowSchedules: {},
+  };
+  let archived;
+  let persisted;
+  f.bot.ledgerStore = {
+    archive: async ledger => { archived = ledger; return '/data/archives/before-beat-gate-reset.json'; },
+    save: async payload => { persisted = payload; },
+  };
+
+  assert.equal(await restoreOrResetLedger(f.bot, previous, ClobDipStrategyBot.STRATEGY.id), 'reset');
+  assert.equal(archived, previous);
+  assert.equal(f.bot.accounts['5m'].cash, 5000);
+  assert.equal(f.bot.accounts['5m'].initialCapital, 5000);
+  assert.equal(f.bot.accounts['5m'].history.length, 0);
+  assert.equal(persisted.strategyVersion, 3);
+  assert.equal(persisted.historyResetRequestId, ClobDipStrategyBot.RESET_REQUEST_ID);
+  assert.equal(persisted.ledgerReset.archivedClosed, 1);
+  assert.equal(persisted.ledgerReset.archiveFile, 'before-beat-gate-reset.json');
+});

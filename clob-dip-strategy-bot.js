@@ -7,7 +7,7 @@ const {
 } = require('./clob-btc-directional-indicator');
 
 const STARTING_CAPITAL = 5000;
-const RESET_REQUEST_ID = 'invented-btc5m-first-indicator-1pct-reset-20261219-v1';
+const RESET_REQUEST_ID = 'invented-btc5m-indicator-beat-gate-reset-20261219-v1';
 const PREVIOUS_STRATEGY_IDS = Object.freeze([
   'invented-btc5m-clob-dip-10s-v1',
   'invented-btc5m-autonomous-learning-v1',
