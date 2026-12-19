@@ -51,6 +51,12 @@ function fixture({
   const marketData = {
     getMarket: async () => ({ ...market, winner: market.winner, closed: !!market.winner }),
     resolvedWinner: current => current.winner || null,
+    getBtcPriceToBeat: async current => ({
+      price: 100_050,
+      at: now,
+      referenceTimestamp: current.start,
+      source: 'POLYMARKET_CHAINLINK_OPEN_REFERENCE',
+    }),
   };
   const indicator = {
     evaluate: (_market, at) => indicatorResult ? indicatorResult(at) : signal(at),
@@ -123,9 +129,10 @@ function fixture({
 test('strategy is paper-only, tick-driven, value-gated and risk-sized per window', () => {
   const strategy = ClobDipStrategyBot.STRATEGY;
   assert.equal(strategy.liveTradingEnabled, false);
-  assert.equal(strategy.version, 2);
+  assert.equal(strategy.version, 3);
   assert.equal(strategy.maxEntriesPerWindow, 1);
   assert.equal(strategy.riskBudgetPercent, 0.01);
+  assert.equal(strategy.minimumSideProbability, 0.5);
   assert.equal(Object.hasOwn(strategy, 'shadowEntriesPerWindow'), false);
   assert.equal(Object.hasOwn(strategy, 'maximumBuyPrice'), false);
   assert.equal(strategy.minimumNetEdge, 0);
@@ -133,6 +140,28 @@ test('strategy is paper-only, tick-driven, value-gated and risk-sized per window
   assert.match(strategy.entryRule, /fresh Binance trade tick and CLOB book refresh/i);
   assert.match(strategy.execution, /Binance BTCUSDT/);
   assert.match(strategy.warning, /not a measured win probability/i);
+});
+
+test('refresh loads and passes the exact Polymarket beat reference to the indicator', async () => {
+  const f = fixture();
+  const observedReferences = [];
+  f.bot.indicator.evaluate = (_market, _at, _samples, reference) => {
+    observedReferences.push(reference);
+    return {
+      status: 'NO_SIGNAL',
+      reason: 'Waiting for indicator confirmation.',
+      candidateSide: 'UP',
+    };
+  };
+  f.bot.records['5m'].targetStart = START;
+  f.quoteAt(1);
+
+  await f.bot.refresh('5m', f.now());
+
+  assert.equal(f.bot.openingReferences.get(START).price, 100_050);
+  assert.ok(observedReferences.some(reference => reference?.price === 100_050));
+  assert.ok(observedReferences.every(reference => reference == null
+    || reference.start === START));
 });
 
 test('does not buy when the approximate indicator has no confirmed signal', () => {
@@ -314,7 +343,7 @@ test('strategy replacement archives and clears the prior ledger at $5,000', asyn
   assert.equal(f.bot.accounts['5m'].initialCapital, 5000);
   assert.deepEqual(f.bot.windowSchedules, {});
   assert.equal(saved.strategyId, ClobDipStrategyBot.STRATEGY.id);
-  assert.equal(saved.strategyVersion, 2);
+  assert.equal(saved.strategyVersion, 3);
   assert.equal(saved.ledgerReset.archivedClosed, 1);
   assert.equal(saved.ledgerReset.archivedOpen, 1);
   assert.equal(saved.ledgerReset.archiveFile, 'old-ledger.json');
@@ -378,7 +407,7 @@ test('reset archives the current shadow-era ledger and starts the 1% strategy fr
   assert.equal(f.bot.accounts['5m'].cash, 5000);
   assert.equal(f.bot.accounts['5m'].positions.length, 0);
   assert.equal(f.bot.accounts['5m'].history.length, 0);
-  assert.equal(saved.strategyVersion, 2);
+  assert.equal(saved.strategyVersion, 3);
   assert.equal(saved.historyResetRequestId, ClobDipStrategyBot.RESET_REQUEST_ID);
   assert.equal(saved.ledgerReset.archivedClosed, 1);
   assert.equal(saved.ledgerReset.archivedOpen, 1);
@@ -434,6 +463,51 @@ test('version-one indicator ledger upgrades without resetting balance or trades'
   assert.equal(archives, 0);
   assert.equal(f.bot.accounts['5m'].cash, 4959.5);
   assert.equal(f.bot.accounts['5m'].positions[0].id, 'v1-open');
-  assert.equal(persisted.strategyVersion, 2);
+  assert.equal(persisted.strategyVersion, 3);
   assert.equal(persisted.accounts['5m'].positions[0].id, 'v1-open');
+});
+
+test('version-two indicator ledger upgrades without archiving or resetting history', async () => {
+  const f = fixture();
+  const trade = {
+    id: 'v2-closed',
+    strategyId: ClobDipStrategyBot.STRATEGY.id,
+    side: 'DOWN',
+    initialShares: 12,
+    shares: 12,
+    cost: 6,
+    entryFees: 0,
+    proceeds: 0,
+    pnl: -6,
+  };
+  const saved = {
+    strategyId: ClobDipStrategyBot.STRATEGY.id,
+    strategyVersion: 2,
+    historyResetRequestId: ClobDipStrategyBot.RESET_REQUEST_ID,
+    accounts: {
+      '5m': {
+        initialCapital: 5000,
+        cash: 4994,
+        positions: [],
+        history: [trade],
+        equityCurve: [],
+      },
+    },
+    events: [],
+    tradeSequence: 1,
+    windowSchedules: {},
+  };
+  let archived = false;
+  let persisted;
+  f.bot.ledgerStore = {
+    archive: async () => { archived = true; },
+    save: async payload => { persisted = payload; },
+  };
+
+  assert.equal(await restoreOrResetLedger(f.bot, saved, ClobDipStrategyBot.STRATEGY.id), 'restored');
+  assert.equal(archived, false);
+  assert.equal(f.bot.accounts['5m'].history[0].id, 'v2-closed');
+  assert.equal(f.bot.accounts['5m'].cash, 4994);
+  assert.equal(persisted.strategyVersion, 3);
+  assert.equal(persisted.accounts['5m'].history[0].id, 'v2-closed');
 });

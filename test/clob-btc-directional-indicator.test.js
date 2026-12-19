@@ -42,7 +42,7 @@ function feedFixture({ now = NOW, price = SPOT, status = 'CONNECTED', tickAge = 
     status,
     price,
     tickAt: now - tickAge,
-    currentCandle: { start: START, open: SPOT, openSource: 'BINANCE_KLINE' },
+    currentCandle: { start: START, open: SPOT - 2, openSource: 'BINANCE_KLINE' },
     currentMinuteCandle: {
       start: Math.floor(now / 60_000) * 60_000,
       open: SPOT - 0.3,
@@ -65,6 +65,13 @@ function evaluate(overrides = {}) {
     minuteCandles: overrides.minuteCandles || candleHistory(now),
     now,
     previousProbabilities: overrides.previousProbabilities || [{ at: now - 10_000, upProbability: 0.45 }],
+    openingReference: Object.hasOwn(overrides, 'openingReference')
+      ? overrides.openingReference
+      : {
+        start: START,
+        price: SPOT - 2,
+        source: 'POLYMARKET_CHAINLINK_OPEN_REFERENCE',
+      },
     ...overrides,
   });
 }
@@ -96,11 +103,41 @@ test('a strong weighted UP setup produces a signal and labels probability as an 
   assert.ok(result.confidence >= 70);
   assert.ok(result.sideProbability > 0);
   assert.equal(result.priceSource, 'BINANCE_BTCUSDT_SPOT_PROXY');
+  assert.equal(result.openingReferenceSource, 'POLYMARKET_CHAINLINK_OPEN_REFERENCE');
   assert.match(result.warning, /not a measured win probability/i);
   assert.ok(result.components.volumePressure.upSupport > 0.9);
 });
 
-test('the highest weighted score still selects a side without an arbitrary score cutoff', () => {
+test('waits for the exact Polymarket beat reference instead of falling back to Binance open', () => {
+  const result = evaluate({ openingReference: null });
+  assert.equal(result.status, 'WAITING_FOR_REFERENCE');
+  assert.equal(result.side, undefined);
+  assert.match(result.reason, /official price-to-beat/i);
+});
+
+test('blocks a technical-score side when beat-adjusted probability favors the opposite side', () => {
+  const now = START + 30_000;
+  const feed = feedFixture({ now, price: SPOT - 20 });
+  feed.currentCandle.open = SPOT;
+  feed.priceHistory = [
+    { at: now - 20_000, price: SPOT - 22 },
+    { at: now - 15_000, price: SPOT - 21.5 },
+    { at: now - 10_000, price: SPOT - 21 },
+    { at: now - 5_000, price: SPOT - 20.5 },
+    { at: now, price: SPOT - 20 },
+  ];
+  const result = evaluate({
+    now,
+    feed,
+    previousProbabilities: [{ at: now - 10_000, upProbability: 0.48 }],
+  });
+  assert.equal(result.candidateSide, 'UP');
+  assert.ok(result.sideProbability < 0.5);
+  assert.equal(result.status, 'NO_SIGNAL');
+  assert.equal(result.side, null);
+});
+
+test('flat beat-adjusted price blocks an unconfirmed technical-score direction', () => {
   const now = START + 60_000;
   const flatPrice = 100_000;
   const feed = feedFixture({ now, price: flatPrice });
@@ -128,9 +165,10 @@ test('the highest weighted score still selects a side without an arbitrary score
     minuteCandles: flatCandles,
     previousProbabilities: [{ at: now - 10_000, upProbability: 0.5 }],
   });
-  assert.equal(result.status, 'SIGNAL');
+  assert.equal(result.status, 'NO_SIGNAL');
   assert.ok(result.confidence < 70);
-  assert.ok(['UP', 'DOWN'].includes(result.side));
+  assert.equal(result.side, null);
+  assert.equal(result.sideProbability, 0.5);
 });
 
 test('fresh data can produce signals early and late in a market window', () => {

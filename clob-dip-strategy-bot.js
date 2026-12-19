@@ -1,7 +1,10 @@
 'use strict';
 
 const { CalibratedBot, quote } = require('./calibrated-bot');
-const { ClobBtcDirectionalIndicator } = require('./clob-btc-directional-indicator');
+const {
+  ClobBtcDirectionalIndicator,
+  MINIMUM_SIDE_PROBABILITY,
+} = require('./clob-btc-directional-indicator');
 
 const STARTING_CAPITAL = 5000;
 const RESET_REQUEST_ID = 'invented-btc5m-first-indicator-1pct-reset-20261219-v1';
@@ -16,18 +19,20 @@ const EPS = 1e-7;
 const MAX_SCHEDULES = 600;
 const STRATEGY = Object.freeze({
   id: 'invented-btc5m-btc-indicator-paper-v1',
-  version: 2,
+  version: 3,
   name: 'BTC 5m · weighted BTC direction indicator',
   mode: 'PAPER',
   liveTradingEnabled: false,
   timeframes: Object.freeze(['5m']),
+  windowDurationMs: 5 * 60_000,
   startingCapital: STARTING_CAPITAL,
   maxEntriesPerWindow: 1,
   riskBudgetPercent: 0.01,
   modelUncertaintyHaircut: 0.05,
+  minimumSideProbability: MINIMUM_SIDE_PROBABILITY,
   minimumNetEdge: 0,
-  entryRule: 'Re-evaluate on each fresh Binance trade tick and CLOB book refresh. Use the weighted indicator to choose a side, then enter once per window only when conservative modeled probability exceeds the executable ask plus the actual fee and a 5-point uncertainty haircut. Size from positive-edge visible depth and cap total order cost plus fees at 1% of available paper cash.',
-  execution: 'Use Binance BTCUSDT public aggregate trades and one-minute klines as explicitly labeled spot proxies for indicator inputs. Use only fresh Polymarket CLOB asks for paper execution, visible depth, and actual market fees. Do not send live orders.',
+  entryRule: 'Re-evaluate on each fresh Binance trade tick and CLOB book refresh. Use Polymarket’s official price-to-beat reference and Binance price movement from the matching window open. The weighted technical side must agree with a modeled side probability above 50%; then conservative probability after a 5-point haircut must exceed the executable ask plus actual fees. Enter at most once per window and size from positive-edge visible depth within 1% of available paper cash.',
+  execution: 'Use the public Polymarket opening-reference endpoint for the exact BTC five-minute price to beat. Use Binance BTCUSDT aggregate trades and one-minute candles as movement and indicator proxies, not as Chainlink settlement data. Require the weighted signal side and reference-adjusted probability to agree above 50%, then sweep only fresh visible Polymarket asks whose conservative probability exceeds price plus actual fees. Keep the 1% paper-cash cap and paper-only execution.',
   exitRule: 'Hold each paper position through official market resolution. No early take-profit or stop-loss.',
   warning: 'This is a documented-rule approximation, not an exact Pine Script port. The weighted technical score is not a measured win probability, and Binance BTCUSDT spot is not Polymarket Chainlink settlement data. Paper-only; no profitability is established.',
 });
@@ -122,6 +127,10 @@ class ClobDipStrategyBot extends CalibratedBot {
       feed: options.btcFeed,
     });
     this.indicatorStartError = null;
+    this.openingReferences = new Map();
+    this.openingReferenceRequests = new Map();
+    this.openingReferenceRetryAt = new Map();
+    this.openingReferenceErrors = new Map();
     this.accounts = { '5m': emptyAccount() };
     this.windowSchedules = {};
     this.tradeSequence = 0;
@@ -147,6 +156,51 @@ class ClobDipStrategyBot extends CalibratedBot {
     this.indicator.stop();
     this.removeTickListener?.();
     this.removeTickListener = null;
+  }
+
+  async refresh(timeframe, now) {
+    await super.refresh(timeframe, now);
+    if (timeframe !== '5m') return;
+    const market = this.records['5m']?.market;
+    if (!market || this.now() < Number(market.start) || this.now() >= Number(market.end)) return;
+    const start = Number(market.start);
+    if (this.openingReferences.has(start) || this.openingReferenceRequests.has(start)
+      || this.now() < (this.openingReferenceRetryAt.get(start) || 0)) return;
+    if (typeof this.data.getBtcPriceToBeat !== 'function') {
+      this.openingReferenceErrors.set(start, 'Polymarket opening-reference endpoint is unavailable.');
+      this.openingReferenceRetryAt.set(start, this.now() + 10_000);
+      return;
+    }
+
+    const request = Promise.resolve().then(() => this.data.getBtcPriceToBeat(market, this.now()));
+    this.openingReferenceRequests.set(start, request);
+    try {
+      const reference = await request;
+      if (Number(reference?.referenceTimestamp) !== start || !(Number(reference?.price) > 0)) {
+        throw new Error('Polymarket returned a missing or mismatched price-to-beat reference.');
+      }
+      if (this.records['5m']?.market?.start !== start || this.now() >= Number(market.end)) return;
+      this.openingReferences.set(start, {
+        start,
+        price: Number(reference.price),
+        at: Number(reference.at),
+        source: reference.source || 'POLYMARKET_CHAINLINK_OPEN_REFERENCE',
+      });
+      this.openingReferenceErrors.delete(start);
+      this.openingReferenceRetryAt.delete(start);
+      for (const key of this.openingReferences.keys()) {
+        if (key < start - 2 * STRATEGY.windowDurationMs) this.openingReferences.delete(key);
+      }
+      this.dirty = true;
+      this.consider('5m', this.now());
+    } catch (error) {
+      const message = String(error?.message || error).slice(0, 180);
+      this.openingReferenceErrors.set(start, message);
+      this.openingReferenceRetryAt.set(start, this.now() + 10_000);
+      this.log(`Waiting for Polymarket price-to-beat: ${message}`);
+    } finally {
+      this.openingReferenceRequests.delete(start);
+    }
   }
 
   scheduleFor(market) {
@@ -214,7 +268,17 @@ class ClobDipStrategyBot extends CalibratedBot {
   }
 
   captureIndicator(schedule, market, now) {
-    const indicator = this.indicator.evaluate(market, now, schedule.probabilitySamples);
+    const start = Number(market.start);
+    const indicator = this.indicator.evaluate(
+      market,
+      now,
+      schedule.probabilitySamples,
+      this.openingReferences.get(start) || null,
+    );
+    if (indicator.status === 'WAITING_FOR_REFERENCE') {
+      const referenceError = this.openingReferenceErrors.get(start);
+      if (referenceError) indicator.reason = `${indicator.reason} Latest error: ${referenceError}`;
+    }
     schedule.indicator = indicator;
     if (Number.isFinite(Number(indicator?.upProbability))) {
       const previous = schedule.probabilitySamples.at(-1);
@@ -407,6 +471,10 @@ class ClobDipStrategyBot extends CalibratedBot {
     this.tradeSequence = 0;
     this.strategyMigration = null;
     this.records['5m'].entryDepths = {};
+    this.openingReferences.clear();
+    this.openingReferenceRequests.clear();
+    this.openingReferenceRetryAt.clear();
+    this.openingReferenceErrors.clear();
     this.ledgerReset = {
       requestId,
       at: this.now(),
@@ -427,7 +495,7 @@ class ClobDipStrategyBot extends CalibratedBot {
     const account = saved?.accounts?.['5m'];
     if (saved?.strategyId !== STRATEGY.id
       || saved?.historyResetRequestId !== RESET_REQUEST_ID
-      || ![1, STRATEGY.version].includes(Number(saved?.strategyVersion))
+      || ![1, 2, STRATEGY.version].includes(Number(saved?.strategyVersion))
       || !account || Number(account.initialCapital) !== STARTING_CAPITAL
       || !Number.isFinite(Number(account.cash)) || Number(account.cash) < -EPS
       || !Array.isArray(account.positions) || !Array.isArray(account.history)
@@ -565,6 +633,9 @@ class ClobDipStrategyBot extends CalibratedBot {
       selectedSide: schedule?.selectedSide || null,
       signalFinalized: Boolean(schedule?.signalFinalized),
       indicator: schedule?.indicator || null,
+      priceToBeat: this.openingReferences.get(Number(market.start))?.price ?? null,
+      priceToBeatSource: this.openingReferences.get(Number(market.start))?.source ?? null,
+      priceToBeatError: this.openingReferenceErrors.get(Number(market.start)) || null,
       nextEntryShares: estimatedSharesAtBestAsk,
       nextStakeUsd,
       riskBudgetPercent: STRATEGY.riskBudgetPercent,
@@ -609,12 +680,12 @@ class ClobDipStrategyBot extends CalibratedBot {
           DOWN: schedule?.indicator?.downScore ?? null,
         },
         confidence: schedule?.indicator?.confidence ?? null,
-        source: 'Documented-rule approximation; Binance BTCUSDT spot proxy',
+        source: 'Polymarket Chainlink price-to-beat reference + Binance BTCUSDT movement proxy',
         reason: record.decision?.reason || 'Waiting for the current Polymarket CLOB market and Binance indicator inputs.',
       },
       feed: {
         source: 'Polymarket CLOB books + Binance BTCUSDT aggregate trades and one-minute klines',
-        btcPriceFeed: 'BINANCE_SPOT_PROXY',
+        btcPriceFeed: 'BINANCE_SPOT_MOVEMENT_PROXY',
         indicator: this.indicator.snapshot?.() || null,
         startError: this.indicatorStartError,
       },
@@ -636,5 +707,6 @@ ClobDipStrategyBot.PREVIOUS_STRATEGY_ID = PREVIOUS_STRATEGY_IDS[0];
 ClobDipStrategyBot.MIGRATABLE_STRATEGY_IDS = MIGRATABLE_STRATEGY_IDS;
 ClobDipStrategyBot.buildBuyPlan = buildBuyPlan;
 ClobDipStrategyBot.quote = quote;
+ClobDipStrategyBot.MINIMUM_SIDE_PROBABILITY = MINIMUM_SIDE_PROBABILITY;
 
 module.exports = ClobDipStrategyBot;
