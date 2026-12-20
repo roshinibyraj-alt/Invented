@@ -28,6 +28,22 @@ test('dashboard state route serves the same live strategy snapshot', async t => 
   assert.equal(response.headers.get('cache-control'), 'no-store');
 });
 
+test('live quote route serves compact WebSocket prices without caching', async t => {
+  const expected = {
+    now: 123,
+    windowStart: 0,
+    websocket: { status: 'CONNECTED' },
+    quotes: { UP: { bestAsk: 0.42 }, DOWN: { bestAsk: 0.58 } },
+  };
+  const server = startServer({ snapshot: () => ({}), liveQuotesSnapshot: () => expected }, 0);
+  await new Promise(resolve => server.once('listening', resolve));
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  const response = await fetch(`http://127.0.0.1:${server.address().port}/api/live-quotes`);
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), expected);
+  assert.equal(response.headers.get('cache-control'), 'no-store');
+});
+
 test('compact dashboard state includes opposite-side market buys, phase and exit state', async t => {
   const server = startServer({ snapshot: () => ({
     now: 1000,

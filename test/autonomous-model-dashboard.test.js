@@ -22,7 +22,16 @@ function render(state) {
   };
   vm.runInNewContext(script, {
     document,
-    fetch: async () => ({ ok: true, json: async () => state }),
+    fetch: async url => ({
+      ok: true,
+      json: async () => String(url).includes('/api/live-quotes')
+        ? {
+          now: state.now ?? 2000,
+          websocket: { status: 'CONNECTED' },
+          quotes: state.currentWindow?.quotes || {},
+        }
+        : state,
+    }),
     setInterval: () => 0,
     console,
   });
@@ -108,6 +117,7 @@ test('mobile dashboard renders CLOB prices, persistent dip signals, buys and pap
   assert.equal(elements.get('netEdge').textContent, '8.0¢');
   assert.equal(elements.get('btcSpot').textContent, '$100,000');
   assert.equal(elements.get('upAsk').textContent, '$0.500');
+  assert.match(elements.get('upQuoteMeta').textContent, /CLOB WS CONNECTED · quote/);
   assert.match(elements.get('upSignal').textContent, /Selected · score 82\.0/);
   assert.equal(elements.get('upCount').textContent, '2 buys this window');
   assert.match(elements.get('downSignal').textContent, /Not selected · other side scored higher/);
@@ -115,6 +125,13 @@ test('mobile dashboard renders CLOB prices, persistent dip signals, buys and pap
   assert.match(elements.get('positions').innerHTML, /UP · 10 shares · entry \$0\.400/);
   assert.match(elements.get('positions').innerHTML, /\$1\.00/);
   assert.match(elements.get('history').innerHTML, /DOWN · WIN/);
+});
+
+test('dashboard polls compact CLOB WebSocket quotes every 250ms', () => {
+  assert.match(html, /id="upQuoteMeta"/);
+  assert.match(html, /id="downQuoteMeta"/);
+  assert.match(html, /api\/live-quotes/);
+  assert.match(html, /setInterval\(refreshLiveQuotes,250\)/);
 });
 
 test('dashboard explains tick-driven value entries, risk sizing, and paper-only execution', () => {

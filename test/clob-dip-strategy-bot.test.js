@@ -137,7 +137,7 @@ test('strategy is paper-only, tick-driven, value-gated and risk-sized per window
   assert.equal(Object.hasOwn(strategy, 'maximumBuyPrice'), false);
   assert.equal(strategy.minimumNetEdge, 0);
   assert.equal(strategy.modelUncertaintyHaircut, 0.05);
-  assert.match(strategy.entryRule, /fresh Binance trade tick and CLOB book refresh/i);
+  assert.match(strategy.entryRule, /fresh Binance trade tick and CLOB WebSocket quote update/i);
   assert.match(strategy.execution, /Binance BTCUSDT/);
   assert.match(strategy.warning, /not a measured win probability/i);
 });
@@ -558,4 +558,114 @@ test('requested reset archives the existing same-strategy ledger and starts at $
   assert.equal(persisted.historyResetRequestId, ClobDipStrategyBot.RESET_REQUEST_ID);
   assert.equal(persisted.ledgerReset.archivedClosed, 1);
   assert.equal(persisted.ledgerReset.archiveFile, 'before-beat-gate-reset.json');
+});
+
+test('CLOB WebSocket updates both live quotes without changing entry rules or using REST books', async () => {
+  let now = START + 5_000;
+  const market = {
+    id: 'btc-ws-test',
+    slug: 'btc-updown-5m-ws-test',
+    title: 'BTC Up or Down',
+    start: START,
+    end: START + 300_000,
+    tokens: { UP: 'token-up', DOWN: 'token-down' },
+    feesEnabled: false,
+    feeSchedule: null,
+    raw: {},
+  };
+  let handlers;
+  let subscribedTokens;
+  let restBookCalls = 0;
+  let evaluatorCalls = 0;
+  let streamClosed = false;
+  const marketData = {
+    getBtcMarket: async () => market,
+    getBtcPriceToBeat: async (_market, at) => ({
+      price: 100_000,
+      at,
+      referenceTimestamp: START,
+      source: 'POLYMARKET_CHAINLINK_OPEN_REFERENCE',
+    }),
+    getBook: async () => {
+      restBookCalls += 1;
+      throw new Error('The active quote path must not poll REST books');
+    },
+    getMarket: async () => null,
+    resolvedWinner: () => null,
+    connectMarketStream: (tokens, options) => {
+      subscribedTokens = tokens;
+      handlers = options;
+      return { close: () => { streamClosed = true; } };
+    },
+  };
+  const indicator = {
+    evaluate: (_market, at) => signal(at),
+    start: async () => {},
+    stop: () => {},
+    snapshot: () => ({ status: 'CONNECTED', tickAgeMs: 0 }),
+    feed: { onTick: () => () => {} },
+  };
+  const bot = new ClobDipStrategyBot({ marketData, now: () => now, indicator });
+  bot.consider = () => { evaluatorCalls += 1; };
+  bot.running = true;
+
+  try {
+    await bot.refresh('5m', now);
+    assert.deepEqual(subscribedTokens, ['token-up', 'token-down']);
+    handlers.onStatus({ status: 'CONNECTED', reconnectCount: 0 });
+    const initialChecks = evaluatorCalls;
+    handlers.onMessage({
+      event_type: 'book',
+      asset_id: 'token-up',
+      timestamp: String(now),
+      bids: [{ price: '0.50', size: '500' }],
+      asks: [{ price: '0.52', size: '500' }],
+    });
+    handlers.onMessage({
+      event_type: 'book',
+      asset_id: 'token-down',
+      timestamp: String(now),
+      bids: [{ price: '0.47', size: '500' }],
+      asks: [{ price: '0.48', size: '500' }],
+    });
+
+    assert.equal(bot.records['5m'].quotes.UP.bestAsk, 0.52);
+    assert.equal(bot.records['5m'].quotes.DOWN.bestAsk, 0.48);
+    assert.equal(evaluatorCalls, initialChecks + 2);
+    assert.equal(restBookCalls, 0);
+
+    now += 500;
+    handlers.onMessage({
+      event_type: 'price_change',
+      timestamp: String(now),
+      price_changes: [
+        { asset_id: 'token-up', side: 'SELL', price: '0.52', size: '0' },
+        { asset_id: 'token-up', side: 'SELL', price: '0.53', size: '700' },
+        { asset_id: 'token-down', side: 'SELL', price: '0.48', size: '0' },
+        { asset_id: 'token-down', side: 'SELL', price: '0.49', size: '700' },
+      ],
+    });
+    assert.equal(bot.records['5m'].quotes.UP.bestAsk, 0.53);
+    assert.equal(bot.records['5m'].quotes.DOWN.bestAsk, 0.49);
+
+    now += 100;
+    handlers.onMessage({
+      event_type: 'best_bid_ask',
+      asset_id: 'token-up',
+      timestamp: String(now),
+      best_bid: '0.51',
+      best_ask: '0.52',
+    });
+    const live = bot.liveQuotesSnapshot();
+    assert.equal(live.websocket.status, 'CONNECTED');
+    assert.equal(live.quotes.UP.bestAsk, 0.52);
+    assert.equal(live.quotes.DOWN.bestAsk, 0.49);
+    assert.equal(ClobDipStrategyBot.STRATEGY.maxEntriesPerWindow, 1);
+    assert.equal(ClobDipStrategyBot.STRATEGY.riskBudgetPercent, 0.01);
+    assert.equal(restBookCalls, 0);
+  } finally {
+    bot.stop();
+  }
+
+  assert.equal(streamClosed, true);
 });

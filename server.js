@@ -338,6 +338,19 @@ function startServer(bot, port, options = {}) {
         modelStatus: state.model?.status, now: state.now }));
       return;
     }
+    if (pathname === '/api/live-quotes') {
+      const quotes = typeof bot.liveQuotesSnapshot === 'function'
+        ? bot.liveQuotesSnapshot()
+        : {
+          now: Date.now(),
+          windowStart: null,
+          websocket: { status: 'WAITING', error: null },
+          quotes: { UP: null, DOWN: null },
+        };
+      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+      res.end(JSON.stringify(quotes));
+      return;
+    }
     if (pathname === '/api/dashboard-state') {
       const body = JSON.stringify(compactDashboardState(bot.snapshot()));
       res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });

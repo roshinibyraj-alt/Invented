@@ -51,8 +51,8 @@
     </div>
     <details style="margin-top:8px"><summary>Indicator components</summary><div id="indicatorComponents" class="grid"></div></details>
     <div class="quotes" style="margin-top:9px">
-      <div class="side"><h3>UP</h3><div id="upAsk" class="price">—</div><div id="upSignal" class="detail">No opening signal</div><div id="upCount" class="count">0 buys this window</div></div>
-      <div class="side"><h3>DOWN</h3><div id="downAsk" class="price">—</div><div id="downSignal" class="detail">No opening signal</div><div id="downCount" class="count">0 buys this window</div></div>
+      <div class="side"><h3>UP</h3><div id="upAsk" class="price">—</div><div id="upQuoteMeta" class="detail">Waiting for CLOB WebSocket</div><div id="upSignal" class="detail">No opening signal</div><div id="upCount" class="count">0 buys this window</div></div>
+      <div class="side"><h3>DOWN</h3><div id="downAsk" class="price">—</div><div id="downQuoteMeta" class="detail">Waiting for CLOB WebSocket</div><div id="downSignal" class="detail">No opening signal</div><div id="downCount" class="count">0 buys this window</div></div>
     </div>
     <div class="grid">
       <div class="stat"><span>Direction</span><b>Higher weighted BTC score</b></div>
@@ -88,7 +88,7 @@
     <details><summary>Strategy rules</summary>
       <div class="list" style="margin-top:9px">
         <div class="row"><div class="rowMain"><b>Directional score</b><small>Approximate the published weights: intrabar momentum 25%, probability acceleration 25%, volume pressure 20%, trend 15%, RSI 10%, and breakout 5%. The higher weighted score selects direction; it is not a measured win probability.</small></div></div>
-        <div class="row"><div class="rowMain"><b>Entry filters</b><small>Re-evaluate on each Binance trade tick and fresh CLOB book refresh. No 10-second slots or fixed probability band. Enter only when modeled probability after a 5-point uncertainty haircut is above the executable ask plus fees; otherwise wait.</small></div></div>
+        <div class="row"><div class="rowMain"><b>Entry filters</b><small>Re-evaluate on each Binance trade tick and fresh CLOB WebSocket quote. No 10-second slots or fixed probability band. Enter only when modeled probability after a 5-point uncertainty haircut is above the executable ask plus fees; otherwise wait.</small></div></div>
         <div class="row"><div class="rowMain"><b>Position size</b><small>One order per five-minute window. Size uses positively priced visible ask depth and is capped at 1% of available paper cash including fees. The technical score is not a measured win rate.</small></div></div>
         <div class="row"><div class="rowMain"><b>Paper fills and exits</b><small>Sweep fresh visible CLOB asks that pass the conservative edge check and apply the market fee schedule. There is no separate slippage ceiling. Hold positions to official market resolution. No wallet or live order is used.</small></div></div>
         <div class="row"><div class="rowMain"><b>Data limitation</b><small>Binance BTCUSDT spot and volume are proxies, not Polymarket Chainlink settlement data. This is an approximation of the TradingView description, not an exact Pine port or proven profitable strategy.</small></div></div>
@@ -119,8 +119,7 @@
     $('line').setAttribute('d',d);$('area').setAttribute('d',`${d} L ${xy.at(-1).x} ${y1} L ${xy[0].x} ${y1} Z`);
   }
   function renderSide(side,window){
-    const prefix=side.toLowerCase(),quote=window.quotes?.[side],signal=window.signals?.[side],indicator=window.indicator||{};
-    $(prefix+'Ask').textContent=price(quote?.bestAsk);
+    const prefix=side.toLowerCase(),signal=window.signals?.[side],indicator=window.indicator||{};
     $(prefix+'Signal').textContent=window.strategyActiveForWindow===false
       ?'Waiting for next full window'
       :signal
@@ -160,7 +159,7 @@
       return `<div class="stat"><span>${esc(componentNames[key]||key)} · ${Number(value.weight||0)}%</span><b>${support==null?'—':`${(Number(support)*100).toFixed(0)}%`}</b></div>`;
     }).join('')||'<div class="empty">Waiting for indicator calculations</div>';
     renderSide('UP',w);renderSide('DOWN',w);
-    $('nextCheck').textContent=w.strategyActiveForWindow===false?'Next full window':'Every fresh tick · latest CLOB book';
+    $('nextCheck').textContent=w.strategyActiveForWindow===false?'Next full window':'Every fresh tick · latest CLOB WebSocket quote';
     $('nextShares').textContent=w.nextStakeUsd==null?'Entry used'
       :`${money(w.nextStakeUsd)} max${num(w.nextEntryShares)==null?'':` · ${Number(w.nextEntryShares).toFixed(2)} shares est.`}`;
     $('positions').innerHTML=(a.positions||[]).length?(a.positions||[]).slice(0,10).map(p=>{
@@ -182,7 +181,36 @@
     try{const r=await fetch('/api/dashboard-state',{cache:'no-store'});if(!r.ok)throw new Error('Dashboard state unavailable');render(await r.json())}
     catch(e){$('status').textContent='RECONNECTING';$('status').className='badge bad'}
   }
+  let liveQuoteRequestInFlight=false;
+  function renderLiveQuotes(s){
+    const status=String(s.websocket?.status||'WAITING');
+    for(const side of ['UP','DOWN']){
+      const prefix=side.toLowerCase(),quote=s.quotes?.[side];
+      if(!quote||num(quote.bestAsk)==null){
+        $(prefix+'Ask').textContent='—';
+        $(prefix+'QuoteMeta').textContent=`CLOB WS ${status} · waiting for fresh quote`;
+        continue;
+      }
+      const age=Math.max(0,Number(s.now)-Number(quote.exchangeAt));
+      const ageText=age<1000?`${Math.round(age)}ms`:`${(age/1000).toFixed(1)}s`;
+      $(prefix+'Ask').textContent=price(quote.bestAsk);
+      $(prefix+'QuoteMeta').textContent=`CLOB WS ${status} · quote ${ageText} old`;
+    }
+  }
+  async function refreshLiveQuotes(){
+    if(liveQuoteRequestInFlight)return;
+    liveQuoteRequestInFlight=true;
+    try{
+      const r=await fetch('/api/live-quotes',{cache:'no-store'});
+      if(!r.ok)throw new Error('Live quote endpoint unavailable');
+      renderLiveQuotes(await r.json());
+    }catch(e){
+      $('upQuoteMeta').textContent='CLOB WS/API reconnecting';
+      $('downQuoteMeta').textContent='CLOB WS/API reconnecting';
+    }finally{liveQuoteRequestInFlight=false}
+  }
   refresh();setInterval(refresh,2500);
+  refreshLiveQuotes();setInterval(refreshLiveQuotes,250);
 </script>
 </body>
 </html>

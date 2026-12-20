@@ -31,7 +31,7 @@ const STRATEGY = Object.freeze({
   modelUncertaintyHaircut: 0.05,
   minimumSideProbability: MINIMUM_SIDE_PROBABILITY,
   minimumNetEdge: 0,
-  entryRule: 'Re-evaluate on each fresh Binance trade tick and CLOB book refresh. Use Polymarket’s official price-to-beat reference and Binance price movement from the matching window open. The weighted technical side must agree with a modeled side probability above 50%; then conservative probability after a 5-point haircut must exceed the executable ask plus actual fees. Enter at most once per window and size from positive-edge visible depth within 1% of available paper cash.',
+  entryRule: 'Re-evaluate on each fresh Binance trade tick and CLOB WebSocket quote update. Use Polymarket’s official price-to-beat reference and Binance price movement from the matching window open. The weighted technical side must agree with a modeled side probability above 50%; then conservative probability after a 5-point haircut must exceed the executable ask plus actual fees. Enter at most once per window and size from positive-edge visible depth within 1% of available paper cash.',
   execution: 'Use the public Polymarket opening-reference endpoint for the exact BTC five-minute price to beat. Use Binance BTCUSDT aggregate trades and one-minute candles as movement and indicator proxies, not as Chainlink settlement data. Require the weighted signal side and reference-adjusted probability to agree above 50%, then sweep only fresh visible Polymarket asks whose conservative probability exceeds price plus actual fees. Keep the 1% paper-cash cap and paper-only execution.',
   exitRule: 'Hold each paper position through official market resolution. No early take-profit or stop-loss.',
   warning: 'This is a documented-rule approximation, not an exact Pine Script port. The weighted technical score is not a measured win probability, and Binance BTCUSDT spot is not Polymarket Chainlink settlement data. Paper-only; no profitability is established.',
@@ -120,6 +120,7 @@ function buildBuyPlan(
 class ClobDipStrategyBot extends CalibratedBot {
   constructor(options = {}) {
     super(options);
+    this.useClobQuoteStream = true;
     this.strategyActivatedAt = this.now();
     this.indicator = options.indicator || new ClobBtcDirectionalIndicator({
       now: this.now,
@@ -626,7 +627,7 @@ class ClobDipStrategyBot extends CalibratedBot {
       phase: record.status,
       status: record.status,
       decision: record.decision || null,
-      evaluationMode: 'Every fresh Binance trade tick and CLOB book refresh',
+      evaluationMode: 'Every fresh Binance trade tick and CLOB WebSocket quote update',
       maximumEntriesPerWindow: STRATEGY.maxEntriesPerWindow,
       signalSides: SIDES.filter((side) => schedule?.signals?.[side]),
       signals: schedule?.signals || { UP: null, DOWN: null },
@@ -689,6 +690,7 @@ class ClobDipStrategyBot extends CalibratedBot {
         indicator: this.indicator.snapshot?.() || null,
         startError: this.indicatorStartError,
       },
+      marketStream: this.clobQuoteWebSocket,
       currentWindow,
       schedule: schedule ? { ...schedule } : null,
       ledgerReset: this.ledgerReset,
