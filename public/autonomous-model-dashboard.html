@@ -90,7 +90,7 @@
       <div class="list" style="margin-top:9px">
         <div class="row"><div class="rowMain"><b>Momentum direction</b><small>Take the median BTCUSDT price velocity from the latest 5, 10, and 20 seconds. At least two horizons must agree on direction, and the linear estimate must reach Polymarket’s official price-to-beat before the window closes. This is an unvalidated heuristic, not a measured probability.</small></div></div>
         <div class="row"><div class="rowMain"><b>Entry price gates</b><small>Evaluate from the moment the window opens until it closes. Either projected side’s best ask must be at least $0.05 and strictly below $0.40. This is the activation threshold; the taker sweep may continue through asks up to $0.99.</small></div></div>
-        <div class="row"><div class="rowMain"><b>Fresh triggers</b><small id="triggerPolicy">0 / 10 fires this window · at least 5 seconds between triggers</small><small>UP and DOWN share one 10-fire limit per window. A side rearms only after its full setup becomes false; each new trigger must also respect the global five-second gap.</small></div></div>
+        <div class="row"><div class="rowMain"><b>Fresh triggers</b><small id="triggerPolicy">UP 0/10 · DOWN 0/10 · 0/20 total · 5s minimum gap</small><small>Each side can fire up to 10 times per window (20 total). A side rearms only after its setup becomes false; all fires remain at least five seconds apart.</small></div></div>
         <div class="row"><div class="rowMain"><b>Paper fills and exits</b><small>Each trigger spends up to $100 total, including market fees, against visible ask depth. The sweep can pay up to $0.99 per share after the eligible ask band is met. Hold every position to official resolution. No live orders are used.</small></div></div>
         <div class="row"><div class="rowMain"><b>Data limitation</b><small>Polymarket’s price-to-beat provides the opening reference. Binance BTCUSDT ticks approximate price movement, but they are not Chainlink settlement ticks. The strategy is paper-only and has no established profitability.</small></div></div>
       </div>
@@ -142,10 +142,13 @@
     $('openCount').textContent=String(a.positions?.length||0);$('openLabel').textContent=String(a.positions?.length||0);
     $('windowTitle').textContent=w.title||'Finding current BTC window';
     $('clock').textContent=w.start?`${Math.floor(w.secondsElapsed/60)}:${String(w.secondsElapsed%60).padStart(2,'0')} elapsed · ${w.secondsRemaining}s left`:'—';
-    const triggerLimit=Number.isFinite(Number(w.maximumEntriesPerWindow))?Number(w.maximumEntriesPerWindow):10;
+    const triggerLimit=Number.isFinite(Number(w.maximumEntriesPerWindow))?Number(w.maximumEntriesPerWindow):20;
     const triggerCount=Math.max(0,Number(w.triggerCount)||0);
+    const sideLimit=Number.isFinite(Number(w.maxTriggerFiresPerSidePerWindow))?Number(w.maxTriggerFiresPerSidePerWindow):10;
+    const upCount=Math.max(0,Number(w.triggerStates?.UP?.triggerCount)||0);
+    const downCount=Math.max(0,Number(w.triggerStates?.DOWN?.triggerCount)||0);
     const cooldownSeconds=Math.max(0,Number(w.triggerCooldownMs??5000))/1000;
-    $('triggerPolicy').textContent=`${triggerCount} / ${triggerLimit} fires this window · ${cooldownSeconds}s minimum gap`;
+    $('triggerPolicy').textContent=`UP ${upCount}/${sideLimit} · DOWN ${downCount}/${sideLimit} · ${triggerCount}/${triggerLimit} total · ${cooldownSeconds}s minimum gap`;
     const action=d.action||w.phase||'WAIT';
     $('phase').textContent=String(action).replaceAll('_',' ');
     $('phase').className='badge '+(action==='TRADED'?'good':action==='SKIPPED'?'warn':'');
@@ -184,7 +187,7 @@
     }).join(''):'<div class="empty">No settled trades yet</div>';
     $('equityLabel').textContent=money(a.equity);draw(a.equityCurve||[]);
     $('reset').textContent=s.ledgerReset
-      ?`Previous paper ledger archived · fresh $${Number(s.ledgerReset.initialCapital||5000).toLocaleString()} · ${s.ledgerReset.archivedClosed||0} closed trades and ${s.ledgerReset.archivedOpen||0} open positions archived${s.ledgerReset.archiveFile?' · archive '+s.ledgerReset.archiveFile:''}`
+      ?`Previous paper ledger archived · fresh $${Number(s.ledgerReset.initialCapital||20000).toLocaleString()} · ${s.ledgerReset.archivedClosed||0} closed trades and ${s.ledgerReset.archivedOpen||0} open positions archived${s.ledgerReset.archiveFile?' · archive '+s.ledgerReset.archiveFile:''}`
       :'Paper history is active; no reset reported.';
     $('events').innerHTML=(s.events||[]).slice(0,8).map(e=>`<div class="row"><div class="rowMain"><small>${when(e.at)} · ${esc(e.message)}</small></div></div>`).join('')||'<div class="empty">No activity yet</div>';
   }

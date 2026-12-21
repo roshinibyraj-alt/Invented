@@ -127,9 +127,10 @@ test('compact dashboard state keeps chart extrema and avoids returning the full 
       directionReason: 'The previous 5m candle sets the size.',
       entries: [{ positionId: 'p1', side: 'UP', shares: 200, ask: 0.55, openedAt: 1900, stage: 'minute-1', reason: 'red close' }],
         evaluationMode: 'Every fresh Binance trade tick and CLOB book refresh',
-        maximumEntriesPerWindow: 10,
+        maximumEntriesPerWindow: 20,
+        maxTriggerFiresPerSidePerWindow: 10,
         triggerCount: 3,
-        triggerSlotsRemaining: 7,
+        triggerSlotsRemaining: 17,
         triggerCooldownMs: 5000,
         lastTriggerAt: 1900,
         entryBudgetUsd: 100,
@@ -231,9 +232,10 @@ test('compact dashboard state keeps chart extrema and avoids returning the full 
     assert.equal(result.currentWindow.minTriggerAsk, 0.05);
     assert.equal(result.currentWindow.activeEntryThreshold, 0.4);
     assert.equal(result.currentWindow.maxSweepAsk, 0.99);
-    assert.equal(result.currentWindow.maximumEntriesPerWindow, 10);
+    assert.equal(result.currentWindow.maximumEntriesPerWindow, 20);
+    assert.equal(result.currentWindow.maxTriggerFiresPerSidePerWindow, 10);
     assert.equal(result.currentWindow.triggerCount, 3);
-    assert.equal(result.currentWindow.triggerSlotsRemaining, 7);
+    assert.equal(result.currentWindow.triggerSlotsRemaining, 17);
     assert.equal(result.currentWindow.triggerCooldownMs, 5000);
     assert.equal(result.currentWindow.lastTriggerAt, 1900);
     assert.equal(result.currentWindow.priceToBeat, 100050);

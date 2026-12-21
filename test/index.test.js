@@ -29,7 +29,9 @@ test('paper startup banner describes the BTC momentum strategy and blocks live o
   assert.match(source, /BTC momentum-to-beat strategy/i);
   assert.match(source, /from each five-minute window open/i);
   assert.match(source, /best ask >= \$0\.05/i);
-  assert.match(source, /one \$100 fresh-trigger sweep/i);
+  assert.match(source, /a \$100 fresh-trigger sweep/i);
+  assert.match(source, /10 fires per side \(20 total\)/i);
+  assert.match(source, /\$20,000 paper ledger/i);
   assert.match(source, /max ask \$0\.99/i);
   assert.match(source, /median 5\/10\/20-second BTCUSDT velocity/i);
   assert.match(source, /no live orders are enabled/i);

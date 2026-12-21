@@ -72,7 +72,8 @@ test('mobile dashboard renders momentum projections, trigger state, buys and pap
       title: 'BTC Up or Down',
       start: 100,
       end: 300,
-      maximumEntriesPerWindow: 10,
+      maximumEntriesPerWindow: 20,
+      maxTriggerFiresPerSidePerWindow: 10,
       triggerCount: 3,
       triggerCooldownMs: 5000,
       secondsElapsed: 30,
@@ -97,7 +98,7 @@ test('mobile dashboard renders momentum projections, trigger state, buys and pap
       },
       triggerStates: {
         UP: { armed: false, triggerCount: 2 },
-        DOWN: { armed: true, triggerCount: 0 },
+        DOWN: { armed: true, triggerCount: 1 },
       },
       indicator: {
         status: 'WARMUP',
@@ -125,7 +126,7 @@ test('mobile dashboard renders momentum projections, trigger state, buys and pap
   assert.equal(elements.get('indicatorScore').textContent, '+$5.20/s');
   assert.equal(elements.get('modelProbability').textContent, 'UP · 9.6s');
   assert.equal(elements.get('netEdge').textContent, '≥ $0.050 · < $0.400');
-  assert.equal(elements.get('triggerPolicy').textContent, '3 / 10 fires this window · 5s minimum gap');
+  assert.equal(elements.get('triggerPolicy').textContent, 'UP 2/10 · DOWN 1/10 · 3/20 total · 5s minimum gap');
   assert.equal(elements.get('btcSpot').textContent, '$100,000 / $100,050');
   assert.equal(elements.get('upAsk').textContent, '$0.500');
   assert.match(elements.get('upQuoteMeta').textContent, /CLOB WS CONNECTED · quote/);

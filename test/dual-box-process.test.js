@@ -69,10 +69,13 @@ test('real process archives and resets the previous CLOB dip history for momentu
     assert.match(state.strategy.entryRule, /median 5\/10\/20-second BTCUSDT velocity/i);
     assert.match(state.strategy.execution, /visible asks through \$0\.99/i);
     assert.equal(state.strategy.liveTradingEnabled, false);
+    assert.equal(state.strategy.startingCapital, 20_000);
+    assert.equal(state.strategy.maxEntriesPerWindow, 20);
+    assert.equal(state.strategy.maxTriggerFiresPerSidePerWindow, 10);
     assert.equal(state.model.type, 'Unvalidated BTC tick-momentum projection against Polymarket price-to-beat');
     assert.equal(state.feed.btcPriceFeed, 'BINANCE_SPOT_MOVEMENT_PROXY');
-    assert.equal(state.accounts['5m'].cash, 5000);
-    assert.equal(state.accounts['5m'].initialCapital, 5000);
+    assert.equal(state.accounts['5m'].cash, 20_000);
+    assert.equal(state.accounts['5m'].initialCapital, 20_000);
     assert.equal(state.accounts['5m'].history.length, 0);
     assert.equal(state.accounts['5m'].positions.length, 0);
     assert.equal(state.historyResetRequestId, Bot.RESET_REQUEST_ID);

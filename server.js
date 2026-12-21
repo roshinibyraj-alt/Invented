@@ -217,6 +217,7 @@ function compactDashboardState(state) {
        openingLows: sourceWindow.openingLows,
         evaluationMode: sourceWindow.evaluationMode,
        maximumEntriesPerWindow: sourceWindow.maximumEntriesPerWindow,
+        maxTriggerFiresPerSidePerWindow: sourceWindow.maxTriggerFiresPerSidePerWindow,
         triggerCount: sourceWindow.triggerCount,
         triggerSlotsRemaining: sourceWindow.triggerSlotsRemaining,
         triggerCooldownMs: sourceWindow.triggerCooldownMs,

@@ -140,8 +140,10 @@ function fixture({
 test('strategy is paper-only with fixed fresh-trigger budgets and one uniform ask threshold', () => {
   const strategy = ClobDipStrategyBot.STRATEGY;
   assert.equal(strategy.liveTradingEnabled, false);
-  assert.equal(strategy.version, 8);
-  assert.equal(strategy.maxEntriesPerWindow, 10);
+  assert.equal(strategy.version, 9);
+  assert.equal(strategy.startingCapital, 20_000);
+  assert.equal(strategy.maxEntriesPerWindow, 20);
+  assert.equal(strategy.maxTriggerFiresPerSidePerWindow, 10);
   assert.equal(strategy.triggerCooldownMs, 5000);
   assert.equal(strategy.triggerBudgetUsd, 100);
   assert.equal(strategy.minTriggerAsk, 0.05);
@@ -152,8 +154,8 @@ test('strategy is paper-only with fixed fresh-trigger budgets and one uniform as
   assert.match(strategy.entryRule, /median 5\/10\/20-second BTCUSDT velocity/i);
   assert.match(strategy.entryRule, /from the moment the five-minute window opens/i);
   assert.match(strategy.entryRule, /strictly below \$0\.40/i);
-  assert.match(strategy.entryRule, /maximum of 10 fires combined across UP and DOWN/i);
-  assert.match(strategy.entryRule, /at least five seconds between fires/i);
+  assert.match(strategy.entryRule, /up to 10 UP and 10 DOWN fires per window/i);
+  assert.match(strategy.entryRule, /at least five seconds between all fires/i);
   assert.match(strategy.execution, /Binance BTCUSDT/);
   assert.match(strategy.warning, /unvalidated linear-momentum heuristic/i);
 });
@@ -263,10 +265,10 @@ test('global cooldown applies across UP and DOWN and permits a valid signal at f
   assert.equal(f.bot.windowSchedules[String(START)].totalTriggerCount, 2);
 });
 
-test('ten fires are capped across both sides for the whole five-minute window', () => {
+test('each side gets ten fires and the combined window cap is twenty', () => {
   const f = fixture({
     indicatorResult: at => {
-      const side = Math.floor((at - START - 180_000) / 5_000) % 2 === 0 ? 'UP' : 'DOWN';
+      const side = Math.floor((at - START - 180_000) / 6_000) % 2 === 0 ? 'UP' : 'DOWN';
       const base = signal(at);
       return {
         ...base,
@@ -282,18 +284,55 @@ test('ten fires are capped across both sides for the whole five-minute window', 
     },
   });
 
-  for (let index = 0; index < 10; index += 1) {
-    f.at(180 + index * 5, { upAsk: 0.25, downAsk: 0.25, upDepth: 10_000, downDepth: 10_000 });
+  for (let index = 0; index < 20; index += 1) {
+    f.at(180 + index * 6, { upAsk: 0.25, downAsk: 0.25, upDepth: 10_000, downDepth: 10_000 });
   }
   const schedule = f.bot.windowSchedules[String(START)];
-  assert.equal(f.bot.accounts['5m'].positions.length, 10);
-  assert.equal(schedule.totalTriggerCount, 10);
-  assert.equal(schedule.triggerStates.UP.triggerCount, 5);
-  assert.equal(schedule.triggerStates.DOWN.triggerCount, 5);
+  assert.equal(f.bot.accounts['5m'].positions.length, 20);
+  assert.equal(schedule.totalTriggerCount, 20);
+  assert.equal(schedule.triggerStates.UP.triggerCount, 10);
+  assert.equal(schedule.triggerStates.DOWN.triggerCount, 10);
 
-  f.at(230, { upAsk: 0.25, downAsk: 0.25, upDepth: 10_000, downDepth: 10_000 });
-  assert.equal(f.bot.accounts['5m'].positions.length, 10);
+  f.at(299, { upAsk: 0.25, downAsk: 0.25, upDepth: 10_000, downDepth: 10_000 });
+  assert.equal(f.bot.accounts['5m'].positions.length, 20);
   assert.equal(f.bot.records['5m'].decision.action, 'TRIGGER_LIMIT_REACHED');
+});
+
+test('reaching the UP limit still allows DOWN and blocks only further UP fires', () => {
+  const f = fixture({
+    indicatorResult: at => {
+      const offset = Math.round((at - START) / 1000) - 180;
+      const side = offset <= 54
+        ? offset % 6 === 0 ? 'UP' : null
+        : offset === 60 ? 'DOWN'
+          : offset === 66 ? 'UP' : null;
+      const base = signal(at);
+      return {
+        ...base,
+        side,
+        momentumProjection: {
+          ...base.momentumProjection,
+          upCanReachBeat: side === 'UP',
+          downCanReachBeat: side === 'DOWN',
+          upSecondsToBeat: side === 'UP' ? 10 : null,
+          downSecondsToBeat: side === 'DOWN' ? 10 : null,
+        },
+      };
+    },
+  });
+
+  for (let i = 0; i < 10; i += 1) {
+    f.at(180 + i * 6, { upAsk: 0.25, downAsk: 0.25, upDepth: 10_000 });
+    if (i < 9) f.at(181 + i * 6, { upAsk: 0.25, downAsk: 0.25, upDepth: 10_000 });
+  }
+  f.at(240, { upAsk: 0.25, downAsk: 0.25, downDepth: 10_000 });
+  assert.equal(f.bot.windowSchedules[String(START)].triggerStates.UP.triggerCount, 10);
+  assert.equal(f.bot.windowSchedules[String(START)].triggerStates.DOWN.triggerCount, 1);
+  assert.equal(f.bot.accounts['5m'].positions.length, 11);
+
+  f.at(246, { upAsk: 0.25, downAsk: 0.25, upDepth: 10_000, downDepth: 10_000 });
+  assert.equal(f.bot.accounts['5m'].positions.length, 11);
+  assert.equal(f.bot.records['5m'].decision.action, 'SIDE_TRIGGER_LIMIT_REACHED');
 });
 
 test('a trigger latch survives restart and only rearms after the setup becomes false', () => {
@@ -458,7 +497,7 @@ test('paper position settles at the official market winner and preserves the led
   assert.ok(f.bot.accounts['5m'].history[0].pnl > 0);
 });
 
-test('strategy replacement archives and clears the prior ledger at $5,000', async () => {
+test('strategy replacement archives the prior ledger and starts at $20,000', async () => {
   const f = fixture();
   const previous = {
     strategyId: OLD_STRATEGY_ID,
@@ -507,21 +546,22 @@ test('strategy replacement archives and clears the prior ledger at $5,000', asyn
 
   assert.equal(await restoreOrResetLedger(f.bot, previous, ClobDipStrategyBot.STRATEGY.id), 'reset');
   assert.equal(archived, 1);
-  assert.equal(f.bot.accounts['5m'].cash, 5000);
+  assert.equal(f.bot.accounts['5m'].cash, 20_000);
   assert.equal(f.bot.accounts['5m'].positions.length, 0);
   assert.equal(f.bot.accounts['5m'].history.length, 0);
-  assert.equal(f.bot.accounts['5m'].initialCapital, 5000);
+  assert.equal(f.bot.accounts['5m'].initialCapital, 20_000);
   assert.deepEqual(f.bot.windowSchedules, {});
   assert.equal(saved.strategyId, ClobDipStrategyBot.STRATEGY.id);
-  assert.equal(saved.strategyVersion, 8);
+  assert.equal(saved.strategyVersion, 9);
   assert.equal(saved.ledgerReset.archivedClosed, 1);
   assert.equal(saved.ledgerReset.archivedOpen, 1);
+  assert.equal(saved.ledgerReset.initialCapital, 20_000);
   assert.equal(saved.ledgerReset.archiveFile, 'old-ledger.json');
   assert.equal(saved.historyResetRequestId, ClobDipStrategyBot.RESET_REQUEST_ID);
   assert.notEqual(saved.historyResetRequestId, previous.historyResetRequestId);
 });
 
-test('reset archives the current ledger and starts the new $100-trigger strategy fresh', async () => {
+test('reset archives the current ledger and starts the $100-trigger strategy at $20,000', async () => {
   const f = fixture();
   const previous = {
     strategyId: ClobDipStrategyBot.STRATEGY.id,
@@ -574,11 +614,13 @@ test('reset archives the current ledger and starts the new $100-trigger strategy
     'reset',
   );
   assert.equal(archivedLedger, previous);
-  assert.equal(f.bot.accounts['5m'].cash, 5000);
+  assert.equal(f.bot.accounts['5m'].cash, 20_000);
+  assert.equal(f.bot.accounts['5m'].initialCapital, 20_000);
   assert.equal(f.bot.accounts['5m'].positions.length, 0);
   assert.equal(f.bot.accounts['5m'].history.length, 0);
-  assert.equal(saved.strategyVersion, 8);
+  assert.equal(saved.strategyVersion, 9);
   assert.equal(saved.historyResetRequestId, ClobDipStrategyBot.RESET_REQUEST_ID);
+  assert.equal(saved.ledgerReset.initialCapital, 20_000);
   assert.equal(saved.ledgerReset.archivedClosed, 1);
   assert.equal(saved.ledgerReset.archivedOpen, 1);
   assert.equal(saved.ledgerReset.archiveFile, 'shadow-era-ledger.json');
@@ -605,7 +647,7 @@ test('version-one indicator ledger upgrades without resetting balance or trades'
     historyResetRequestId: ClobDipStrategyBot.RESET_REQUEST_ID,
     accounts: {
       '5m': {
-        initialCapital: 5000,
+        initialCapital: 20_000,
         cash: 4959.5,
         positions: [priorPosition],
         history: [],
@@ -633,7 +675,7 @@ test('version-one indicator ledger upgrades without resetting balance or trades'
   assert.equal(archives, 0);
   assert.equal(f.bot.accounts['5m'].cash, 4959.5);
   assert.equal(f.bot.accounts['5m'].positions[0].id, 'v1-open');
-  assert.equal(persisted.strategyVersion, 8);
+  assert.equal(persisted.strategyVersion, 9);
   assert.equal(persisted.accounts['5m'].positions[0].id, 'v1-open');
 });
 
@@ -656,7 +698,7 @@ test('version-two indicator ledger upgrades without archiving or resetting histo
     historyResetRequestId: ClobDipStrategyBot.RESET_REQUEST_ID,
     accounts: {
       '5m': {
-        initialCapital: 5000,
+        initialCapital: 20_000,
         cash: 4994,
         positions: [],
         history: [trade],
@@ -678,7 +720,7 @@ test('version-two indicator ledger upgrades without archiving or resetting histo
   assert.equal(archived, false);
   assert.equal(f.bot.accounts['5m'].history[0].id, 'v2-closed');
   assert.equal(f.bot.accounts['5m'].cash, 4994);
-  assert.equal(persisted.strategyVersion, 8);
+  assert.equal(persisted.strategyVersion, 9);
   assert.equal(persisted.accounts['5m'].history[0].id, 'v2-closed');
 });
 
@@ -700,7 +742,7 @@ test('version-four paper ledger preserves balance and history through the minimu
     historyResetRequestId: ClobDipStrategyBot.RESET_REQUEST_ID,
     accounts: {
       '5m': {
-        initialCapital: 5000,
+        initialCapital: 20_000,
         cash: 5012,
         positions: [],
         history: [priorTrade],
@@ -720,7 +762,7 @@ test('version-four paper ledger preserves balance and history through the minimu
   assert.equal(await restoreOrResetLedger(f.bot, saved, ClobDipStrategyBot.STRATEGY.id), 'restored');
   assert.equal(f.bot.accounts['5m'].cash, 5012);
   assert.equal(f.bot.accounts['5m'].history[0].id, 'v4-closed');
-  assert.equal(persisted.strategyVersion, 8);
+  assert.equal(persisted.strategyVersion, 9);
 });
 
 test('restores the current version-5 ledger without archiving or resetting it', async () => {
@@ -741,7 +783,7 @@ test('restores the current version-5 ledger without archiving or resetting it', 
     historyResetRequestId: ClobDipStrategyBot.RESET_REQUEST_ID,
     accounts: {
       '5m': {
-        initialCapital: 5000,
+        initialCapital: 20_000,
         cash: 5012,
         positions: [],
         history: [priorTrade],
@@ -761,7 +803,7 @@ test('restores the current version-5 ledger without archiving or resetting it', 
   assert.equal(await restoreOrResetLedger(f.bot, saved, ClobDipStrategyBot.STRATEGY.id), 'restored');
   assert.equal(f.bot.accounts['5m'].cash, 5012);
   assert.equal(f.bot.accounts['5m'].history[0].id, 'v5-closed');
-  assert.equal(persisted.strategyVersion, 8);
+  assert.equal(persisted.strategyVersion, 9);
 });
 
 test('restores the deployed version-6 ledger without archiving or resetting it', async () => {
@@ -782,7 +824,7 @@ test('restores the deployed version-6 ledger without archiving or resetting it',
     historyResetRequestId: ClobDipStrategyBot.RESET_REQUEST_ID,
     accounts: {
       '5m': {
-        initialCapital: 5000,
+        initialCapital: 20_000,
         cash: 5006,
         positions: [],
         history: [priorTrade],
@@ -802,7 +844,7 @@ test('restores the deployed version-6 ledger without archiving or resetting it',
   assert.equal(await restoreOrResetLedger(f.bot, saved, ClobDipStrategyBot.STRATEGY.id), 'restored');
   assert.equal(f.bot.accounts['5m'].cash, 5006);
   assert.equal(f.bot.accounts['5m'].history[0].id, 'v6-closed');
-  assert.equal(persisted.strategyVersion, 8);
+  assert.equal(persisted.strategyVersion, 9);
 });
 
 test('restores the deployed version-7 ledger and derives its shared count and cooldown', async () => {
@@ -836,10 +878,10 @@ test('restores the deployed version-7 ledger and derives its shared count and co
   assert.equal(target.bot.accounts['5m'].positions.length, 1);
   assert.equal(target.bot.windowSchedules[String(START)].totalTriggerCount, 1);
   assert.equal(target.bot.windowSchedules[String(START)].lastTriggerAt, START + 180_000);
-  assert.equal(persisted.strategyVersion, 8);
+  assert.equal(persisted.strategyVersion, 9);
 });
 
-test('requested reset archives the existing same-strategy ledger and starts at $5,000', async () => {
+test('requested reset archives the existing same-strategy ledger and starts at $20,000', async () => {
   const f = fixture();
   const priorTrade = {
     id: 'pre-reset-trade',
@@ -878,11 +920,12 @@ test('requested reset archives the existing same-strategy ledger and starts at $
 
   assert.equal(await restoreOrResetLedger(f.bot, previous, ClobDipStrategyBot.STRATEGY.id), 'reset');
   assert.equal(archived, previous);
-  assert.equal(f.bot.accounts['5m'].cash, 5000);
-  assert.equal(f.bot.accounts['5m'].initialCapital, 5000);
+  assert.equal(f.bot.accounts['5m'].cash, 20_000);
+  assert.equal(f.bot.accounts['5m'].initialCapital, 20_000);
   assert.equal(f.bot.accounts['5m'].history.length, 0);
-  assert.equal(persisted.strategyVersion, 8);
+  assert.equal(persisted.strategyVersion, 9);
   assert.equal(persisted.historyResetRequestId, ClobDipStrategyBot.RESET_REQUEST_ID);
+  assert.equal(persisted.ledgerReset.initialCapital, 20_000);
   assert.equal(persisted.ledgerReset.archivedClosed, 1);
   assert.equal(persisted.ledgerReset.archiveFile, 'before-beat-gate-reset.json');
 });
@@ -987,7 +1030,7 @@ test('CLOB WebSocket updates both live quotes without changing entry rules or us
     assert.equal(live.websocket.status, 'CONNECTED');
     assert.equal(live.quotes.UP.bestAsk, 0.52);
     assert.equal(live.quotes.DOWN.bestAsk, 0.49);
-    assert.equal(ClobDipStrategyBot.STRATEGY.maxEntriesPerWindow, 10);
+    assert.equal(ClobDipStrategyBot.STRATEGY.maxEntriesPerWindow, 20);
     assert.equal(ClobDipStrategyBot.STRATEGY.triggerBudgetUsd, 100);
     assert.equal(restBookCalls, 0);
   } finally {
