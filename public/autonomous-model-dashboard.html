@@ -90,7 +90,7 @@
       <div class="list" style="margin-top:9px">
         <div class="row"><div class="rowMain"><b>Momentum direction</b><small>Take the median BTCUSDT price velocity from the latest 5, 10, and 20 seconds. At least two horizons must agree on direction, and the linear estimate must reach Polymarket’s official price-to-beat before the window closes. This is an unvalidated heuristic, not a measured probability.</small></div></div>
         <div class="row"><div class="rowMain"><b>Entry price gates</b><small>Evaluate from the moment the window opens until it closes. Either projected side’s best ask must be at least $0.05 and strictly below $0.40. This is the activation threshold; the taker sweep may continue through asks up to $0.99.</small></div></div>
-        <div class="row"><div class="rowMain"><b>Fresh triggers</b><small>Each side fires once when its full setup first becomes true. It rearms only after the setup becomes false, then may fire again if it newly qualifies. There is no fixed number-of-entries-per-window cap; available paper cash limits entries.</small></div></div>
+        <div class="row"><div class="rowMain"><b>Fresh triggers</b><small id="triggerPolicy">0 / 10 fires this window · at least 5 seconds between triggers</small><small>UP and DOWN share one 10-fire limit per window. A side rearms only after its full setup becomes false; each new trigger must also respect the global five-second gap.</small></div></div>
         <div class="row"><div class="rowMain"><b>Paper fills and exits</b><small>Each trigger spends up to $100 total, including market fees, against visible ask depth. The sweep can pay up to $0.99 per share after the eligible ask band is met. Hold every position to official resolution. No live orders are used.</small></div></div>
         <div class="row"><div class="rowMain"><b>Data limitation</b><small>Polymarket’s price-to-beat provides the opening reference. Binance BTCUSDT ticks approximate price movement, but they are not Chainlink settlement ticks. The strategy is paper-only and has no established profitability.</small></div></div>
       </div>
@@ -142,6 +142,10 @@
     $('openCount').textContent=String(a.positions?.length||0);$('openLabel').textContent=String(a.positions?.length||0);
     $('windowTitle').textContent=w.title||'Finding current BTC window';
     $('clock').textContent=w.start?`${Math.floor(w.secondsElapsed/60)}:${String(w.secondsElapsed%60).padStart(2,'0')} elapsed · ${w.secondsRemaining}s left`:'—';
+    const triggerLimit=Number.isFinite(Number(w.maximumEntriesPerWindow))?Number(w.maximumEntriesPerWindow):10;
+    const triggerCount=Math.max(0,Number(w.triggerCount)||0);
+    const cooldownSeconds=Math.max(0,Number(w.triggerCooldownMs??5000))/1000;
+    $('triggerPolicy').textContent=`${triggerCount} / ${triggerLimit} fires this window · ${cooldownSeconds}s minimum gap`;
     const action=d.action||w.phase||'WAIT';
     $('phase').textContent=String(action).replaceAll('_',' ');
     $('phase').className='badge '+(action==='TRADED'?'good':action==='SKIPPED'?'warn':'');

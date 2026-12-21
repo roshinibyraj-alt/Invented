@@ -14,6 +14,8 @@ const MAX_SWEEP_ASK = 0.99;
 const ENTRY_START_SECONDS_ELAPSED = 0;
 const ENTRY_WINDOW_MAX_SECONDS_REMAINING = (5 * 60) - ENTRY_START_SECONDS_ELAPSED;
 const ENTRY_TRIGGER_MAX_ASK = 0.40;
+const MAX_TRIGGER_FIRES_PER_WINDOW = 10;
+const GLOBAL_TRIGGER_COOLDOWN_MS = 5_000;
 const PREVIOUS_STRATEGY_IDS = Object.freeze([
   'invented-btc5m-clob-dip-10s-v1',
   'invented-btc5m-autonomous-learning-v1',
@@ -28,11 +30,12 @@ const STRATEGY = Object.freeze({
   name: 'BTC 5m · momentum-to-beat fresh-trigger',
   mode: 'PAPER',
   liveTradingEnabled: false,
-  version: 7,
+  version: 8,
   timeframes: Object.freeze(['5m']),
   windowDurationMs: 5 * 60_000,
   startingCapital: STARTING_CAPITAL,
-  maxEntriesPerWindow: null,
+  maxEntriesPerWindow: MAX_TRIGGER_FIRES_PER_WINDOW,
+  triggerCooldownMs: GLOBAL_TRIGGER_COOLDOWN_MS,
   triggerBudgetUsd: TRIGGER_BUDGET_USD,
   minTriggerAsk: MIN_TRIGGER_ASK,
   maxSweepAsk: MAX_SWEEP_ASK,
@@ -40,8 +43,8 @@ const STRATEGY = Object.freeze({
   entryThresholds: Object.freeze({
     '0sElapsedToWindowClose': ENTRY_TRIGGER_MAX_ASK,
   }),
-  entryRule: 'From the moment the five-minute window opens, evaluate every fresh BTC tick and CLOB quote through window close. Either side may trigger when its best ask is at least $0.05 and strictly below $0.40. A robust median 5/10/20-second BTCUSDT velocity must project a move through Polymarket’s exact price-to-beat before window close. Fire once per fresh qualifying transition on each side; rearm only after its condition becomes false.',
-  execution: 'Paper-only. Each fresh trigger spends up to $100 total including the market fee, sweeping visible asks through $0.99. The activation ask must be at least $0.05 and strictly below $0.40; the sweep may continue through higher visible asks up to $0.99. Binance BTCUSDT ticks approximate movement; the official Polymarket opening reference supplies the beat. Hold to market resolution.',
+  entryRule: 'From the moment the five-minute window opens, evaluate every fresh BTC tick and CLOB quote through window close. Either side may trigger when its best ask is at least $0.05 and strictly below $0.40. A robust median 5/10/20-second BTCUSDT velocity must project a move through Polymarket’s exact price-to-beat before window close. Fire once per fresh qualifying transition on each side, with at least five seconds between fires and a maximum of 10 fires combined across UP and DOWN in each window.',
+  execution: 'Paper-only. Each fresh trigger spends up to $100 total including the market fee, sweeping visible asks through $0.99. The activation ask must be at least $0.05 and strictly below $0.40; the sweep may continue through higher visible asks up to $0.99. At most 10 trigger fires are accepted per window across both sides, with a global five-second cooldown. Binance BTCUSDT ticks approximate movement; the official Polymarket opening reference supplies the beat. Hold to market resolution.',
   exitRule: 'Hold each paper position through official market resolution. No early take-profit or stop-loss.',
   warning: 'The directional projection is an unvalidated linear-momentum heuristic, not a measured win probability or profitability guarantee. Binance BTCUSDT is a movement proxy, not Polymarket Chainlink settlement data. Paper-only; no live orders.',
 });
@@ -221,6 +224,8 @@ class ClobDipStrategyBot extends CalibratedBot {
         signalFinalized: false,
         indicator: null,
         probabilitySamples: [],
+        totalTriggerCount: 0,
+        lastTriggerAt: null,
         triggerStates: Object.fromEntries(SIDES.map(side => [side, {
           armed: true,
           triggerCount: 0,
@@ -500,6 +505,17 @@ class ClobDipStrategyBot extends CalibratedBot {
     const secondsRemaining = Math.max(0, (Number(market.end) - now) / 1000);
     const triggerThreshold = thresholdForSecondsRemaining(secondsRemaining);
     const projection = indicator?.momentumProjection;
+    if (schedule.totalTriggerCount >= MAX_TRIGGER_FIRES_PER_WINDOW) {
+      this.recordDecision(record, 'TRIGGER_LIMIT_REACHED',
+        `The combined ${MAX_TRIGGER_FIRES_PER_WINDOW}-trigger limit for this window has been reached.`, {
+          indicator,
+          secondsRemaining,
+          triggerThreshold,
+          triggerCount: schedule.totalTriggerCount,
+          maximumEntriesPerWindow: MAX_TRIGGER_FIRES_PER_WINDOW,
+        });
+      return;
+    }
     if (triggerThreshold == null) {
       for (const side of SIDES) schedule.triggerStates[side].armed = true;
       this.recordDecision(record, 'WAIT', 'Entries are eligible from the window open and remain active until the window closes.', {
@@ -517,6 +533,7 @@ class ClobDipStrategyBot extends CalibratedBot {
     }
 
     const qualifyingSides = [];
+    const coolingSides = [];
     for (const side of SIDES) {
       const canReachBeat = side === 'UP'
         ? projection.upCanReachBeat
@@ -531,10 +548,17 @@ class ClobDipStrategyBot extends CalibratedBot {
         continue;
       }
       if (!triggerState.armed) continue;
+      if (schedule.lastTriggerAt != null
+        && now - schedule.lastTriggerAt < GLOBAL_TRIGGER_COOLDOWN_MS) {
+        coolingSides.push(side);
+        continue;
+      }
       triggerState.armed = false;
       triggerState.triggerCount += 1;
       triggerState.lastTriggeredAt = now;
       triggerState.lastTriggerId = `${market.start}-${side}-${triggerState.triggerCount}`;
+      schedule.totalTriggerCount += 1;
+      schedule.lastTriggerAt = now;
       const secondsToBeat = side === 'UP'
         ? projection.upSecondsToBeat
         : projection.downSecondsToBeat;
@@ -550,6 +574,22 @@ class ClobDipStrategyBot extends CalibratedBot {
     }
 
     if (!qualifyingSides.length) {
+      if (coolingSides.length) {
+        const cooldownRemainingMs = Math.max(
+          0,
+          GLOBAL_TRIGGER_COOLDOWN_MS - (now - schedule.lastTriggerAt),
+        );
+        this.recordDecision(record, 'TRIGGER_COOLDOWN',
+          `The global trigger cooldown is active; the next trigger may fire in ${(cooldownRemainingMs / 1000).toFixed(1)}s if its setup remains valid.`, {
+            indicator,
+            secondsRemaining,
+            triggerThreshold,
+            coolingSides,
+            triggerCount: schedule.totalTriggerCount,
+            cooldownRemainingMs,
+          });
+        return;
+      }
       const projectionSide = projection.upCanReachBeat
         ? 'UP'
         : projection.downCanReachBeat ? 'DOWN' : null;
@@ -609,7 +649,7 @@ class ClobDipStrategyBot extends CalibratedBot {
     const account = saved?.accounts?.['5m'];
     if (saved?.strategyId !== STRATEGY.id
       || saved?.historyResetRequestId !== RESET_REQUEST_ID
-      || ![1, 2, 4, 5, 6, STRATEGY.version].includes(Number(saved?.strategyVersion))
+      || ![1, 2, 4, 5, 6, 7, STRATEGY.version].includes(Number(saved?.strategyVersion))
       || !account || Number(account.initialCapital) !== STARTING_CAPITAL
       || !Number.isFinite(Number(account.cash)) || Number(account.cash) < -EPS
       || !Array.isArray(account.positions) || !Array.isArray(account.history)
@@ -633,6 +673,22 @@ class ClobDipStrategyBot extends CalibratedBot {
     this.windowSchedules = {};
     for (const [key, schedule] of Object.entries(saved.windowSchedules || {})) {
       if (!schedule || !Number.isFinite(Number(schedule.windowStart))) continue;
+      const triggerStates = Object.fromEntries(SIDES.map(side => [side, {
+        armed: schedule.triggerStates?.[side]?.armed !== false,
+        triggerCount: Math.max(0, Number(schedule.triggerStates?.[side]?.triggerCount) || 0),
+        lastTriggeredAt: Number(schedule.triggerStates?.[side]?.lastTriggeredAt) || null,
+        lastTriggerId: schedule.triggerStates?.[side]?.lastTriggerId || null,
+      }]));
+      const legacyTriggerCount = SIDES.reduce(
+        (total, side) => total + triggerStates[side].triggerCount,
+        0,
+      );
+      const savedTriggerCount = Number(schedule.totalTriggerCount);
+      const savedLastTriggerAt = Number(schedule.lastTriggerAt);
+      const latestSideTriggerAt = Math.max(
+        0,
+        ...SIDES.map(side => triggerStates[side].lastTriggeredAt || 0),
+      );
       this.windowSchedules[key] = {
         windowStart: Number(schedule.windowStart),
         signals: { UP: schedule.signals?.UP || null, DOWN: schedule.signals?.DOWN || null },
@@ -640,13 +696,15 @@ class ClobDipStrategyBot extends CalibratedBot {
         signalFinalized: Boolean(schedule.signalFinalized),
         indicator: schedule.indicator || null,
         probabilitySamples: Array.isArray(schedule.probabilitySamples) ? schedule.probabilitySamples.slice(-20) : [],
-          triggerStates: Object.fromEntries(SIDES.map(side => [side, {
-            armed: schedule.triggerStates?.[side]?.armed !== false,
-            triggerCount: Math.max(0, Number(schedule.triggerStates?.[side]?.triggerCount) || 0),
-            lastTriggeredAt: Number(schedule.triggerStates?.[side]?.lastTriggeredAt) || null,
-            lastTriggerId: schedule.triggerStates?.[side]?.lastTriggerId || null,
-          }])),
-          attempts: Array.isArray(schedule.attempts) ? schedule.attempts.slice(0, 200) : [],
+        totalTriggerCount: Math.max(
+          legacyTriggerCount,
+          Number.isFinite(savedTriggerCount) ? Math.max(0, Math.floor(savedTriggerCount)) : 0,
+        ),
+        lastTriggerAt: Number.isFinite(savedLastTriggerAt) && savedLastTriggerAt > 0
+          ? savedLastTriggerAt
+          : latestSideTriggerAt || null,
+        triggerStates,
+        attempts: Array.isArray(schedule.attempts) ? schedule.attempts.slice(0, 200) : [],
       };
     }
     this.records['5m'].entryDepths = {};
@@ -754,7 +812,14 @@ class ClobDipStrategyBot extends CalibratedBot {
       status: record.status,
       decision: record.decision || null,
       evaluationMode: 'Every fresh Binance trade tick and CLOB WebSocket quote update',
-      maximumEntriesPerWindow: null,
+      maximumEntriesPerWindow: MAX_TRIGGER_FIRES_PER_WINDOW,
+      triggerCount: schedule?.totalTriggerCount || 0,
+      triggerSlotsRemaining: Math.max(
+        0,
+        MAX_TRIGGER_FIRES_PER_WINDOW - (schedule?.totalTriggerCount || 0),
+      ),
+      triggerCooldownMs: GLOBAL_TRIGGER_COOLDOWN_MS,
+      lastTriggerAt: schedule?.lastTriggerAt || null,
       entryBudgetUsd: TRIGGER_BUDGET_USD,
       minTriggerAsk: MIN_TRIGGER_ASK,
       maxSweepAsk: MAX_SWEEP_ASK,
