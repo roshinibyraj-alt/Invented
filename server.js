@@ -163,7 +163,8 @@ function compactDashboardState(state) {
       'trainingSamplesPerWindow',
         'evaluationMode', 'maxEntriesPerWindow', 'riskBudgetPercent',
         'modelUncertaintyHaircut', 'minimumNetEdge', 'entryRule',
-        'triggerBudgetUsd', 'minTriggerAsk', 'maxSweepAsk', 'entryThresholds',
+      'triggerBudgetUsd', 'minTriggerAsk', 'maxSweepAsk',
+      'entryWindowStartsAfterSecondsElapsed', 'entryThresholds', 'version',
     ]),
     model: pick(state.model, [
       'status', 'direction', 'btcStartPrice', 'btcPrice', 'btcMovePct',

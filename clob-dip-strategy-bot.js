@@ -11,10 +11,9 @@ const RESET_REQUEST_ID = 'invented-btc5m-momentum-cross-reset-20261221-v1';
 const TRIGGER_BUDGET_USD = 100;
 const MIN_TRIGGER_ASK = 0.05;
 const MAX_SWEEP_ASK = 0.99;
-const EARLY_LATE_WINDOW_SECONDS = 120;
-const FINAL_MINUTE_SECONDS = 60;
-const LATE_WINDOW_MAX_ASK = 0.30;
-const FINAL_MINUTE_MAX_ASK = 0.20;
+const ENTRY_START_SECONDS_ELAPSED = 120;
+const ENTRY_WINDOW_MAX_SECONDS_REMAINING = (5 * 60) - ENTRY_START_SECONDS_ELAPSED;
+const ENTRY_TRIGGER_MAX_ASK = 0.40;
 const PREVIOUS_STRATEGY_IDS = Object.freeze([
   'invented-btc5m-clob-dip-10s-v1',
   'invented-btc5m-autonomous-learning-v1',
@@ -29,7 +28,7 @@ const STRATEGY = Object.freeze({
   name: 'BTC 5m · momentum-to-beat fresh-trigger',
   mode: 'PAPER',
   liveTradingEnabled: false,
-  version: 5,
+  version: 6,
   timeframes: Object.freeze(['5m']),
   windowDurationMs: 5 * 60_000,
   startingCapital: STARTING_CAPITAL,
@@ -37,12 +36,12 @@ const STRATEGY = Object.freeze({
   triggerBudgetUsd: TRIGGER_BUDGET_USD,
   minTriggerAsk: MIN_TRIGGER_ASK,
   maxSweepAsk: MAX_SWEEP_ASK,
+  entryWindowStartsAfterSecondsElapsed: ENTRY_START_SECONDS_ELAPSED,
   entryThresholds: Object.freeze({
-    '61-120sRemaining': LATE_WINDOW_MAX_ASK,
-    '1-60sRemaining': FINAL_MINUTE_MAX_ASK,
+    '120sElapsedToWindowClose': ENTRY_TRIGGER_MAX_ASK,
   }),
-  entryRule: 'During the final 120 seconds, evaluate every fresh BTC tick and CLOB quote. The selected side’s best ask must be at least $0.05 and below $0.30 in the 61–120-second band, or at least $0.05 and below $0.20 in the final 60 seconds. A robust median 5/10/20-second BTCUSDT velocity must project a move through Polymarket’s exact price-to-beat before window close. Fire once per fresh qualifying transition on each side; rearm only after its condition becomes false.',
-  execution: 'Paper-only. Each fresh trigger spends up to $100 total including the market fee, sweeping visible asks through $0.99. The activation ask must be at least $0.05 and below the active time-based threshold; the sweep may continue through higher visible asks up to $0.99. Binance BTCUSDT ticks approximate movement; the official Polymarket opening reference supplies the beat. Hold to market resolution.',
+  entryRule: 'After 120 seconds have elapsed in the five-minute window, evaluate every fresh BTC tick and CLOB quote through window close. Either side may trigger when its best ask is at least $0.05 and strictly below $0.40. A robust median 5/10/20-second BTCUSDT velocity must project a move through Polymarket’s exact price-to-beat before window close. Fire once per fresh qualifying transition on each side; rearm only after its condition becomes false.',
+  execution: 'Paper-only. Each fresh trigger spends up to $100 total including the market fee, sweeping visible asks through $0.99. The activation ask must be at least $0.05 and strictly below $0.40; the sweep may continue through higher visible asks up to $0.99. Binance BTCUSDT ticks approximate movement; the official Polymarket opening reference supplies the beat. Hold to market resolution.',
   exitRule: 'Hold each paper position through official market resolution. No early take-profit or stop-loss.',
   warning: 'The directional projection is an unvalidated linear-momentum heuristic, not a measured win probability or profitability guarantee. Binance BTCUSDT is a movement proxy, not Polymarket Chainlink settlement data. Paper-only; no live orders.',
 });
@@ -72,10 +71,8 @@ function unitFee(price, fees) {
 function thresholdForSecondsRemaining(secondsRemaining) {
   if (!Number.isFinite(Number(secondsRemaining))
     || Number(secondsRemaining) <= 0
-    || Number(secondsRemaining) > EARLY_LATE_WINDOW_SECONDS) return null;
-  return Number(secondsRemaining) <= FINAL_MINUTE_SECONDS
-    ? FINAL_MINUTE_MAX_ASK
-    : LATE_WINDOW_MAX_ASK;
+    || Number(secondsRemaining) > ENTRY_WINDOW_MAX_SECONDS_REMAINING) return null;
+  return ENTRY_TRIGGER_MAX_ASK;
 }
 
 function buildBuyPlan(book, market, cash, maxStakeUsd = TRIGGER_BUDGET_USD, maxAsk = MAX_SWEEP_ASK) {
@@ -505,7 +502,7 @@ class ClobDipStrategyBot extends CalibratedBot {
     const projection = indicator?.momentumProjection;
     if (triggerThreshold == null) {
       for (const side of SIDES) schedule.triggerStates[side].armed = true;
-      this.recordDecision(record, 'WAIT', 'Entries are only evaluated during the final 120 seconds of the window.', {
+      this.recordDecision(record, 'WAIT', 'Entries begin after 120 seconds have elapsed and remain active until the window closes.', {
         indicator, secondsRemaining,
       });
       return;
@@ -612,7 +609,7 @@ class ClobDipStrategyBot extends CalibratedBot {
     const account = saved?.accounts?.['5m'];
     if (saved?.strategyId !== STRATEGY.id
       || saved?.historyResetRequestId !== RESET_REQUEST_ID
-      || ![1, 2, 4, STRATEGY.version].includes(Number(saved?.strategyVersion))
+      || ![1, 2, 4, 5, STRATEGY.version].includes(Number(saved?.strategyVersion))
       || !account || Number(account.initialCapital) !== STARTING_CAPITAL
       || !Number.isFinite(Number(account.cash)) || Number(account.cash) < -EPS
       || !Array.isArray(account.positions) || !Array.isArray(account.history)

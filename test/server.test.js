@@ -100,7 +100,9 @@ test('compact dashboard state keeps chart extrema and avoids returning the full 
       id: 'momentum', warning: 'Paper only', schedule: 'Every tick',
       entryRule: 'Median BTC momentum projection', maxBuysPerWindow: null,
       maxEntriesPerWindow: null, triggerBudgetUsd: 100, minTriggerAsk: 0.05, maxSweepAsk: 0.99,
-      entryThresholds: { '61-120sRemaining': 0.3, '1-60sRemaining': 0.2 },
+      entryWindowStartsAfterSecondsElapsed: 120,
+      entryThresholds: { '120sElapsedToWindowClose': 0.4 },
+      version: 6,
       evaluationMode: 'Every fresh Binance trade tick and CLOB book refresh',
       maxSharesPerWindow: 800, privateDetail: 'not for dashboard',
     },
@@ -128,7 +130,7 @@ test('compact dashboard state keeps chart extrema and avoids returning the full 
         maximumEntriesPerWindow: null,
         entryBudgetUsd: 100,
         minTriggerAsk: 0.05,
-        activeEntryThreshold: 0.2,
+        activeEntryThreshold: 0.4,
         maxSweepAsk: 0.99,
         priceToBeat: 100050,
         momentumProjection: {
@@ -223,7 +225,7 @@ test('compact dashboard state keeps chart extrema and avoids returning the full 
     assert.equal(result.currentWindow.nextEntryShares, 100);
     assert.equal(result.currentWindow.entryBudgetUsd, 100);
     assert.equal(result.currentWindow.minTriggerAsk, 0.05);
-    assert.equal(result.currentWindow.activeEntryThreshold, 0.2);
+    assert.equal(result.currentWindow.activeEntryThreshold, 0.4);
     assert.equal(result.currentWindow.maxSweepAsk, 0.99);
     assert.equal(result.currentWindow.priceToBeat, 100050);
     assert.equal(result.currentWindow.momentumProjection.velocityUsdPerSecond, -2);
@@ -236,13 +238,14 @@ test('compact dashboard state keeps chart extrema and avoids returning the full 
   assert.equal(result.currentWindow.signalFinalized, true);
   assert.equal(result.currentWindow.buysBySide.UP, 2);
   assert.equal(result.strategy.entryRule, 'Median BTC momentum projection');
+    assert.equal(result.strategy.entryWindowStartsAfterSecondsElapsed, 120);
+    assert.equal(result.strategy.version, 6);
     assert.equal(result.strategy.maxEntriesPerWindow, null);
     assert.equal(result.strategy.triggerBudgetUsd, 100);
     assert.equal(result.strategy.minTriggerAsk, 0.05);
     assert.equal(result.strategy.maxSweepAsk, 0.99);
     assert.deepEqual(result.strategy.entryThresholds, {
-      '61-120sRemaining': 0.3,
-      '1-60sRemaining': 0.2,
+      '120sElapsedToWindowClose': 0.4,
     });
    assert.equal(result.feed.source, 'Polymarket CLOB + Binance');
    assert.equal(result.feed.btcPriceFeed, 'BINANCE_SPOT_PROXY');
@@ -363,7 +366,7 @@ test('root and paired routes serve the BTC momentum paper dashboard', async t =>
   assert.match(html, /id="downAsk"/);
   assert.match(html, /median BTCUSDT price velocity/i);
   assert.match(html, /id="tradeCount"/);
-  assert.match(html, /final 120 seconds/i);
+  assert.match(html, /after 2:00 has elapsed/i);
   assert.match(html, /up to \$100 total, including market fees/i);
   assert.match(html, /up to \$0\.99 per share/i);
   assert.match(html, /Binance proxy · not Chainlink/i);

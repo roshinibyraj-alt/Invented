@@ -22,13 +22,8 @@ function mean(values) {
   return values.length ? values.reduce((sum, value) => sum + value, 0) / values.length : null;
 }
 
-function median(values) {
-  if (!values.length) return null;
-  const sorted = [...values].sort((left, right) => left - right);
-  const middle = Math.floor(sorted.length / 2);
-  return sorted.length % 2
-    ? sorted[middle]
-    : (sorted[middle - 1] + sorted[middle]) / 2;
+function medianOfThree(a, b, c) {
+  return Math.max(Math.min(a, b), Math.min(Math.max(a, b), c));
 }
 
 function standardDeviation(values) {
@@ -70,13 +65,24 @@ function averageTrueRange(candles, period = 14) {
 }
 
 function pointAtOrBefore(points, targetAt, maxAgeMs = 2_500) {
-  for (let index = points.length - 1; index >= 0; index -= 1) {
-    const point = points[index];
-    if (Number(point.at) <= targetAt) {
-      return targetAt - Number(point.at) <= maxAgeMs ? point : null;
+  // Binance aggregate-trade events append in timestamp order. Find the
+  // rightmost eligible tick so duplicate millisecond timestamps keep the
+  // same selection as the former backwards scan.
+  let low = 0;
+  let high = points.length - 1;
+  let match = -1;
+  while (low <= high) {
+    const middle = low + Math.floor((high - low) / 2);
+    if (Number(points[middle].at) <= targetAt) {
+      match = middle;
+      low = middle + 1;
+    } else {
+      high = middle - 1;
     }
   }
-  return null;
+  if (match < 0) return null;
+  const point = points[match];
+  return targetAt - Number(point.at) <= maxAgeMs ? point : null;
 }
 
 function weightedScore(supports) {
@@ -165,7 +171,11 @@ function evaluateDirectionalIndicator({
   if (momentumVelocities.length === 3) {
     const referenceAdjustedSpot = windowOpen + (spot - binanceWindowOpen);
     const distanceFromBeat = referenceAdjustedSpot - windowOpen;
-    const medianVelocity = median(momentumVelocities.map(point => point.velocityUsdPerSecond));
+    const medianVelocity = medianOfThree(
+      momentumVelocities[0].velocityUsdPerSecond,
+      momentumVelocities[1].velocityUsdPerSecond,
+      momentumVelocities[2].velocityUsdPerSecond,
+    );
     const positiveHorizonCount = momentumVelocities
       .filter(point => point.velocityUsdPerSecond > 0).length;
     const negativeHorizonCount = momentumVelocities
@@ -497,5 +507,7 @@ module.exports = {
   calculateEma,
   calculateRsi,
   evaluateDirectionalIndicator,
+  medianOfThree,
+  pointAtOrBefore,
   weightedScore,
 };

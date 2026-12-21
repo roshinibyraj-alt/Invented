@@ -81,7 +81,7 @@ test('mobile dashboard renders momentum projections, trigger state, buys and pap
       signalFinalized: true,
       nextEntryShares: 190,
       nextStakeUsd: 100,
-      activeEntryThreshold: 0.3,
+      activeEntryThreshold: 0.4,
       minTriggerAsk: 0.05,
       momentumProjection: {
         velocityUsdPerSecond: 5.2,
@@ -121,7 +121,7 @@ test('mobile dashboard renders momentum projections, trigger state, buys and pap
   assert.equal(elements.get('nextShares').textContent, '$100.00 including fees');
   assert.equal(elements.get('indicatorScore').textContent, '+$5.20/s');
   assert.equal(elements.get('modelProbability').textContent, 'UP · 9.6s');
-  assert.equal(elements.get('netEdge').textContent, '≥ $0.050 · < $0.300');
+  assert.equal(elements.get('netEdge').textContent, '≥ $0.050 · < $0.400');
   assert.equal(elements.get('btcSpot').textContent, '$100,000 / $100,050');
   assert.equal(elements.get('upAsk').textContent, '$0.500');
   assert.match(elements.get('upQuoteMeta').textContent, /CLOB WS CONNECTED · quote/);
@@ -142,13 +142,13 @@ test('dashboard polls compact CLOB WebSocket quotes every 250ms', () => {
   assert.match(html, /setInterval\(refreshLiveQuotes,250\)/);
 });
 
-test('dashboard explains momentum crossings, staged ask gates, fresh triggers, and paper-only execution', () => {
+test('dashboard explains momentum crossings, the uniform ask gate, fresh triggers, and paper execution', () => {
   assert.match(html, /name="viewport"/);
   assert.match(html, /momentum projection against Polymarket’s price-to-beat/i);
   assert.match(html, /median BTCUSDT price velocity from the latest 5, 10, and 20 seconds/i);
+  assert.match(html, /after 2:00 has elapsed/i);
   assert.match(html, /best ask must be at least \$0\.05/i);
-  assert.match(html, /then below \$0\.30/i);
-  assert.match(html, /below \$0\.20/i);
+  assert.match(html, /strictly below \$0\.40/i);
   assert.match(html, /one per fresh setup/i);
   assert.match(html, /up to \$100 total, including market fees/i);
   assert.match(html, /up to \$0\.99 per share/i);

@@ -8,6 +8,8 @@ const {
   calculateEma,
   calculateRsi,
   evaluateDirectionalIndicator,
+  medianOfThree,
+  pointAtOrBefore,
 } = require('../clob-btc-directional-indicator');
 
 const START = Math.floor(1_750_000_000_000 / 300_000) * 300_000;
@@ -75,6 +77,40 @@ function evaluate(overrides = {}) {
     ...overrides,
   });
 }
+
+test('median-of-three returns the same middle value without sorting or allocating', () => {
+  const samples = [
+    [-4, 2, 9],
+    [9, -4, 2],
+    [2, 9, -4],
+    [3.5, 3.5, -1],
+    [-0.25, 0.75, 0.1],
+  ];
+  for (const values of samples) {
+    const expected = [...values].sort((a, b) => a - b)[1];
+    assert.equal(medianOfThree(...values), expected);
+  }
+});
+
+test('binary history lookup matches the previous backward scan, including equal timestamps', () => {
+  const points = Array.from({ length: 2_000 }, (_, index) => ({
+    at: Math.floor(index / 2) * 10,
+    price: 100_000 + index,
+  }));
+  for (let targetAt = -20; targetAt <= 10_020; targetAt += 17) {
+    for (const maxAgeMs of [0, 15, 2_500]) {
+      let expected = null;
+      for (let index = points.length - 1; index >= 0; index -= 1) {
+        const point = points[index];
+        if (Number(point.at) <= targetAt) {
+          expected = targetAt - Number(point.at) <= maxAgeMs ? point : null;
+          break;
+        }
+      }
+      assert.equal(pointAtOrBefore(points, targetAt, maxAgeMs), expected);
+    }
+  }
+});
 
 test('published indicator component weights add up to 100 points', () => {
   assert.equal(Object.values(COMPONENT_WEIGHTS).reduce((sum, weight) => sum + weight, 0), 100);
