@@ -146,7 +146,7 @@ test('dashboard explains momentum crossings, the uniform ask gate, fresh trigger
   assert.match(html, /name="viewport"/);
   assert.match(html, /momentum projection against Polymarket’s price-to-beat/i);
   assert.match(html, /median BTCUSDT price velocity from the latest 5, 10, and 20 seconds/i);
-  assert.match(html, /after 2:00 has elapsed/i);
+  assert.match(html, /from the moment the window opens/i);
   assert.match(html, /best ask must be at least \$0\.05/i);
   assert.match(html, /strictly below \$0\.40/i);
   assert.match(html, /one per fresh setup/i);

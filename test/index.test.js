@@ -27,7 +27,7 @@ test('paper startup banner describes the BTC momentum strategy and blocks live o
   const source = fs.readFileSync(require.resolve('../index'), 'utf8')
     + fs.readFileSync(require.resolve('../clob-dip-strategy-bot'), 'utf8');
   assert.match(source, /BTC momentum-to-beat strategy/i);
-  assert.match(source, /after 120 seconds have elapsed/i);
+  assert.match(source, /from each five-minute window open/i);
   assert.match(source, /best ask >= \$0\.05/i);
   assert.match(source, /one \$100 fresh-trigger sweep/i);
   assert.match(source, /max ask \$0\.99/i);

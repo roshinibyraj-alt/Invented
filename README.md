@@ -4,8 +4,8 @@ The service paper-trades Polymarket BTC five-minute UP/DOWN markets. It compares
 
 ## Active strategy
 
-- After 120 seconds have elapsed, compute median linear BTCUSDT price velocity across 5-, 10-, and 20-second horizons on each fresh tick. Require at least two horizons to agree on direction, then estimate whether that direction reaches Polymarket’s price-to-beat before the window closes.
-- From 2:00 elapsed until the window closes, either projected side may trigger when its fresh best ask is at least $0.05 and strictly below $0.40. The $0.40 value is an activation threshold; the taker sweep may pay up to $0.99.
+- From the moment each five-minute window opens, compute median linear BTCUSDT price velocity across 5-, 10-, and 20-second horizons on each fresh tick. Require at least two horizons to agree on direction, then estimate whether that direction reaches Polymarket’s price-to-beat before the window closes.
+- From 0:00 elapsed until the window closes, either projected side may trigger when its fresh best ask is at least $0.05 and strictly below $0.40. The $0.40 value is an activation threshold; the taker sweep may pay up to $0.99.
 - Fire one entry on each newly qualifying setup, independently by side. A side rearms only after its full setup becomes false, so a continuous setup cannot trigger on every tick. There is no fixed per-window entry-count cap.
 - Each trigger spends up to $100 total including the market’s fees, using visible ask depth and a maximum sweep ask of $0.99. The eligible ask band controls activation; it does not cap later levels in the sweep. If visible depth is limited, the paper fill is partial.
 - Positions remain open through official market resolution. There is no early take-profit or stop-loss.

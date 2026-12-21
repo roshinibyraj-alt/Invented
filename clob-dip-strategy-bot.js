@@ -11,7 +11,7 @@ const RESET_REQUEST_ID = 'invented-btc5m-momentum-cross-reset-20261221-v1';
 const TRIGGER_BUDGET_USD = 100;
 const MIN_TRIGGER_ASK = 0.05;
 const MAX_SWEEP_ASK = 0.99;
-const ENTRY_START_SECONDS_ELAPSED = 120;
+const ENTRY_START_SECONDS_ELAPSED = 0;
 const ENTRY_WINDOW_MAX_SECONDS_REMAINING = (5 * 60) - ENTRY_START_SECONDS_ELAPSED;
 const ENTRY_TRIGGER_MAX_ASK = 0.40;
 const PREVIOUS_STRATEGY_IDS = Object.freeze([
@@ -28,7 +28,7 @@ const STRATEGY = Object.freeze({
   name: 'BTC 5m · momentum-to-beat fresh-trigger',
   mode: 'PAPER',
   liveTradingEnabled: false,
-  version: 6,
+  version: 7,
   timeframes: Object.freeze(['5m']),
   windowDurationMs: 5 * 60_000,
   startingCapital: STARTING_CAPITAL,
@@ -38,9 +38,9 @@ const STRATEGY = Object.freeze({
   maxSweepAsk: MAX_SWEEP_ASK,
   entryWindowStartsAfterSecondsElapsed: ENTRY_START_SECONDS_ELAPSED,
   entryThresholds: Object.freeze({
-    '120sElapsedToWindowClose': ENTRY_TRIGGER_MAX_ASK,
+    '0sElapsedToWindowClose': ENTRY_TRIGGER_MAX_ASK,
   }),
-  entryRule: 'After 120 seconds have elapsed in the five-minute window, evaluate every fresh BTC tick and CLOB quote through window close. Either side may trigger when its best ask is at least $0.05 and strictly below $0.40. A robust median 5/10/20-second BTCUSDT velocity must project a move through Polymarket’s exact price-to-beat before window close. Fire once per fresh qualifying transition on each side; rearm only after its condition becomes false.',
+  entryRule: 'From the moment the five-minute window opens, evaluate every fresh BTC tick and CLOB quote through window close. Either side may trigger when its best ask is at least $0.05 and strictly below $0.40. A robust median 5/10/20-second BTCUSDT velocity must project a move through Polymarket’s exact price-to-beat before window close. Fire once per fresh qualifying transition on each side; rearm only after its condition becomes false.',
   execution: 'Paper-only. Each fresh trigger spends up to $100 total including the market fee, sweeping visible asks through $0.99. The activation ask must be at least $0.05 and strictly below $0.40; the sweep may continue through higher visible asks up to $0.99. Binance BTCUSDT ticks approximate movement; the official Polymarket opening reference supplies the beat. Hold to market resolution.',
   exitRule: 'Hold each paper position through official market resolution. No early take-profit or stop-loss.',
   warning: 'The directional projection is an unvalidated linear-momentum heuristic, not a measured win probability or profitability guarantee. Binance BTCUSDT is a movement proxy, not Polymarket Chainlink settlement data. Paper-only; no live orders.',
@@ -502,7 +502,7 @@ class ClobDipStrategyBot extends CalibratedBot {
     const projection = indicator?.momentumProjection;
     if (triggerThreshold == null) {
       for (const side of SIDES) schedule.triggerStates[side].armed = true;
-      this.recordDecision(record, 'WAIT', 'Entries begin after 120 seconds have elapsed and remain active until the window closes.', {
+      this.recordDecision(record, 'WAIT', 'Entries are eligible from the window open and remain active until the window closes.', {
         indicator, secondsRemaining,
       });
       return;
@@ -609,7 +609,7 @@ class ClobDipStrategyBot extends CalibratedBot {
     const account = saved?.accounts?.['5m'];
     if (saved?.strategyId !== STRATEGY.id
       || saved?.historyResetRequestId !== RESET_REQUEST_ID
-      || ![1, 2, 4, 5, STRATEGY.version].includes(Number(saved?.strategyVersion))
+      || ![1, 2, 4, 5, 6, STRATEGY.version].includes(Number(saved?.strategyVersion))
       || !account || Number(account.initialCapital) !== STARTING_CAPITAL
       || !Number.isFinite(Number(account.cash)) || Number(account.cash) < -EPS
       || !Array.isArray(account.positions) || !Array.isArray(account.history)
