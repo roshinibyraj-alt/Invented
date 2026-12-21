@@ -49,7 +49,7 @@
       <div class="stat"><span>Eligible ask range</span><b id="netEdge">—</b></div>
       <div class="stat"><span>BTC spot / beat</span><b id="btcSpot">—</b></div>
     </div>
-    <details style="margin-top:8px"><summary>Momentum horizons</summary><div id="indicatorComponents" class="grid"></div></details>
+    <details style="margin-top:8px"><summary>Momentum calculation</summary><div id="indicatorComponents" class="grid"></div></details>
     <div class="quotes" style="margin-top:9px">
       <div class="side"><h3>UP</h3><div id="upAsk" class="price">—</div><div id="upQuoteMeta" class="detail">Waiting for CLOB WebSocket</div><div id="upSignal" class="detail">No qualifying setup</div><div id="upCount" class="count">0 buys this window</div></div>
       <div class="side"><h3>DOWN</h3><div id="downAsk" class="price">—</div><div id="downQuoteMeta" class="detail">Waiting for CLOB WebSocket</div><div id="downSignal" class="detail">No qualifying setup</div><div id="downCount" class="count">0 buys this window</div></div>
@@ -88,7 +88,7 @@
   <section class="card">
     <details><summary>Strategy rules</summary>
       <div class="list" style="margin-top:9px">
-        <div class="row"><div class="rowMain"><b>Momentum direction</b><small>Take the median BTCUSDT price velocity from the latest 5, 10, and 20 seconds. At least two horizons must agree on direction, and the linear estimate must reach Polymarket’s official price-to-beat before the window closes. This is an unvalidated heuristic, not a measured probability.</small></div></div>
+        <div class="row"><div class="rowMain"><b>Momentum and adaptive beat</b><small>Calculate BTCUSDT velocity from the latest five seconds only. The dynamic buffer is the mean absolute one-second BTCUSDT movement sampled over the trailing 15 seconds. UP must project through the official opening reference plus that buffer; DOWN must project through the reference minus it, before the window closes. This is an unvalidated heuristic, not a measured probability.</small></div></div>
         <div class="row"><div class="rowMain"><b>Entry price gates</b><small>Evaluate from the moment the window opens until it closes. Either projected side’s best ask must be at least $0.05 and strictly below $0.40. This is the activation threshold; the taker sweep may continue through asks up to $0.99.</small></div></div>
         <div class="row"><div class="rowMain"><b>Fresh triggers</b><small id="triggerPolicy">UP 0/10 · DOWN 0/10 · 0/20 total · 5s minimum gap</small><small>Each side can fire up to 10 times per window (20 total). A side rearms only after its setup becomes false; all fires remain at least five seconds apart.</small></div></div>
         <div class="row"><div class="rowMain"><b>Paper fills and exits</b><small>Each trigger spends up to $100 total, including market fees, against visible ask depth. The sweep can pay up to $0.99 per share after the eligible ask band is met. Hold every position to official resolution. No live orders are used.</small></div></div>
@@ -157,10 +157,12 @@
     const projection=w.momentumProjection||indicator.momentumProjection||{};
     const velocity=num(projection.velocityUsdPerSecond);
     const distance=num(projection.distanceFromBeatUsd);
+    const beatBuffer=num(projection.beatBufferUsd);
     const upEta=num(projection.upSecondsToBeat),downEta=num(projection.downSecondsToBeat);
+    const beatDistanceText=distance==null?'—':`${distance>0?'+':distance<0?'-':''}$${Math.abs(distance).toFixed(2)} from beat`;
     $('indicatorSummary').textContent=velocity==null
       ?(indicator.reason||`${feed.status||'WAITING'} · waiting for recent BTC ticks and the official price-to-beat`)
-      :`BTC velocity ${velocity>0?'+':''}$${velocity.toFixed(2)}/s · ${distance>0?'+':''}$${distance.toFixed(2)} from beat · median 5/10/20s projection`;
+      :`BTC 5s velocity ${velocity>0?'+':''}$${velocity.toFixed(2)}/s · 15s average-move buffer ±$${(beatBuffer??0).toFixed(2)} · ${beatDistanceText}`;
     $('indicatorSummary').className='notice '+(projection.upCanReachBeat||projection.downCanReachBeat?'good':'warn');
     $('indicatorScore').textContent=velocity==null?'—':`${velocity>0?'+':''}$${velocity.toFixed(2)}/s`;
     $('modelProbability').textContent=projection.upCanReachBeat
@@ -170,15 +172,20 @@
     const spot=num(indicator.spot)??num(feed.latestPrice),beat=num(w.priceToBeat);
     $('btcSpot').textContent=spot==null?'—':`$${Number(spot).toLocaleString()} / ${beat==null?'—':`$${Number(beat).toLocaleString()}`}`;
     const horizons=projection.horizonVelocities||{};
-    $('indicatorComponents').innerHTML=Object.entries(horizons).map(([key,value])=>
+    const momentumRows=Object.entries(horizons).map(([key,value])=>
       `<div class="stat"><span>${esc(key)} velocity</span><b>${Number(value)>0?'+':''}$${Number(value).toFixed(2)}/s</b></div>`
-    ).join('')||'<div class="empty">Waiting for sufficient live tick history</div>';
+    );
+    if(beatBuffer!=null)momentumRows.push(`<div class="stat"><span>15s average move</span><b>±$${beatBuffer.toFixed(2)}</b></div>`);
+    const upBeat=num(projection.adjustedUpBeatPrice),downBeat=num(projection.adjustedDownBeatPrice);
+    if(upBeat!=null)momentumRows.push(`<div class="stat"><span>Adjusted UP beat</span><b>$${upBeat.toLocaleString()}</b></div>`);
+    if(downBeat!=null)momentumRows.push(`<div class="stat"><span>Adjusted DOWN beat</span><b>$${downBeat.toLocaleString()}</b></div>`);
+    $('indicatorComponents').innerHTML=momentumRows.join('')||'<div class="empty">Waiting for sufficient live tick history</div>';
     renderSide('UP',w);renderSide('DOWN',w);
     $('nextCheck').textContent=w.strategyActiveForWindow===false?'Next full window':'Every Binance tick + CLOB quote update';
     $('nextShares').textContent=w.nextStakeUsd==null?'Cash below $100':`${money(w.nextStakeUsd)} including fees`;
     $('positions').innerHTML=(a.positions||[]).length?(a.positions||[]).slice(0,10).map(p=>{
       const pnl=num(p.unrealizedPnl);
-      return `<div class="row"><div class="rowMain"><b>${esc(p.side)} · ${Number(p.initialShares||p.shares||0).toFixed(2)} shares · entry ${price(p.entryPrice)}</b><small>${when(p.openedAt)} · trigger ${esc(p.triggerId||'—')} · total ${money(p.totalCost)} · beat ETA ${num(p.projectedSecondsToBeat)==null?'—':`${Number(p.projectedSecondsToBeat).toFixed(1)}s`}</small></div><span class="${pnl==null?'amber':pnl>=0?'green':'red'}">${pnl==null?'Unpriced':money(pnl)}</span></div>`;
+      return `<div class="row"><div class="rowMain"><b>${esc(p.side)} · ${Number(p.initialShares||p.shares||0).toFixed(2)} shares · entry ${price(p.entryPrice)}</b><small>${when(p.openedAt)} · trigger ${esc(p.triggerId||'—')} · total ${money(p.totalCost)} · buffer ±${money(p.beatBufferUsd)} · adjusted beat ${money(p.adjustedBeatPrice)} · ETA ${num(p.projectedSecondsToBeat)==null?'—':`${Number(p.projectedSecondsToBeat).toFixed(1)}s`}</small></div><span class="${pnl==null?'amber':pnl>=0?'green':'red'}">${pnl==null?'Unpriced':money(pnl)}</span></div>`;
     }).join(''):'<div class="empty">No open positions</div>';
     $('tradeCount').textContent=`${a.totalClosed||0} closed`;
     $('history').innerHTML=(a.history||[]).length?(a.history||[]).slice(0,8).map(p=>{

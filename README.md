@@ -4,14 +4,14 @@ The service paper-trades Polymarket BTC five-minute UP/DOWN markets. It compares
 
 ## Active strategy
 
-- From the moment each five-minute window opens, compute median linear BTCUSDT price velocity across 5-, 10-, and 20-second horizons on each fresh tick. Require at least two horizons to agree on direction, then estimate whether that direction reaches Polymarket’s price-to-beat before the window closes.
+- From the moment each five-minute window opens, calculate BTCUSDT velocity from the latest five seconds only. On each fresh tick, calculate a dynamic symmetric buffer from the mean absolute one-second BTCUSDT movement sampled over the trailing 15 seconds. Project UP through the official opening reference plus that buffer, or DOWN through the reference minus it, and require the projected crossing before the window closes.
 - From 0:00 elapsed until the window closes, either projected side may trigger when its fresh best ask is at least $0.05 and strictly below $0.40. The $0.40 value is an activation threshold; the taker sweep may pay up to $0.99.
 - Fire once on each newly qualifying setup, independently by side, with at least five seconds between fires. A side rearms only after its full setup becomes false. Each side has a 10-fire limit, for up to 20 total fires per window.
 - Each trigger spends up to $100 total including the market’s fees, using visible ask depth and a maximum sweep ask of $0.99. The eligible ask band controls activation; it does not cap later levels in the sweep. If visible depth is limited, the paper fill is partial.
 - Positions remain open through official market resolution. There is no early take-profit or stop-loss.
 - The requested paper-ledger reset archives the previous ledger and starts at $20,000. Future rule-version updates preserve paper history and open positions; reset only when explicitly requested.
 
-The mobile dashboard shows BTC momentum, estimated time to the beat, active ask thresholds, each side’s CLOB best ask, trigger counts, open-position floating P&L, recent settled trades, and paper equity. The linear projection is an unvalidated heuristic, not a measured probability or profitability guarantee.
+The mobile dashboard shows five-second BTC momentum, the adaptive 15-second movement buffer, adjusted UP/DOWN beat levels, estimated crossing time, active ask thresholds, each side’s CLOB best ask, trigger counts, open-position floating P&L, recent settled trades, and paper equity. The linear projection and buffer are unvalidated heuristics, not measured probabilities or profitability guarantees.
 
 ## Run
 

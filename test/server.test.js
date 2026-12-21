@@ -375,7 +375,7 @@ test('root and paired routes serve the BTC momentum paper dashboard', async t =>
   assert.match(html, /momentum projection against Polymarket/i);
   assert.match(html, /id="upAsk"/);
   assert.match(html, /id="downAsk"/);
-  assert.match(html, /median BTCUSDT price velocity/i);
+  assert.match(html, /velocity from the latest five seconds only/i);
   assert.match(html, /id="tradeCount"/);
   assert.match(html, /from the moment the window opens/i);
   assert.match(html, /up to \$100 total, including market fees/i);

@@ -4,6 +4,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const {
   COMPONENT_WEIGHTS,
+  averageAbsoluteMovement,
   averageTrueRange,
   calculateEma,
   calculateRsi,
@@ -33,13 +34,10 @@ function candleHistory(now = NOW) {
 }
 
 function feedFixture({ now = NOW, price = SPOT, status = 'CONNECTED', tickAge = 0 } = {}) {
-  const history = [
-    { at: now - 20_000, price: SPOT - 0.3 },
-    { at: now - 15_000, price: SPOT - 0.2 },
-    { at: now - 10_000, price: SPOT - 0.1 },
-    { at: now - 5_000, price: SPOT },
-    { at: now, price },
-  ];
+  const history = Array.from({ length: 16 }, (_, index) => ({
+    at: now - (15 - index) * 1000,
+    price: SPOT + (price - SPOT) * Math.max(0, index - 10) / 5,
+  }));
   return {
     status,
     price,
@@ -110,6 +108,16 @@ test('binary history lookup matches the previous backward scan, including equal 
       assert.equal(pointAtOrBefore(points, targetAt, maxAgeMs), expected);
     }
   }
+});
+
+test('adaptive beat buffer is the mean absolute movement across trailing one-second samples', () => {
+  const now = START + 40_000;
+  const history = Array.from({ length: 16 }, (_, index) => ({
+    at: now - (15 - index) * 1000,
+    price: 100_000 + index * 2,
+  }));
+  assert.equal(averageAbsoluteMovement(history, now, 100_030), 2);
+  assert.equal(averageAbsoluteMovement(history.slice(5), now, 100_030), null);
 });
 
 test('published indicator component weights add up to 100 points', () => {
@@ -248,17 +256,14 @@ test('a modeled probability above 55% remains eligible for value evaluation', ()
   assert.equal(result.status, 'SIGNAL');
 });
 
-test('projects a sustained upward BTC velocity to the official price-to-beat', () => {
+test('uses five-second velocity and a dynamic plus-buffer beat for UP projections', () => {
   const now = START + 40_000;
   const feed = feedFixture({ now, price: SPOT });
   feed.currentCandle.open = SPOT + 50;
-  feed.priceHistory = [
-    { at: now - 20_000, price: SPOT - 100 },
-    { at: now - 15_000, price: SPOT - 75 },
-    { at: now - 10_000, price: SPOT - 50 },
-    { at: now - 5_000, price: SPOT - 25 },
-    { at: now, price: SPOT },
-  ];
+  feed.priceHistory = Array.from({ length: 16 }, (_, index) => ({
+    at: now - (15 - index) * 1000,
+    price: SPOT - 25 + Math.max(0, index - 10) * 5,
+  }));
   const result = evaluate({
     now,
     feed,
@@ -268,23 +273,22 @@ test('projects a sustained upward BTC velocity to the official price-to-beat', (
       source: 'POLYMARKET_CHAINLINK_OPEN_REFERENCE',
     },
   });
-  assert.equal(result.momentumProjection.positiveHorizonCount, 3);
   assert.ok(Math.abs(result.momentumProjection.velocityUsdPerSecond - 5) < 0.001);
+  assert.deepEqual(Object.keys(result.momentumProjection.horizonVelocities), ['5s']);
+  assert.ok(Math.abs(result.momentumProjection.beatBufferUsd - 25 / 15) < 0.001);
+  assert.ok(Math.abs(result.momentumProjection.adjustedUpBeatPrice - (SPOT + 50 + 25 / 15)) < 0.001);
   assert.equal(result.momentumProjection.upCanReachBeat, true);
-  assert.ok(Math.abs(result.momentumProjection.upSecondsToBeat - 10) < 0.01);
+  assert.ok(Math.abs(result.momentumProjection.upSecondsToBeat - (50 + 25 / 15) / 5) < 0.01);
 });
 
-test('projects a sustained downward BTC velocity symmetrically against the beat', () => {
+test('uses five-second velocity and a dynamic minus-buffer beat for DOWN projections', () => {
   const now = START + 40_000;
   const feed = feedFixture({ now, price: SPOT });
   feed.currentCandle.open = SPOT - 50;
-  feed.priceHistory = [
-    { at: now - 20_000, price: SPOT + 100 },
-    { at: now - 15_000, price: SPOT + 75 },
-    { at: now - 10_000, price: SPOT + 50 },
-    { at: now - 5_000, price: SPOT + 25 },
-    { at: now, price: SPOT },
-  ];
+  feed.priceHistory = Array.from({ length: 16 }, (_, index) => ({
+    at: now - (15 - index) * 1000,
+    price: SPOT + 25 - Math.max(0, index - 10) * 5,
+  }));
   const result = evaluate({
     now,
     feed,
@@ -294,23 +298,22 @@ test('projects a sustained downward BTC velocity symmetrically against the beat'
       source: 'POLYMARKET_CHAINLINK_OPEN_REFERENCE',
     },
   });
-  assert.equal(result.momentumProjection.negativeHorizonCount, 3);
   assert.ok(Math.abs(result.momentumProjection.velocityUsdPerSecond + 5) < 0.001);
+  assert.deepEqual(Object.keys(result.momentumProjection.horizonVelocities), ['5s']);
+  assert.ok(Math.abs(result.momentumProjection.beatBufferUsd - 25 / 15) < 0.001);
+  assert.ok(Math.abs(result.momentumProjection.adjustedDownBeatPrice - (SPOT - 50 - 25 / 15)) < 0.001);
   assert.equal(result.momentumProjection.downCanReachBeat, true);
-  assert.ok(Math.abs(result.momentumProjection.downSecondsToBeat - 10) < 0.01);
+  assert.ok(Math.abs(result.momentumProjection.downSecondsToBeat - (50 + 25 / 15) / 5) < 0.01);
 });
 
 test('keeps the momentum projection available even when legacy indicator history is warming up', () => {
   const now = START + 40_000;
   const feed = feedFixture({ now, price: SPOT });
   feed.currentCandle.open = SPOT + 50;
-  feed.priceHistory = [
-    { at: now - 20_000, price: SPOT - 100 },
-    { at: now - 15_000, price: SPOT - 75 },
-    { at: now - 10_000, price: SPOT - 50 },
-    { at: now - 5_000, price: SPOT - 25 },
-    { at: now, price: SPOT },
-  ];
+  feed.priceHistory = Array.from({ length: 16 }, (_, index) => ({
+    at: now - (15 - index) * 1000,
+    price: SPOT - 25 + Math.max(0, index - 10) * 5,
+  }));
   const result = evaluate({
     now,
     feed,

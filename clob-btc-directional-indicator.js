@@ -4,6 +4,8 @@ const BinanceTickFeed = require('./binance-tick-feed');
 const { cdf } = require('./probability-model');
 
 const MINUTE_MS = 60_000;
+const MOMENTUM_LOOKBACK_SECONDS = 5;
+const BEAT_BUFFER_LOOKBACK_SECONDS = 15;
 const KLINES_URL = 'https://data-api.binance.vision/api/v3/klines?symbol=BTCUSDT&interval=1m&limit=60';
 const COMPONENT_WEIGHTS = Object.freeze({
   intrabarMomentum: 25,
@@ -85,6 +87,21 @@ function pointAtOrBefore(points, targetAt, maxAgeMs = 2_500) {
   return targetAt - Number(point.at) <= maxAgeMs ? point : null;
 }
 
+function averageAbsoluteMovement(priceHistory, tickAt, currentPrice, lookbackSeconds = BEAT_BUFFER_LOOKBACK_SECONDS) {
+  if (!Array.isArray(priceHistory) || !(Number(currentPrice) > 0)
+    || !Number.isFinite(Number(tickAt)) || !Number.isInteger(lookbackSeconds)
+    || lookbackSeconds < 1) return null;
+
+  const sampledPrices = [];
+  for (let secondsAgo = lookbackSeconds; secondsAgo >= 1; secondsAgo -= 1) {
+    const point = pointAtOrBefore(priceHistory, tickAt - secondsAgo * 1000);
+    if (!point || !(Number(point.price) > 0)) return null;
+    sampledPrices.push(Number(point.price));
+  }
+  sampledPrices.push(Number(currentPrice));
+  return mean(sampledPrices.slice(1).map((price, index) => Math.abs(price - sampledPrices[index])));
+}
+
 function weightedScore(supports) {
   return Object.entries(COMPONENT_WEIGHTS)
     .reduce((total, [key, weight]) => total + weight * supports[key], 0);
@@ -153,54 +170,53 @@ function evaluateDirectionalIndicator({
   }
 
   const priceHistory = Array.isArray(feed.priceHistory) ? feed.priceHistory : [];
-  const momentumVelocities = [];
-  for (const horizonSeconds of [5, 10, 20]) {
-    const previous = pointAtOrBefore(priceHistory, tickAt - horizonSeconds * 1000);
-    const elapsedSeconds = previous
-      ? (tickAt - Number(previous.at)) / 1000
-      : null;
-    if (!previous || !(Number(previous.price) > 0) || !(elapsedSeconds > 0)) {
-      momentumVelocities.length = 0;
-      break;
-    }
-    momentumVelocities.push({
-      horizonSeconds,
-      velocityUsdPerSecond: (spot - Number(previous.price)) / elapsedSeconds,
-    });
-  }
-  if (momentumVelocities.length === 3) {
+  const momentumPoint = pointAtOrBefore(
+    priceHistory,
+    tickAt - MOMENTUM_LOOKBACK_SECONDS * 1000,
+  );
+  const elapsedSeconds = momentumPoint
+    ? (tickAt - Number(momentumPoint.at)) / 1000
+    : null;
+  const beatBufferUsd = averageAbsoluteMovement(
+    priceHistory,
+    tickAt,
+    spot,
+    BEAT_BUFFER_LOOKBACK_SECONDS,
+  );
+  if (momentumPoint && Number(momentumPoint.price) > 0
+    && elapsedSeconds > 0 && Number.isFinite(beatBufferUsd)) {
     const referenceAdjustedSpot = windowOpen + (spot - binanceWindowOpen);
     const distanceFromBeat = referenceAdjustedSpot - windowOpen;
-    const medianVelocity = medianOfThree(
-      momentumVelocities[0].velocityUsdPerSecond,
-      momentumVelocities[1].velocityUsdPerSecond,
-      momentumVelocities[2].velocityUsdPerSecond,
-    );
-    const positiveHorizonCount = momentumVelocities
-      .filter(point => point.velocityUsdPerSecond > 0).length;
-    const negativeHorizonCount = momentumVelocities
-      .filter(point => point.velocityUsdPerSecond < 0).length;
-    const upSecondsToBeat = distanceFromBeat >= 0
+    const velocityUsdPerSecond = (spot - Number(momentumPoint.price)) / elapsedSeconds;
+    const adjustedUpBeatPrice = windowOpen + beatBufferUsd;
+    const adjustedDownBeatPrice = windowOpen - beatBufferUsd;
+    const distanceToUpBeatUsd = adjustedUpBeatPrice - referenceAdjustedSpot;
+    const distanceToDownBeatUsd = referenceAdjustedSpot - adjustedDownBeatPrice;
+    const upSecondsToBeat = distanceToUpBeatUsd <= 0
       ? 0
-      : medianVelocity > 0 ? -distanceFromBeat / medianVelocity : null;
-    const downSecondsToBeat = distanceFromBeat <= 0
+      : velocityUsdPerSecond > 0 ? distanceToUpBeatUsd / velocityUsdPerSecond : null;
+    const downSecondsToBeat = distanceToDownBeatUsd <= 0
       ? 0
-      : medianVelocity < 0 ? distanceFromBeat / -medianVelocity : null;
+      : velocityUsdPerSecond < 0 ? distanceToDownBeatUsd / -velocityUsdPerSecond : null;
     momentumProjection = {
-      method: 'Median linear BTCUSDT tick velocity across 5s, 10s, and 20s horizons; compare projected crossing time with window time remaining.',
-      velocityUsdPerSecond: medianVelocity,
-      horizonVelocities: Object.fromEntries(momentumVelocities.map(point => [
-        `${point.horizonSeconds}s`,
-        Number(point.velocityUsdPerSecond.toFixed(6)),
-      ])),
-      positiveHorizonCount,
-      negativeHorizonCount,
+      method: '5-second BTCUSDT tick velocity; symmetric beat buffer is the mean absolute 1-second BTCUSDT movement sampled across the trailing 15 seconds.',
+      momentumLookbackSeconds: MOMENTUM_LOOKBACK_SECONDS,
+      bufferLookbackSeconds: BEAT_BUFFER_LOOKBACK_SECONDS,
+      velocityUsdPerSecond,
+      horizonVelocities: {
+        '5s': Number(velocityUsdPerSecond.toFixed(6)),
+      },
+      beatBufferUsd,
+      adjustedUpBeatPrice,
+      adjustedDownBeatPrice,
       distanceFromBeatUsd: distanceFromBeat,
+      distanceToUpBeatUsd,
+      distanceToDownBeatUsd,
       upSecondsToBeat: Number.isFinite(upSecondsToBeat) ? upSecondsToBeat : null,
       downSecondsToBeat: Number.isFinite(downSecondsToBeat) ? downSecondsToBeat : null,
-      upCanReachBeat: positiveHorizonCount >= 2
+      upCanReachBeat: velocityUsdPerSecond > 0
         && Number.isFinite(upSecondsToBeat) && upSecondsToBeat <= remainingSeconds,
-      downCanReachBeat: negativeHorizonCount >= 2
+      downCanReachBeat: velocityUsdPerSecond < 0
         && Number.isFinite(downSecondsToBeat) && downSecondsToBeat <= remainingSeconds,
     };
   }
@@ -262,7 +278,7 @@ function evaluateDirectionalIndicator({
   const probabilityAccelerationUp = clamp(0.5 + probabilityDelta / 0.08, 0, 1);
 
   const momentumSupports = [];
-  for (const horizonSeconds of [5, 10, 20]) {
+  for (const horizonSeconds of [MOMENTUM_LOOKBACK_SECONDS]) {
     const previous = pointAtOrBefore(priceHistory, tickAt - horizonSeconds * 1000);
     if (!previous || !(Number(previous.price) > 0)) {
       return blocked('WARMUP', `Waiting for ${horizonSeconds}-second BTC momentum history.`, {
@@ -503,6 +519,7 @@ module.exports = {
   COMPONENT_WEIGHTS,
   MINIMUM_SIDE_PROBABILITY,
   KLINES_URL,
+  averageAbsoluteMovement,
   averageTrueRange,
   calculateEma,
   calculateRsi,

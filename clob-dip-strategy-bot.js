@@ -7,7 +7,7 @@ const {
 } = require('./clob-btc-directional-indicator');
 
 const STARTING_CAPITAL = 20_000;
-const RESET_REQUEST_ID = 'invented-btc5m-momentum-cross-reset-20261222-v2';
+const RESET_REQUEST_ID = 'invented-btc5m-5s-momentum-adaptive-beat-reset-20261222-v1';
 const TRIGGER_BUDGET_USD = 100;
 const MIN_TRIGGER_ASK = 0.05;
 const MAX_SWEEP_ASK = 0.99;
@@ -31,7 +31,7 @@ const STRATEGY = Object.freeze({
   name: 'BTC 5m · momentum-to-beat fresh-trigger',
   mode: 'PAPER',
   liveTradingEnabled: false,
-  version: 9,
+  version: 10,
   timeframes: Object.freeze(['5m']),
   windowDurationMs: 5 * 60_000,
   startingCapital: STARTING_CAPITAL,
@@ -45,10 +45,10 @@ const STRATEGY = Object.freeze({
   entryThresholds: Object.freeze({
     '0sElapsedToWindowClose': ENTRY_TRIGGER_MAX_ASK,
   }),
-  entryRule: 'From the moment the five-minute window opens, evaluate every fresh BTC tick and CLOB quote through window close. Either side may trigger when its best ask is at least $0.05 and strictly below $0.40. A robust median 5/10/20-second BTCUSDT velocity must project a move through Polymarket’s exact price-to-beat before window close. Fire once per fresh qualifying transition, up to 10 UP and 10 DOWN fires per window, with at least five seconds between all fires.',
+  entryRule: 'From the moment the five-minute window opens, evaluate every fresh BTC tick and CLOB quote through window close. Calculate BTCUSDT velocity from the latest five seconds only. Set a symmetric dynamic price-to-beat buffer equal to the mean absolute one-second BTCUSDT movement sampled over the trailing 15 seconds: UP must project through opening reference + buffer; DOWN through opening reference - buffer before window close. Either side may trigger when its best ask is at least $0.05 and strictly below $0.40. Fire once per fresh qualifying transition, up to 10 UP and 10 DOWN fires per window, with at least five seconds between all fires.',
   execution: 'Paper-only. Each fresh trigger spends up to $100 total including the market fee, sweeping visible asks through $0.99. The activation ask must be at least $0.05 and strictly below $0.40; the sweep may continue through higher visible asks up to $0.99. Each side is capped at 10 trigger fires per window (20 combined), with a global five-second cooldown. Binance BTCUSDT ticks approximate movement; the official Polymarket opening reference supplies the beat. Hold to market resolution.',
   exitRule: 'Hold each paper position through official market resolution. No early take-profit or stop-loss.',
-  warning: 'The directional projection is an unvalidated linear-momentum heuristic, not a measured win probability or profitability guarantee. Binance BTCUSDT is a movement proxy, not Polymarket Chainlink settlement data. Paper-only; no live orders.',
+  warning: 'The directional projection and adaptive movement buffer are unvalidated heuristics, not measured probabilities or profitability guarantees. Binance BTCUSDT is a movement proxy, not Polymarket Chainlink settlement data. Paper-only; no live orders.',
 });
 
 function emptyAccount() {
@@ -404,6 +404,9 @@ class ClobDipStrategyBot extends CalibratedBot {
       ? projection.upSecondsToBeat
       : projection.downSecondsToBeat;
     const priceToBeat = this.openingReferences.get(Number(market.start))?.price ?? null;
+    const adjustedBeatPrice = side === 'UP'
+      ? projection.adjustedUpBeatPrice
+      : projection.adjustedDownBeatPrice;
     const position = {
       id: `btc-momentum-${market.start}-${Math.floor((now - Number(market.start)) / 1000)}-${side}-${++this.tradeSequence}`,
       strategyId: STRATEGY.id,
@@ -441,6 +444,10 @@ class ClobDipStrategyBot extends CalibratedBot {
       maxSweepAsk: MAX_SWEEP_ASK,
       triggerBudgetUsd: TRIGGER_BUDGET_USD,
       priceToBeat,
+      beatBufferUsd: projection.beatBufferUsd ?? null,
+      adjustedBeatPrice: adjustedBeatPrice ?? null,
+      momentumLookbackSeconds: projection.momentumLookbackSeconds ?? 5,
+      bufferLookbackSeconds: projection.bufferLookbackSeconds ?? 15,
       momentumUsdPerSecond: projection.velocityUsdPerSecond ?? null,
       projectedSecondsToBeat: secondsToBeat ?? null,
       signalProbability: side === 'UP' ? signal.upProbability : signal.downProbability,
@@ -459,7 +466,7 @@ class ClobDipStrategyBot extends CalibratedBot {
       if (level) level.available = Math.max(0, Number(level.available) - fill.shares);
     }
 
-    const reason = `Bought ${plan.shares.toFixed(4)} ${side} shares at $${plan.entryPrice.toFixed(3)} average for $${plan.totalCost.toFixed(2)} total; momentum projects the beat crossing in ${Number(secondsToBeat).toFixed(1)}s.`;
+    const reason = `Bought ${plan.shares.toFixed(4)} ${side} shares at $${plan.entryPrice.toFixed(3)} average for $${plan.totalCost.toFixed(2)} total; 5-second momentum projects the adjusted beat crossing in ${Number(secondsToBeat).toFixed(1)}s.`;
     this.recordTriggerAttempt(schedule, {
       triggerId,
       status: 'TRADED',
@@ -486,7 +493,7 @@ class ClobDipStrategyBot extends CalibratedBot {
       riskBudget: TRIGGER_BUDGET_USD, slotIndex: null, slotSecond: position.slotSecond,
       positionId: position.id, triggerId, indicator: signal,
     });
-    this.log(`${side}: fresh momentum trigger bought ${plan.shares.toFixed(4)} paper shares at $${plan.entryPrice.toFixed(4)}; total $${plan.totalCost.toFixed(2)} including $${plan.fees.toFixed(4)} fees; projected beat crossing in ${Number(secondsToBeat).toFixed(1)}s.`);
+    this.log(`${side}: fresh 5-second momentum trigger bought ${plan.shares.toFixed(4)} paper shares at $${plan.entryPrice.toFixed(4)}; total $${plan.totalCost.toFixed(2)} including $${plan.fees.toFixed(4)} fees; projected adjusted-beat crossing in ${Number(secondsToBeat).toFixed(1)}s.`);
   }
 
   consider(timeframe, now) {
@@ -575,7 +582,7 @@ class ClobDipStrategyBot extends CalibratedBot {
         side,
         at: now,
         triggerThreshold,
-        reason: `${side} momentum projection reaches the official price-to-beat in ${Number(secondsToBeat).toFixed(1)}s; CLOB best ask is $${ask.toFixed(3)}.`,
+        reason: `${side} 5-second momentum projection reaches the adjusted beat in ${Number(secondsToBeat).toFixed(1)}s; CLOB best ask is $${ask.toFixed(3)}.`,
       };
       schedule.signals[side] = signal;
       qualifyingSides.push({ side, signal, triggerId: triggerState.lastTriggerId });
@@ -664,7 +671,7 @@ class ClobDipStrategyBot extends CalibratedBot {
       archiveFile: archiveFile ? require('node:path').basename(archiveFile) : null,
       archivedClosed: savedLedger?.accounts?.['5m']?.history?.length || 0,
       archivedOpen: savedLedger?.accounts?.['5m']?.positions?.length || 0,
-      reason: 'Paper-ledger reset to $20,000 for 10 triggers per side.',
+      reason: 'Paper-ledger reset to $20,000 for the five-second momentum and adaptive 15-second beat buffer update.',
     };
     this.historyResetRequestId = requestId;
     this.dirty = true;
@@ -675,7 +682,7 @@ class ClobDipStrategyBot extends CalibratedBot {
     const account = saved?.accounts?.['5m'];
     if (saved?.strategyId !== STRATEGY.id
       || saved?.historyResetRequestId !== RESET_REQUEST_ID
-      || ![1, 2, 4, 5, 6, 7, 8, STRATEGY.version].includes(Number(saved?.strategyVersion))
+      || ![1, 2, 4, 5, 6, 7, 8, 9, STRATEGY.version].includes(Number(saved?.strategyVersion))
       || !account || Number(account.initialCapital) !== STARTING_CAPITAL
       || !Number.isFinite(Number(account.cash)) || Number(account.cash) < -EPS
       || !Array.isArray(account.positions) || !Array.isArray(account.history)

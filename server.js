@@ -94,7 +94,8 @@ function compactDashboardState(state) {
        'entryProbability', 'conservativeProbability', 'expectedEdge', 'stakePercent', 'riskBudget',
        'entryModel', 'modelReview', 'entryReason', 'grossCost', 'entryFees', 'fees', 'totalCost',
         'triggerId', 'triggerThreshold', 'maxSweepAsk', 'triggerBudgetUsd', 'priceToBeat',
-        'momentumUsdPerSecond', 'projectedSecondsToBeat',
+        'momentumUsdPerSecond', 'projectedSecondsToBeat', 'beatBufferUsd',
+        'adjustedBeatPrice', 'momentumLookbackSeconds', 'bufferLookbackSeconds',
     ])),
     history: (sourceAccount.history || []).slice(0, 12).map(trade => pick(trade, [
       'id', 'side', 'signalSide', 'triggerPrice', 'rungId', 'status',
@@ -106,7 +107,8 @@ function compactDashboardState(state) {
        'entryProbability', 'conservativeProbability', 'expectedEdge', 'stakePercent', 'riskBudget',
       'entryModel', 'modelReview', 'grossCost', 'entryFees', 'fees', 'totalCost',
        'triggerId', 'triggerThreshold', 'maxSweepAsk', 'triggerBudgetUsd', 'priceToBeat',
-       'momentumUsdPerSecond', 'projectedSecondsToBeat',
+       'momentumUsdPerSecond', 'projectedSecondsToBeat', 'beatBufferUsd',
+       'adjustedBeatPrice', 'momentumLookbackSeconds', 'bufferLookbackSeconds',
     ])),
     equityCurve: compactEquityCurve(sourceAccount.equityCurve),
   };
