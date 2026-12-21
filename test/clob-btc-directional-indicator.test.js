@@ -212,3 +212,80 @@ test('a modeled probability above 55% remains eligible for value evaluation', ()
   assert.equal(result.status, 'SIGNAL');
 });
 
+test('projects a sustained upward BTC velocity to the official price-to-beat', () => {
+  const now = START + 40_000;
+  const feed = feedFixture({ now, price: SPOT });
+  feed.currentCandle.open = SPOT + 50;
+  feed.priceHistory = [
+    { at: now - 20_000, price: SPOT - 100 },
+    { at: now - 15_000, price: SPOT - 75 },
+    { at: now - 10_000, price: SPOT - 50 },
+    { at: now - 5_000, price: SPOT - 25 },
+    { at: now, price: SPOT },
+  ];
+  const result = evaluate({
+    now,
+    feed,
+    openingReference: {
+      start: START,
+      price: SPOT + 50,
+      source: 'POLYMARKET_CHAINLINK_OPEN_REFERENCE',
+    },
+  });
+  assert.equal(result.momentumProjection.positiveHorizonCount, 3);
+  assert.ok(Math.abs(result.momentumProjection.velocityUsdPerSecond - 5) < 0.001);
+  assert.equal(result.momentumProjection.upCanReachBeat, true);
+  assert.ok(Math.abs(result.momentumProjection.upSecondsToBeat - 10) < 0.01);
+});
+
+test('projects a sustained downward BTC velocity symmetrically against the beat', () => {
+  const now = START + 40_000;
+  const feed = feedFixture({ now, price: SPOT });
+  feed.currentCandle.open = SPOT - 50;
+  feed.priceHistory = [
+    { at: now - 20_000, price: SPOT + 100 },
+    { at: now - 15_000, price: SPOT + 75 },
+    { at: now - 10_000, price: SPOT + 50 },
+    { at: now - 5_000, price: SPOT + 25 },
+    { at: now, price: SPOT },
+  ];
+  const result = evaluate({
+    now,
+    feed,
+    openingReference: {
+      start: START,
+      price: SPOT - 50,
+      source: 'POLYMARKET_CHAINLINK_OPEN_REFERENCE',
+    },
+  });
+  assert.equal(result.momentumProjection.negativeHorizonCount, 3);
+  assert.ok(Math.abs(result.momentumProjection.velocityUsdPerSecond + 5) < 0.001);
+  assert.equal(result.momentumProjection.downCanReachBeat, true);
+  assert.ok(Math.abs(result.momentumProjection.downSecondsToBeat - 10) < 0.01);
+});
+
+test('keeps the momentum projection available even when legacy indicator history is warming up', () => {
+  const now = START + 40_000;
+  const feed = feedFixture({ now, price: SPOT });
+  feed.currentCandle.open = SPOT + 50;
+  feed.priceHistory = [
+    { at: now - 20_000, price: SPOT - 100 },
+    { at: now - 15_000, price: SPOT - 75 },
+    { at: now - 10_000, price: SPOT - 50 },
+    { at: now - 5_000, price: SPOT - 25 },
+    { at: now, price: SPOT },
+  ];
+  const result = evaluate({
+    now,
+    feed,
+    minuteCandles: [],
+    openingReference: {
+      start: START,
+      price: SPOT + 50,
+      source: 'POLYMARKET_CHAINLINK_OPEN_REFERENCE',
+    },
+  });
+  assert.equal(result.status, 'WARMUP');
+  assert.equal(result.momentumProjection.upCanReachBeat, true);
+});
+

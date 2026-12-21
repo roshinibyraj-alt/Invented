@@ -23,14 +23,14 @@ function makeStubBot() {
   };
 }
 
-test('paper startup banner describes the BTC indicator strategy and blocks live orders', () => {
+test('paper startup banner describes the BTC momentum strategy and blocks live orders', () => {
   const source = fs.readFileSync(require.resolve('../index'), 'utf8')
     + fs.readFileSync(require.resolve('../clob-dip-strategy-bot'), 'utf8');
-  assert.match(source, /approximate BTC directional indicator/i);
-  assert.match(source, /each Binance trade tick and fresh CLOB WebSocket quote/i);
-  assert.match(source, /positive conservative edge after actual fees/i);
-  assert.match(source, /capped at 1% of available paper cash/i);
-  assert.match(source, /weighted technical side must agree/i);
+  assert.match(source, /BTC momentum-to-beat strategy/i);
+  assert.match(source, /final 120 seconds/i);
+  assert.match(source, /one \$100 fresh-trigger sweep/i);
+  assert.match(source, /max ask \$0\.99/i);
+  assert.match(source, /median 5\/10\/20-second BTCUSDT velocity/i);
   assert.match(source, /no live orders are enabled/i);
   assert.match(source, /const Bot = ClobDipStrategyBot/);
 });

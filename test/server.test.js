@@ -97,11 +97,11 @@ test('compact dashboard state keeps chart extrema and avoids returning the full 
     mode: 'PAPER',
     status: 'RUNNING',
     strategy: {
-      id: 'buzzer', warning: 'Paper only', schedule: 'Every day',
-      entryRule: '100 or 200 by candle color', maxBuysPerWindow: 4,
-      maxEntriesPerWindow: 1, riskBudgetPercent: 0.01,
-      modelUncertaintyHaircut: 0.05,
-      minimumNetEdge: 0, evaluationMode: 'Every fresh Binance trade tick and CLOB book refresh',
+      id: 'momentum', warning: 'Paper only', schedule: 'Every tick',
+      entryRule: 'Median BTC momentum projection', maxBuysPerWindow: null,
+      maxEntriesPerWindow: null, triggerBudgetUsd: 100, maxSweepAsk: 0.99,
+      entryThresholds: { '61-120sRemaining': 0.3, '1-60sRemaining': 0.2 },
+      evaluationMode: 'Every fresh Binance trade tick and CLOB book refresh',
       maxSharesPerWindow: 800, privateDetail: 'not for dashboard',
     },
     accounts: { '5m': {
@@ -125,10 +125,23 @@ test('compact dashboard state keeps chart extrema and avoids returning the full 
       directionReason: 'The previous 5m candle sets the size.',
       entries: [{ positionId: 'p1', side: 'UP', shares: 200, ask: 0.55, openedAt: 1900, stage: 'minute-1', reason: 'red close' }],
         evaluationMode: 'Every fresh Binance trade tick and CLOB book refresh',
-       maximumEntriesPerWindow: 1,
-        nextStakeUsd: 50,
+        maximumEntriesPerWindow: null,
+        entryBudgetUsd: 100,
+        activeEntryThreshold: 0.2,
+        maxSweepAsk: 0.99,
+        priceToBeat: 100050,
+        momentumProjection: {
+          velocityUsdPerSecond: -2,
+          horizonVelocities: { '5s': -2, '10s': -1.8, '20s': -2.2 },
+          downCanReachBeat: true,
+          downSecondsToBeat: 15,
+        },
+        triggerStates: {
+          UP: { armed: true, triggerCount: 0 },
+          DOWN: { armed: false, triggerCount: 1 },
+        },
+        nextStakeUsd: 100,
         nextEntryShares: 100,
-        riskBudgetPercent: 0.01,
       signalSides: ['UP'],
        signals: { UP: { at: 1900, confidence: 82 }, DOWN: null },
        openingLows: {
@@ -146,6 +159,11 @@ test('compact dashboard state keeps chart extrema and avoids returning the full 
          upScore: 82,
          downScore: 18,
          components: { volumePressure: { weight: 20, upSupport: 0.8, downSupport: 0.2 } },
+          momentumProjection: {
+            velocityUsdPerSecond: -2,
+            downCanReachBeat: true,
+            downSecondsToBeat: 15,
+          },
        },
       currentSlotIndex: 1,
       slotAttempts: { t20: { UP: { status: 'TRADED' } } },
@@ -200,9 +218,14 @@ test('compact dashboard state keeps chart extrema and avoids returning the full 
   assert.equal(result.currentWindow.largeShareSide, 'UP');
   assert.equal(result.currentWindow.entries[0].shares, 200);
   assert.equal(result.currentWindow.strategyActiveForWindow, true);
-    assert.equal(result.currentWindow.nextStakeUsd, 50);
+    assert.equal(result.currentWindow.nextStakeUsd, 100);
     assert.equal(result.currentWindow.nextEntryShares, 100);
-    assert.equal(result.currentWindow.riskBudgetPercent, 0.01);
+    assert.equal(result.currentWindow.entryBudgetUsd, 100);
+    assert.equal(result.currentWindow.activeEntryThreshold, 0.2);
+    assert.equal(result.currentWindow.maxSweepAsk, 0.99);
+    assert.equal(result.currentWindow.priceToBeat, 100050);
+    assert.equal(result.currentWindow.momentumProjection.velocityUsdPerSecond, -2);
+    assert.equal(result.currentWindow.triggerStates.DOWN.triggerCount, 1);
   assert.deepEqual(result.currentWindow.signalSides, ['UP']);
    assert.equal(result.currentWindow.signals.UP.confidence, 82);
    assert.equal(result.currentWindow.indicator.sideProbability, 0.52);
@@ -210,11 +233,14 @@ test('compact dashboard state keeps chart extrema and avoids returning the full 
   assert.equal(result.currentWindow.selectedSide, 'UP');
   assert.equal(result.currentWindow.signalFinalized, true);
   assert.equal(result.currentWindow.buysBySide.UP, 2);
-  assert.equal(result.strategy.entryRule, '100 or 200 by candle color');
-   assert.equal(result.strategy.maxEntriesPerWindow, 1);
-    assert.equal(result.strategy.minimumNetEdge, 0);
-    assert.equal(result.strategy.riskBudgetPercent, 0.01);
-    assert.equal(result.strategy.modelUncertaintyHaircut, 0.05);
+  assert.equal(result.strategy.entryRule, 'Median BTC momentum projection');
+    assert.equal(result.strategy.maxEntriesPerWindow, null);
+    assert.equal(result.strategy.triggerBudgetUsd, 100);
+    assert.equal(result.strategy.maxSweepAsk, 0.99);
+    assert.deepEqual(result.strategy.entryThresholds, {
+      '61-120sRemaining': 0.3,
+      '1-60sRemaining': 0.2,
+    });
    assert.equal(result.feed.source, 'Polymarket CLOB + Binance');
    assert.equal(result.feed.btcPriceFeed, 'BINANCE_SPOT_PROXY');
    assert.equal(result.feed.indicator.latestPrice, 100000);
@@ -318,7 +344,7 @@ test('history export requires a bearer token and returns paginated no-cache data
   assert.deepEqual(calls, [{ offset: 100, limit: 10 }]);
 });
 
-test('root and paired routes serve the BTC indicator paper dashboard', async t => {
+test('root and paired routes serve the BTC momentum paper dashboard', async t => {
   const server = startServer({ snapshot: () => ({}) }, 0);
   await new Promise(resolve => server.once('listening', resolve));
   t.after(() => new Promise(resolve => server.close(resolve)));
@@ -328,14 +354,15 @@ test('root and paired routes serve the BTC indicator paper dashboard', async t =
   const paired = await (await fetch(`${base}/paired`)).text();
   assert.equal(response.status, 200);
   assert.equal(html, paired);
-  assert.match(html, /BTC direction paper bot/i);
-  assert.match(html, /BTC indicator \+ CLOB paper fills/i);
+  assert.match(html, /BTC momentum paper bot/i);
+  assert.match(html, /momentum projection against Polymarket/i);
   assert.match(html, /id="upAsk"/);
   assert.match(html, /id="downAsk"/);
-  assert.match(html, /weighted BTC score/i);
+  assert.match(html, /median BTCUSDT price velocity/i);
   assert.match(html, /id="tradeCount"/);
-  assert.match(html, /each Binance trade tick/i);
-  assert.match(html, /capped at 1% of available paper cash/i);
+  assert.match(html, /final 120 seconds/i);
+  assert.match(html, /up to \$100 total, including market fees/i);
+  assert.match(html, /up to \$0\.99 per share/i);
   assert.match(html, /Binance proxy · not Chainlink/i);
   assert.match(html, /PAPER ONLY/i);
   assert.match(html, /color-scheme:\s*dark/i);

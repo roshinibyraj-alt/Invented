@@ -38,11 +38,11 @@ function render(state) {
   return new Promise(resolve => setImmediate(() => resolve(elements)));
 }
 
-test('mobile dashboard renders CLOB prices, persistent dip signals, buys and paper positions', async () => {
+test('mobile dashboard renders momentum projections, trigger state, buys and paper positions', async () => {
   const elements = await render({
     status: 'RUNNING',
     mode: 'PAPER',
-    strategy: { name: 'weighted BTC direction indicator' },
+    strategy: { name: 'BTC 5m momentum-to-beat fresh-trigger' },
     accounts: { '5m': {
       settledBalance: 5010,
       realizedPnl: 10,
@@ -53,15 +53,16 @@ test('mobile dashboard renders CLOB prices, persistent dip signals, buys and pap
       positions: [{
         side: 'UP', initialShares: 10, entryPrice: 0.4, cost: 4,
         entryFees: 0, openedAt: 1000, slotSecond: 20, riskBudget: 50, unrealizedPnl: 1,
-        signalConfidence: 82, expectedEdge: 0.08,
+        triggerId: '100-UP-1', triggerThreshold: 0.3, totalCost: 4,
+        projectedSecondsToBeat: 9.6,
       }],
       history: [{
         side: 'DOWN', winner: 'DOWN', pnl: 10, initialShares: 10,
-        entryPrice: 0.5, closedAt: 990, slotSecond: 30,
+        entryPrice: 0.5, closedAt: 990, slotSecond: 30, totalCost: 5,
       }],
       equityCurve: [{ at: 1, equity: 5000 }, { at: 2, equity: 5008 }],
     } },
-    model: { status: 'SIGNAL', type: 'Approximate TradingView-style BTC directional indicator' },
+    model: { status: 'WARMUP', type: 'Unvalidated BTC tick-momentum projection against Polymarket price-to-beat' },
     feed: {
       source: 'Polymarket CLOB books + Binance BTCUSDT',
       btcPriceFeed: 'BINANCE_SPOT_PROXY',
@@ -72,34 +73,39 @@ test('mobile dashboard renders CLOB prices, persistent dip signals, buys and pap
       start: 100,
       end: 300,
       secondsElapsed: 30,
-      secondsRemaining: 270,
+      secondsRemaining: 120,
       phase: 'Bought UP shares',
-      decision: { action: 'TRADED', reason: 'Bought risk-sized UP shares at positive edge.' },
-      openingLows: {
-        UP: { minimumAsk: 0.43, at: 1800 },
-        DOWN: { minimumAsk: 0.6, at: 1500 },
-      },
+      decision: { action: 'TRADED', reason: 'Bought UP after projected beat crossing.' },
+      priceToBeat: 100050,
       selectedSide: 'UP',
       signalFinalized: true,
-      nextEntryShares: 100,
-      nextStakeUsd: 50,
-      indicator: {
-        status: 'SIGNAL',
-        reason: 'UP signal from score 82.',
-        side: 'UP',
-        candidateSide: 'UP',
-        confidence: 82,
-        sideProbability: 0.52,
-        expectedEdge: 0.08,
-        spot: 100000,
-        components: {
-          intrabarMomentum: { weight: 25, upSupport: 0.8, downSupport: 0.2 },
-          volumePressure: { weight: 20, upSupport: 0.9, downSupport: 0.1 },
-        },
+      nextEntryShares: 190,
+      nextStakeUsd: 100,
+      activeEntryThreshold: 0.3,
+      momentumProjection: {
+        velocityUsdPerSecond: 5.2,
+        horizonVelocities: { '5s': 4.9, '10s': 5.2, '20s': 5.4 },
+        distanceFromBeatUsd: -50,
+        upSecondsToBeat: 9.6,
+        downSecondsToBeat: null,
+        upCanReachBeat: true,
+        downCanReachBeat: false,
       },
-      signals: {
-        UP: { at: 1800, confidence: 82 },
-        DOWN: null,
+      triggerStates: {
+        UP: { armed: false, triggerCount: 2 },
+        DOWN: { armed: true, triggerCount: 0 },
+      },
+      indicator: {
+        status: 'WARMUP',
+        reason: 'Legacy diagnostics warming up.',
+        spot: 100000,
+        momentumProjection: {
+          velocityUsdPerSecond: 5.2,
+          horizonVelocities: { '5s': 4.9, '10s': 5.2, '20s': 5.4 },
+          distanceFromBeatUsd: -50,
+          upSecondsToBeat: 9.6,
+          upCanReachBeat: true,
+        },
       },
       quotes: {
         UP: { bestAsk: 0.5 },
@@ -111,18 +117,19 @@ test('mobile dashboard renders CLOB prices, persistent dip signals, buys and pap
   });
   assert.equal(elements.get('status').textContent, 'RUNNING');
   assert.equal(elements.get('balance').textContent, '$5,010.00');
-  assert.equal(elements.get('nextShares').textContent, '$50.00 max · 100.00 shares est.');
-  assert.equal(elements.get('indicatorScore').textContent, '82.0/100 UP');
-  assert.equal(elements.get('modelProbability').textContent, '52.0%');
-  assert.equal(elements.get('netEdge').textContent, '8.0¢');
-  assert.equal(elements.get('btcSpot').textContent, '$100,000');
+  assert.equal(elements.get('nextShares').textContent, '$100.00 including fees');
+  assert.equal(elements.get('indicatorScore').textContent, '+$5.20/s');
+  assert.equal(elements.get('modelProbability').textContent, 'UP · 9.6s');
+  assert.equal(elements.get('netEdge').textContent, 'Below $0.300');
+  assert.equal(elements.get('btcSpot').textContent, '$100,000 / $100,050');
   assert.equal(elements.get('upAsk').textContent, '$0.500');
   assert.match(elements.get('upQuoteMeta').textContent, /CLOB WS CONNECTED · quote/);
-  assert.match(elements.get('upSignal').textContent, /Selected · score 82\.0/);
+  assert.match(elements.get('upSignal').textContent, /Setup consumed · waiting to rearm/);
   assert.equal(elements.get('upCount').textContent, '2 buys this window');
-  assert.match(elements.get('downSignal').textContent, /Not selected · other side scored higher/);
+  assert.match(elements.get('downSignal').textContent, /No projected beat crossing yet/);
   assert.equal(elements.get('openCount').textContent, '1');
-  assert.match(elements.get('positions').innerHTML, /UP · 10 shares · entry \$0\.400/);
+  assert.match(elements.get('positions').innerHTML, /UP · 10\.00 shares · entry \$0\.400/);
+  assert.match(elements.get('positions').innerHTML, /trigger 100-UP-1/);
   assert.match(elements.get('positions').innerHTML, /\$1\.00/);
   assert.match(elements.get('history').innerHTML, /DOWN · WIN/);
 });
@@ -134,22 +141,19 @@ test('dashboard polls compact CLOB WebSocket quotes every 250ms', () => {
   assert.match(html, /setInterval\(refreshLiveQuotes,250\)/);
 });
 
-test('dashboard explains tick-driven value entries, risk sizing, and paper-only execution', () => {
+test('dashboard explains momentum crossings, staged ask gates, fresh triggers, and paper-only execution', () => {
   assert.match(html, /name="viewport"/);
-  assert.match(html, /BTC indicator \+ CLOB paper fills/i);
-  assert.match(html, /intrabar momentum 25%/i);
-  assert.match(html, /probability acceleration 25%/i);
-  assert.match(html, /higher weighted score selects direction/i);
-  assert.match(html, /each Binance trade tick/i);
-  assert.match(html, /No 10-second slots or fixed probability band/i);
-  assert.match(html, /modeled probability after a 5-point uncertainty haircut is above the executable ask plus fees/i);
-  assert.match(html, /capped at 1% of available paper cash/i);
-  assert.match(html, /There is no separate slippage ceiling/i);
+  assert.match(html, /momentum projection against Polymarket’s price-to-beat/i);
+  assert.match(html, /median BTCUSDT price velocity from the latest 5, 10, and 20 seconds/i);
+  assert.match(html, /best ask must be below \$0\.30/i);
+  assert.match(html, /In the final 60 seconds, it must be below \$0\.20/i);
+  assert.match(html, /one per fresh setup/i);
+  assert.match(html, /up to \$100 total, including market fees/i);
+  assert.match(html, /up to \$0\.99 per share/i);
   assert.doesNotMatch(html, /Shadow test · signals 2 and 3/);
   assert.match(html, /id="nextShares"/);
   assert.match(html, /Binance proxy · not Chainlink/i);
-  assert.match(html, /not a measured win probability/i);
-  assert.match(html, /not an exact Pine port/i);
+  assert.match(html, /unvalidated heuristic/i);
   assert.match(html, /PAPER ONLY/i);
   assert.ok(html.indexOf('id="positions"') < html.indexOf('id="chart"'));
   assert.ok(html.indexOf('id="history"') < html.indexOf('id="chart"'));

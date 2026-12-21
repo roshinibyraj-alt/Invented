@@ -1,17 +1,17 @@
-# BTC 5-minute directional-indicator paper bot
+# BTC 5-minute momentum-to-beat paper bot
 
-The service paper-trades Polymarket BTC five-minute UP/DOWN markets. Binance BTCUSDT spot and one-minute candles provide approximate indicator inputs; fresh Polymarket CLOB books provide paper execution prices and depth. The Binance feed is a spot proxy, not Chainlink settlement data. The service never connects to a wallet, signs, or submits live orders.
+The service paper-trades Polymarket BTC five-minute UP/DOWN markets. It compares recent Binance BTCUSDT tick momentum with Polymarket’s official price-to-beat opening reference, then uses fresh Polymarket CLOB books for paper execution prices and depth. Binance is a movement proxy, not Chainlink settlement data. The service never connects to a wallet, signs, or submits live orders.
 
 ## Active strategy
 
-- Approximate the published TradingView indicator weights: intrabar momentum 25%, probability acceleration 25%, volume pressure 20%, trend alignment 15%, RSI 10%, and breakout confirmation 5%. The higher weighted score selects direction; the technical score is not a calibrated win probability.
-- Use Binance BTCUSDT aggregate-trade ticks and one-minute klines for the calculations. Require fresh data, a matching five-minute Binance candle open, and at least 22 completed one-minute candles; there is no fixed opening-volatility or time-left gate.
-- Re-evaluate on each Binance trade tick using the latest fresh Polymarket CLOB book (the existing book refresh runs about every two seconds). There are no 10-second slots or fixed probability bands. Enter only when the conservative probability after a 5-percentage-point uncertainty haircut exceeds the executable ask plus the actual fee schedule.
-- Buy once per window. Size from positive-edge visible ask depth and cap total order cost, including fees, at 1% of available paper cash; share count varies with ask price and available depth. There is no separate slippage ceiling: the conservative edge and visible book determine eligible fills. Do not scale from the technical score, which is not a measured win rate.
+- During the final 120 seconds, compute median linear BTCUSDT price velocity across 5-, 10-, and 20-second horizons. Require at least two horizons to agree on direction, then estimate whether that direction reaches Polymarket’s price-to-beat before the window closes.
+- From 120 to 61 seconds remaining, require the projected side’s fresh best ask below $0.30. During the final 60 seconds, require it below $0.20.
+- Fire one entry on each newly qualifying setup, independently by side. A side rearms only after its full setup becomes false, so a continuous setup cannot trigger on every tick. There is no fixed per-window entry-count cap.
+- Each trigger spends up to $100 total including the market’s fees, using visible ask depth and a maximum sweep ask of $0.99. The lower trigger threshold controls activation; it does not cap later levels in the sweep. If visible depth is limited, the paper fill is partial.
 - Positions remain open through official market resolution. There is no early take-profit or stop-loss.
-- Replacing the previous CLOB dip strategy archives its complete ledger, clears active positions and history, and starts a fresh $5,000 balance. Subsequent restarts restore this new ledger without resetting it.
+- The strategy change archives the previous complete ledger, clears open positions and history, and starts fresh at $5,000. Subsequent restarts restore the new ledger without resetting it.
 
-The mobile dashboard shows the current directional score, modeled side probability, conservative edge, Binance feed status, each side's CLOB best ask, the next 1%-cash budget and estimated share count, entries, open-position floating P&L, recent settled trades, and paper equity. All published-rule calculations are approximations; exact Pine Script logic and profitability are not claimed.
+The mobile dashboard shows BTC momentum, estimated time to the beat, active ask thresholds, each side’s CLOB best ask, trigger counts, open-position floating P&L, recent settled trades, and paper equity. The linear projection is an unvalidated heuristic, not a measured probability or profitability guarantee.
 
 ## Run
 

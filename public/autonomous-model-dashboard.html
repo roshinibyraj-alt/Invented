@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#0b1220">
-  <title>BTC CLOB Dip Paper Bot</title>
+  <title>BTC Momentum-to-Beat Paper Bot</title>
   <style>
     :root{color-scheme:dark;--bg:#0b1220;--panel:#121e2d;--panel2:#172638;--line:#2a3b50;--text:#f2f6fb;--muted:#9aacc0;--green:#56d5a3;--red:#ff7c89;--amber:#f5ca72;--blue:#8bbaff}
     *{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 18% 0,#182a40 0,var(--bg) 52%);color:var(--text);font:500 14px/1.45 system-ui,-apple-system,Segoe UI,sans-serif}
@@ -28,7 +28,7 @@
 <body>
 <main>
   <header class="top">
-    <div><h1>BTC direction paper bot</h1><div class="sub">Five-minute UP/DOWN · BTC indicator + CLOB paper fills</div></div>
+    <div><h1>BTC momentum paper bot</h1><div class="sub">Five-minute UP/DOWN · momentum projection against Polymarket’s price-to-beat</div></div>
     <span id="status" class="badge warn">CONNECTING</span>
   </header>
 
@@ -42,24 +42,25 @@
   <section class="card">
     <div class="head"><div><h2 id="windowTitle">Finding current BTC window</h2><div id="clock" class="sub">—</div></div><span id="phase" class="badge">WAITING</span></div>
     <div id="decision" class="notice warn">Waiting for Polymarket CLOB books.</div>
-    <div id="indicatorSummary" class="notice warn" style="margin-top:8px">Waiting for Binance BTC indicator inputs.</div>
+    <div id="indicatorSummary" class="notice warn" style="margin-top:8px">Waiting for fresh BTC momentum and price-to-beat data.</div>
     <div class="grid">
-      <div class="stat"><span>Directional score</span><b id="indicatorScore">—</b></div>
-      <div class="stat"><span>Modeled side probability</span><b id="modelProbability">—</b></div>
-      <div class="stat"><span>Conservative edge</span><b id="netEdge">—</b></div>
-      <div class="stat"><span>BTC spot proxy</span><b id="btcSpot">—</b></div>
+      <div class="stat"><span>BTC momentum</span><b id="indicatorScore">—</b></div>
+      <div class="stat"><span>Projected crossing</span><b id="modelProbability">—</b></div>
+      <div class="stat"><span>Active ask threshold</span><b id="netEdge">—</b></div>
+      <div class="stat"><span>BTC spot / beat</span><b id="btcSpot">—</b></div>
     </div>
-    <details style="margin-top:8px"><summary>Indicator components</summary><div id="indicatorComponents" class="grid"></div></details>
+    <details style="margin-top:8px"><summary>Momentum horizons</summary><div id="indicatorComponents" class="grid"></div></details>
     <div class="quotes" style="margin-top:9px">
-      <div class="side"><h3>UP</h3><div id="upAsk" class="price">—</div><div id="upQuoteMeta" class="detail">Waiting for CLOB WebSocket</div><div id="upSignal" class="detail">No opening signal</div><div id="upCount" class="count">0 buys this window</div></div>
-      <div class="side"><h3>DOWN</h3><div id="downAsk" class="price">—</div><div id="downQuoteMeta" class="detail">Waiting for CLOB WebSocket</div><div id="downSignal" class="detail">No opening signal</div><div id="downCount" class="count">0 buys this window</div></div>
+      <div class="side"><h3>UP</h3><div id="upAsk" class="price">—</div><div id="upQuoteMeta" class="detail">Waiting for CLOB WebSocket</div><div id="upSignal" class="detail">No qualifying setup</div><div id="upCount" class="count">0 buys this window</div></div>
+      <div class="side"><h3>DOWN</h3><div id="downAsk" class="price">—</div><div id="downQuoteMeta" class="detail">Waiting for CLOB WebSocket</div><div id="downSignal" class="detail">No qualifying setup</div><div id="downCount" class="count">0 buys this window</div></div>
     </div>
     <div class="grid">
-      <div class="stat"><span>Direction</span><b>Higher weighted BTC score</b></div>
-      <div class="stat"><span>Evaluation</span><b id="nextCheck">Fresh ticks + CLOB refresh</b></div>
-      <div class="stat"><span>Next risk budget</span><b id="nextShares">Up to 1% of cash</b></div>
-      <div class="stat"><span>Entry limit</span><b>One risk-sized order/window</b></div>
-      <div class="stat"><span>Value gate</span><b>Positive after fees + 5pt margin</b></div>
+      <div class="stat"><span>Evaluation</span><b id="nextCheck">Fresh ticks + CLOB updates</b></div>
+      <div class="stat"><span>Per-trigger spend</span><b id="nextShares">$100 including fees</b></div>
+      <div class="stat"><span>Rearm rule</span><b>One per fresh setup</b></div>
+      <div class="stat"><span>Final 120–61s</span><b>Best ask below $0.30</b></div>
+      <div class="stat"><span>Final 60s</span><b>Best ask below $0.20</b></div>
+      <div class="stat"><span>Sweep cap</span><b>Asks through $0.99</b></div>
       <div class="stat"><span>BTC data</span><b>Binance proxy · not Chainlink</b></div>
       <div class="stat"><span>Execution</span><b>Paper taker + fees</b></div>
     </div>
@@ -87,11 +88,11 @@
   <section class="card">
     <details><summary>Strategy rules</summary>
       <div class="list" style="margin-top:9px">
-        <div class="row"><div class="rowMain"><b>Directional score</b><small>Approximate the published weights: intrabar momentum 25%, probability acceleration 25%, volume pressure 20%, trend 15%, RSI 10%, and breakout 5%. The higher weighted score selects direction; it is not a measured win probability.</small></div></div>
-        <div class="row"><div class="rowMain"><b>Entry filters</b><small>Re-evaluate on each Binance trade tick and fresh CLOB WebSocket quote. No 10-second slots or fixed probability band. Enter only when modeled probability after a 5-point uncertainty haircut is above the executable ask plus fees; otherwise wait.</small></div></div>
-        <div class="row"><div class="rowMain"><b>Position size</b><small>One order per five-minute window. Size uses positively priced visible ask depth and is capped at 1% of available paper cash including fees. The technical score is not a measured win rate.</small></div></div>
-        <div class="row"><div class="rowMain"><b>Paper fills and exits</b><small>Sweep fresh visible CLOB asks that pass the conservative edge check and apply the market fee schedule. There is no separate slippage ceiling. Hold positions to official market resolution. No wallet or live order is used.</small></div></div>
-        <div class="row"><div class="rowMain"><b>Data limitation</b><small>Binance BTCUSDT spot and volume are proxies, not Polymarket Chainlink settlement data. This is an approximation of the TradingView description, not an exact Pine port or proven profitable strategy.</small></div></div>
+        <div class="row"><div class="rowMain"><b>Momentum direction</b><small>Take the median BTCUSDT price velocity from the latest 5, 10, and 20 seconds. At least two horizons must agree on direction, and the linear estimate must reach Polymarket’s official price-to-beat before the window closes. This is an unvalidated heuristic, not a measured probability.</small></div></div>
+        <div class="row"><div class="rowMain"><b>Entry price gates</b><small>Only evaluate during the final 120 seconds. From 120 to 61 seconds remaining, the projected side’s best ask must be below $0.30. In the final 60 seconds, it must be below $0.20.</small></div></div>
+        <div class="row"><div class="rowMain"><b>Fresh triggers</b><small>Each side fires once when its full setup first becomes true. It rearms only after the setup becomes false, then may fire again if it newly qualifies. There is no fixed number-of-entries-per-window cap; available paper cash limits entries.</small></div></div>
+        <div class="row"><div class="rowMain"><b>Paper fills and exits</b><small>Each trigger spends up to $100 total, including market fees, against visible ask depth. The sweep can pay up to $0.99 per share after the lower activation threshold is met. Hold every position to official resolution. No live orders are used.</small></div></div>
+        <div class="row"><div class="rowMain"><b>Data limitation</b><small>Polymarket’s price-to-beat provides the opening reference. Binance BTCUSDT ticks approximate price movement, but they are not Chainlink settlement ticks. The strategy is paper-only and has no established profitability.</small></div></div>
       </div>
     </details>
   </section>
@@ -99,7 +100,7 @@
   <section class="card">
     <details><summary>Recent activity</summary><div id="events" class="list" style="margin-top:8px"><div class="empty">No activity yet</div></div></details>
   </section>
-  <div class="foot">PAPER ONLY · Binance spot proxy for indicator · CLOB books for execution · no live orders</div>
+  <div class="foot">PAPER ONLY · Binance momentum proxy · Polymarket beat reference and CLOB prices · no live orders</div>
 </main>
 <script>
   const $=id=>document.getElementById(id);
@@ -119,15 +120,16 @@
     $('line').setAttribute('d',d);$('area').setAttribute('d',`${d} L ${xy.at(-1).x} ${y1} L ${xy[0].x} ${y1} Z`);
   }
   function renderSide(side,window){
-    const prefix=side.toLowerCase(),signal=window.signals?.[side],indicator=window.indicator||{};
+    const prefix=side.toLowerCase(),state=window.triggerStates?.[side]||{},projection=window.momentumProjection||{};
+    const canReach=side==='UP'?projection.upCanReachBeat:projection.downCanReachBeat;
+    const eta=side==='UP'?projection.upSecondsToBeat:projection.downSecondsToBeat;
+    const armed=state.armed!==false;
     $(prefix+'Signal').textContent=window.strategyActiveForWindow===false
       ?'Waiting for next full window'
-      :signal
-      ?`Selected · score ${Number(signal.confidence||0).toFixed(1)} · ${when(signal.at)}`
-      :indicator.candidateSide===side
-        ?`Leading score ${Number(indicator.confidence||0).toFixed(1)} · awaiting entry filters`
-        :indicator.status==='SIGNAL'?'Not selected · other side scored higher':'No confirmed signal';
-    $(prefix+'Signal').className='detail '+(signal?'green':'');
+      :canReach
+        ?armed?`Projected beat crossing · ${Number(eta).toFixed(1)}s`:'Setup consumed · waiting to rearm'
+        :'No projected beat crossing yet';
+    $(prefix+'Signal').className='detail '+(canReach&&armed?'green':'');
     $(prefix+'Count').textContent=`${window.buysBySide?.[side]||0} buys this window`;
   }
   function render(s){
@@ -145,31 +147,36 @@
     $('phase').className='badge '+(action==='TRADED'?'good':action==='SKIPPED'?'warn':'');
     $('decision').textContent=d.reason||w.status||'Waiting for Polymarket CLOB books.';
     $('decision').className='notice '+(action==='TRADED'?'good':'warn');
-    $('indicatorSummary').textContent=indicator.reason||`${feed.status||'WAITING'} · ${feed.historyCandles||0} closed BTC minute candles`;
-    $('indicatorSummary').className='notice '+(indicator.status==='SIGNAL'?'good':indicator.status==='NO_SIGNAL'?'warn':'');
-    $('indicatorScore').textContent=indicator.confidence==null?'—':`${Number(indicator.confidence).toFixed(1)}/100 ${indicator.side||indicator.candidateSide||''}`.trim();
-    $('modelProbability').textContent=num(indicator.sideProbability)==null?'—':`${(Number(indicator.sideProbability)*100).toFixed(1)}%`;
-    $('netEdge').textContent=num(indicator.expectedEdge)==null?'—':`${(Number(indicator.expectedEdge)*100).toFixed(1)}¢`;
-    $('btcSpot').textContent=num(indicator.spot)==null
-      ?(num(feed.latestPrice)==null?'—':'$'+Number(feed.latestPrice).toLocaleString())
-      :'$'+Number(indicator.spot).toLocaleString();
-    const componentNames={intrabarMomentum:'Momentum',probabilityAcceleration:'Prob. change',volumePressure:'Volume',trendAlignment:'Trend',rsiMomentum:'RSI',breakoutConfirmation:'Breakout'};
-    $('indicatorComponents').innerHTML=Object.entries(indicator.components||{}).map(([key,value])=>{
-      const support=indicator.side==='DOWN'?value.downSupport:value.upSupport;
-      return `<div class="stat"><span>${esc(componentNames[key]||key)} · ${Number(value.weight||0)}%</span><b>${support==null?'—':`${(Number(support)*100).toFixed(0)}%`}</b></div>`;
-    }).join('')||'<div class="empty">Waiting for indicator calculations</div>';
+    const projection=w.momentumProjection||indicator.momentumProjection||{};
+    const velocity=num(projection.velocityUsdPerSecond);
+    const distance=num(projection.distanceFromBeatUsd);
+    const upEta=num(projection.upSecondsToBeat),downEta=num(projection.downSecondsToBeat);
+    $('indicatorSummary').textContent=velocity==null
+      ?(indicator.reason||`${feed.status||'WAITING'} · waiting for recent BTC ticks and the official price-to-beat`)
+      :`BTC velocity ${velocity>0?'+':''}$${velocity.toFixed(2)}/s · ${distance>0?'+':''}$${distance.toFixed(2)} from beat · median 5/10/20s projection`;
+    $('indicatorSummary').className='notice '+(projection.upCanReachBeat||projection.downCanReachBeat?'good':'warn');
+    $('indicatorScore').textContent=velocity==null?'—':`${velocity>0?'+':''}$${velocity.toFixed(2)}/s`;
+    $('modelProbability').textContent=projection.upCanReachBeat
+      ?`UP · ${upEta.toFixed(1)}s`
+      :projection.downCanReachBeat?`DOWN · ${downEta.toFixed(1)}s`:'No crossing';
+    $('netEdge').textContent=num(w.activeEntryThreshold)==null?'Outside final 120s':`Below ${price(w.activeEntryThreshold)}`;
+    const spot=num(indicator.spot)??num(feed.latestPrice),beat=num(w.priceToBeat);
+    $('btcSpot').textContent=spot==null?'—':`$${Number(spot).toLocaleString()} / ${beat==null?'—':`$${Number(beat).toLocaleString()}`}`;
+    const horizons=projection.horizonVelocities||{};
+    $('indicatorComponents').innerHTML=Object.entries(horizons).map(([key,value])=>
+      `<div class="stat"><span>${esc(key)} velocity</span><b>${Number(value)>0?'+':''}$${Number(value).toFixed(2)}/s</b></div>`
+    ).join('')||'<div class="empty">Waiting for sufficient live tick history</div>';
     renderSide('UP',w);renderSide('DOWN',w);
-    $('nextCheck').textContent=w.strategyActiveForWindow===false?'Next full window':'Every fresh tick · latest CLOB WebSocket quote';
-    $('nextShares').textContent=w.nextStakeUsd==null?'Entry used'
-      :`${money(w.nextStakeUsd)} max${num(w.nextEntryShares)==null?'':` · ${Number(w.nextEntryShares).toFixed(2)} shares est.`}`;
+    $('nextCheck').textContent=w.strategyActiveForWindow===false?'Next full window':'Every Binance tick + CLOB quote update';
+    $('nextShares').textContent=w.nextStakeUsd==null?'Cash below $100':`${money(w.nextStakeUsd)} including fees`;
     $('positions').innerHTML=(a.positions||[]).length?(a.positions||[]).slice(0,10).map(p=>{
       const pnl=num(p.unrealizedPnl);
-      return `<div class="row"><div class="rowMain"><b>${esc(p.side)} · ${Number(p.initialShares||p.shares||0).toFixed(0)} shares · entry ${price(p.entryPrice)}</b><small>${when(p.openedAt)} · score ${Number(p.signalConfidence||0).toFixed(1)} · edge ${num(p.expectedEdge)==null?'—':`${(Number(p.expectedEdge)*100).toFixed(1)}¢`}</small></div><span class="${pnl==null?'amber':pnl>=0?'green':'red'}">${pnl==null?'Unpriced':money(pnl)}</span></div>`;
+      return `<div class="row"><div class="rowMain"><b>${esc(p.side)} · ${Number(p.initialShares||p.shares||0).toFixed(2)} shares · entry ${price(p.entryPrice)}</b><small>${when(p.openedAt)} · trigger ${esc(p.triggerId||'—')} · total ${money(p.totalCost)} · beat ETA ${num(p.projectedSecondsToBeat)==null?'—':`${Number(p.projectedSecondsToBeat).toFixed(1)}s`}</small></div><span class="${pnl==null?'amber':pnl>=0?'green':'red'}">${pnl==null?'Unpriced':money(pnl)}</span></div>`;
     }).join(''):'<div class="empty">No open positions</div>';
     $('tradeCount').textContent=`${a.totalClosed||0} closed`;
     $('history').innerHTML=(a.history||[]).length?(a.history||[]).slice(0,8).map(p=>{
       const outcome=p.winner===p.side?'WIN':'LOSS';
-      return `<div class="row"><div class="rowMain"><b>${esc(p.side)} · ${outcome} · ${money(p.pnl)}</b><small>${when(p.closedAt)} · ${Number(p.initialShares||p.shares||0).toFixed(2)} shares · entry ${price(p.entryPrice)} · stake ${money(p.riskBudget)}</small></div><span class="${(num(p.pnl)||0)>=0?'green':'red'}">${money(p.pnl)}</span></div>`;
+      return `<div class="row"><div class="rowMain"><b>${esc(p.side)} · ${outcome} · ${money(p.pnl)}</b><small>${when(p.closedAt)} · ${Number(p.initialShares||p.shares||0).toFixed(2)} shares · entry ${price(p.entryPrice)} · trigger spend ${money(p.totalCost)}</small></div><span class="${(num(p.pnl)||0)>=0?'green':'red'}">${money(p.pnl)}</span></div>`;
     }).join(''):'<div class="empty">No settled trades yet</div>';
     $('equityLabel').textContent=money(a.equity);draw(a.equityCurve||[]);
     $('reset').textContent=s.ledgerReset

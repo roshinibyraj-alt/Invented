@@ -22,6 +22,15 @@ function mean(values) {
   return values.length ? values.reduce((sum, value) => sum + value, 0) / values.length : null;
 }
 
+function median(values) {
+  if (!values.length) return null;
+  const sorted = [...values].sort((left, right) => left - right);
+  const middle = Math.floor(sorted.length / 2);
+  return sorted.length % 2
+    ? sorted[middle]
+    : (sorted[middle - 1] + sorted[middle]) / 2;
+}
+
 function standardDeviation(values) {
   if (values.length < 2) return 0;
   const average = mean(values);
@@ -83,7 +92,14 @@ function evaluateDirectionalIndicator({
   previousProbabilities = [],
   openingReference = null,
 }) {
-  const blocked = (status, reason, extras = {}) => ({ status, reason, at: now, ...extras });
+  let momentumProjection = null;
+  const blocked = (status, reason, extras = {}) => ({
+    status,
+    reason,
+    at: now,
+    ...(momentumProjection ? { momentumProjection } : {}),
+    ...extras,
+  });
 
   const start = Number(market?.start);
   const end = Number(market?.end);
@@ -130,6 +146,55 @@ function evaluateDirectionalIndicator({
     );
   }
 
+  const priceHistory = Array.isArray(feed.priceHistory) ? feed.priceHistory : [];
+  const momentumVelocities = [];
+  for (const horizonSeconds of [5, 10, 20]) {
+    const previous = pointAtOrBefore(priceHistory, tickAt - horizonSeconds * 1000);
+    const elapsedSeconds = previous
+      ? (tickAt - Number(previous.at)) / 1000
+      : null;
+    if (!previous || !(Number(previous.price) > 0) || !(elapsedSeconds > 0)) {
+      momentumVelocities.length = 0;
+      break;
+    }
+    momentumVelocities.push({
+      horizonSeconds,
+      velocityUsdPerSecond: (spot - Number(previous.price)) / elapsedSeconds,
+    });
+  }
+  if (momentumVelocities.length === 3) {
+    const referenceAdjustedSpot = windowOpen + (spot - binanceWindowOpen);
+    const distanceFromBeat = referenceAdjustedSpot - windowOpen;
+    const medianVelocity = median(momentumVelocities.map(point => point.velocityUsdPerSecond));
+    const positiveHorizonCount = momentumVelocities
+      .filter(point => point.velocityUsdPerSecond > 0).length;
+    const negativeHorizonCount = momentumVelocities
+      .filter(point => point.velocityUsdPerSecond < 0).length;
+    const upSecondsToBeat = distanceFromBeat >= 0
+      ? 0
+      : medianVelocity > 0 ? -distanceFromBeat / medianVelocity : null;
+    const downSecondsToBeat = distanceFromBeat <= 0
+      ? 0
+      : medianVelocity < 0 ? distanceFromBeat / -medianVelocity : null;
+    momentumProjection = {
+      method: 'Median linear BTCUSDT tick velocity across 5s, 10s, and 20s horizons; compare projected crossing time with window time remaining.',
+      velocityUsdPerSecond: medianVelocity,
+      horizonVelocities: Object.fromEntries(momentumVelocities.map(point => [
+        `${point.horizonSeconds}s`,
+        Number(point.velocityUsdPerSecond.toFixed(6)),
+      ])),
+      positiveHorizonCount,
+      negativeHorizonCount,
+      distanceFromBeatUsd: distanceFromBeat,
+      upSecondsToBeat: Number.isFinite(upSecondsToBeat) ? upSecondsToBeat : null,
+      downSecondsToBeat: Number.isFinite(downSecondsToBeat) ? downSecondsToBeat : null,
+      upCanReachBeat: positiveHorizonCount >= 2
+        && Number.isFinite(upSecondsToBeat) && upSecondsToBeat <= remainingSeconds,
+      downCanReachBeat: negativeHorizonCount >= 2
+        && Number.isFinite(downSecondsToBeat) && downSecondsToBeat <= remainingSeconds,
+    };
+  }
+
   const closedCandles = (minuteCandles || [])
     .filter(candle => Number(candle.closeAt) < now
       && Number.isFinite(Number(candle.close))
@@ -171,8 +236,6 @@ function evaluateDirectionalIndicator({
     });
   }
 
-  const priceHistory = Array.isArray(feed.priceHistory) ? feed.priceHistory : [];
-
   const probabilityStd = Math.sqrt(
     volatilityPerMinute ** 2 * Math.max(remainingSeconds, 1) / 60
       + Math.max(atr * 0.15, spot * 0.00003) ** 2,
@@ -190,7 +253,7 @@ function evaluateDirectionalIndicator({
 
   const momentumSupports = [];
   for (const horizonSeconds of [5, 10, 20]) {
-    const previous = pointAtOrBefore(priceHistory, now - horizonSeconds * 1000);
+    const previous = pointAtOrBefore(priceHistory, tickAt - horizonSeconds * 1000);
     if (!previous || !(Number(previous.price) > 0)) {
       return blocked('WARMUP', `Waiting for ${horizonSeconds}-second BTC momentum history.`, {
         spot,
@@ -198,6 +261,14 @@ function evaluateDirectionalIndicator({
         atrUsd: atr,
         upProbability,
         downProbability: 1 - upProbability,
+        priceSource: 'BINANCE_BTCUSDT_SPOT_PROXY',
+      });
+    }
+    const elapsedSeconds = (tickAt - Number(previous.at)) / 1000;
+    if (!(elapsedSeconds > 0)) {
+      return blocked('WARMUP', `Waiting for valid ${horizonSeconds}-second BTC momentum history.`, {
+        spot,
+        tickAgeMs,
         priceSource: 'BINANCE_BTCUSDT_SPOT_PROXY',
       });
     }
@@ -267,6 +338,7 @@ function evaluateDirectionalIndicator({
     sideProbability: Number(sideProbability.toFixed(6)),
     probabilityDelta: Number(probabilityDelta.toFixed(6)),
     probabilityAccelerationReady: Boolean(priorProbability),
+    momentumProjection,
     spot,
     windowOpen,
     binanceWindowOpen,
@@ -375,15 +447,8 @@ class ClobBtcDirectionalIndicator {
   }
 
   evaluate(market, now = this.now(), previousProbabilities = [], openingReference = null) {
-    if (this.historyUpdatedAt == null || now - this.historyUpdatedAt > 120_000) {
-      return {
-        status: 'WAITING_FOR_HISTORY',
-        reason: this.historyError || 'Waiting for fresh Binance one-minute BTC history.',
-        at: now,
-        historyCandles: this.minuteCandles.length,
-      };
-    }
-    return evaluateDirectionalIndicator({
+    const historyStale = this.historyUpdatedAt == null || now - this.historyUpdatedAt > 120_000;
+    const result = evaluateDirectionalIndicator({
       market,
       feed: this.feed,
       minuteCandles: this.minuteCandles,
@@ -391,6 +456,17 @@ class ClobBtcDirectionalIndicator {
       previousProbabilities,
       openingReference,
     });
+    if (result.momentumProjection) return result;
+    if (historyStale) {
+      return {
+        ...result,
+        status: 'WAITING_FOR_HISTORY',
+        reason: this.historyError || 'Waiting for fresh Binance one-minute BTC history.',
+        at: now,
+        historyCandles: this.minuteCandles.length,
+      };
+    }
+    return result;
   }
 
   snapshot() {

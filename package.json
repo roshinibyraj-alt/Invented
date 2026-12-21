@@ -2,7 +2,7 @@
   "name": "invented-btc5m-autonomous-probability-paper-bot",
   "version": "9.0.0",
   "private": true,
-  "description": "Paper-only BTC 5-minute autonomous probability model with chronological outcome learning.",
+  "description": "Paper-only BTC 5-minute momentum-to-beat strategy using Polymarket CLOB prices.",
   "main": "index.js",
   "scripts": {
     "start": "node index.js",

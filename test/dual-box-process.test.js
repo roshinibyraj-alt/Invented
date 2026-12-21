@@ -2,7 +2,7 @@
 const test=require('node:test'),assert=require('node:assert/strict');
 const fs=require('node:fs'),os=require('node:os'),path=require('node:path'),net=require('node:net');
 const {spawn}=require('node:child_process');
-test('real process archives and resets prior CLOB dip history for the indicator strategy', async t => {
+test('real process archives and resets the previous CLOB dip history for momentum strategy', async t => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'prewindow-ladder-start-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const file = path.join(dir, 'ledger.json');
@@ -64,12 +64,12 @@ test('real process archives and resets prior CLOB dip history for the indicator 
     }
     assert.ok(state, `HTTP startup timed out: ${output}`);
     assert.equal(state.strategy.id, Bot.STRATEGY.id);
-    assert.match(state.strategy.name, /weighted BTC direction indicator/i);
-    assert.match(state.strategy.entryRule, /fresh Binance trade tick and CLOB WebSocket quote update/i);
-    assert.match(state.strategy.entryRule, /1% of available paper cash/i);
-    assert.match(state.strategy.execution, /Binance BTCUSDT aggregate trades and one-minute candles as movement/i);
+    assert.match(state.strategy.name, /momentum-to-beat fresh-trigger/i);
+    assert.match(state.strategy.entryRule, /final 120 seconds/i);
+    assert.match(state.strategy.entryRule, /median 5\/10\/20-second BTCUSDT velocity/i);
+    assert.match(state.strategy.execution, /visible asks through \$0\.99/i);
     assert.equal(state.strategy.liveTradingEnabled, false);
-    assert.equal(state.model.type, 'Approximate TradingView-style BTC directional indicator');
+    assert.equal(state.model.type, 'Unvalidated BTC tick-momentum projection against Polymarket price-to-beat');
     assert.equal(state.feed.btcPriceFeed, 'BINANCE_SPOT_MOVEMENT_PROXY');
     assert.equal(state.accounts['5m'].cash, 5000);
     assert.equal(state.accounts['5m'].initialCapital, 5000);
