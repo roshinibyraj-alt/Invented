@@ -28,6 +28,7 @@ test('paper startup banner describes the BTC momentum strategy and blocks live o
     + fs.readFileSync(require.resolve('../clob-dip-strategy-bot'), 'utf8');
   assert.match(source, /BTC momentum-to-beat strategy/i);
   assert.match(source, /final 120 seconds/i);
+  assert.match(source, /best ask >= \$0\.05/i);
   assert.match(source, /one \$100 fresh-trigger sweep/i);
   assert.match(source, /max ask \$0\.99/i);
   assert.match(source, /median 5\/10\/20-second BTCUSDT velocity/i);

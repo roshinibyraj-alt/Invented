@@ -99,7 +99,7 @@ test('compact dashboard state keeps chart extrema and avoids returning the full 
     strategy: {
       id: 'momentum', warning: 'Paper only', schedule: 'Every tick',
       entryRule: 'Median BTC momentum projection', maxBuysPerWindow: null,
-      maxEntriesPerWindow: null, triggerBudgetUsd: 100, maxSweepAsk: 0.99,
+      maxEntriesPerWindow: null, triggerBudgetUsd: 100, minTriggerAsk: 0.05, maxSweepAsk: 0.99,
       entryThresholds: { '61-120sRemaining': 0.3, '1-60sRemaining': 0.2 },
       evaluationMode: 'Every fresh Binance trade tick and CLOB book refresh',
       maxSharesPerWindow: 800, privateDetail: 'not for dashboard',
@@ -127,6 +127,7 @@ test('compact dashboard state keeps chart extrema and avoids returning the full 
         evaluationMode: 'Every fresh Binance trade tick and CLOB book refresh',
         maximumEntriesPerWindow: null,
         entryBudgetUsd: 100,
+        minTriggerAsk: 0.05,
         activeEntryThreshold: 0.2,
         maxSweepAsk: 0.99,
         priceToBeat: 100050,
@@ -221,6 +222,7 @@ test('compact dashboard state keeps chart extrema and avoids returning the full 
     assert.equal(result.currentWindow.nextStakeUsd, 100);
     assert.equal(result.currentWindow.nextEntryShares, 100);
     assert.equal(result.currentWindow.entryBudgetUsd, 100);
+    assert.equal(result.currentWindow.minTriggerAsk, 0.05);
     assert.equal(result.currentWindow.activeEntryThreshold, 0.2);
     assert.equal(result.currentWindow.maxSweepAsk, 0.99);
     assert.equal(result.currentWindow.priceToBeat, 100050);
@@ -236,6 +238,7 @@ test('compact dashboard state keeps chart extrema and avoids returning the full 
   assert.equal(result.strategy.entryRule, 'Median BTC momentum projection');
     assert.equal(result.strategy.maxEntriesPerWindow, null);
     assert.equal(result.strategy.triggerBudgetUsd, 100);
+    assert.equal(result.strategy.minTriggerAsk, 0.05);
     assert.equal(result.strategy.maxSweepAsk, 0.99);
     assert.deepEqual(result.strategy.entryThresholds, {
       '61-120sRemaining': 0.3,

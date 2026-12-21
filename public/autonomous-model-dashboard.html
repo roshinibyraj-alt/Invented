@@ -46,7 +46,7 @@
     <div class="grid">
       <div class="stat"><span>BTC momentum</span><b id="indicatorScore">—</b></div>
       <div class="stat"><span>Projected crossing</span><b id="modelProbability">—</b></div>
-      <div class="stat"><span>Active ask threshold</span><b id="netEdge">—</b></div>
+      <div class="stat"><span>Eligible ask range</span><b id="netEdge">—</b></div>
       <div class="stat"><span>BTC spot / beat</span><b id="btcSpot">—</b></div>
     </div>
     <details style="margin-top:8px"><summary>Momentum horizons</summary><div id="indicatorComponents" class="grid"></div></details>
@@ -89,9 +89,9 @@
     <details><summary>Strategy rules</summary>
       <div class="list" style="margin-top:9px">
         <div class="row"><div class="rowMain"><b>Momentum direction</b><small>Take the median BTCUSDT price velocity from the latest 5, 10, and 20 seconds. At least two horizons must agree on direction, and the linear estimate must reach Polymarket’s official price-to-beat before the window closes. This is an unvalidated heuristic, not a measured probability.</small></div></div>
-        <div class="row"><div class="rowMain"><b>Entry price gates</b><small>Only evaluate during the final 120 seconds. From 120 to 61 seconds remaining, the projected side’s best ask must be below $0.30. In the final 60 seconds, it must be below $0.20.</small></div></div>
+        <div class="row"><div class="rowMain"><b>Entry price gates</b><small>Only evaluate during the final 120 seconds. The projected side’s best ask must be at least $0.05, then below $0.30 from 120 to 61 seconds remaining or below $0.20 in the final 60 seconds.</small></div></div>
         <div class="row"><div class="rowMain"><b>Fresh triggers</b><small>Each side fires once when its full setup first becomes true. It rearms only after the setup becomes false, then may fire again if it newly qualifies. There is no fixed number-of-entries-per-window cap; available paper cash limits entries.</small></div></div>
-        <div class="row"><div class="rowMain"><b>Paper fills and exits</b><small>Each trigger spends up to $100 total, including market fees, against visible ask depth. The sweep can pay up to $0.99 per share after the lower activation threshold is met. Hold every position to official resolution. No live orders are used.</small></div></div>
+        <div class="row"><div class="rowMain"><b>Paper fills and exits</b><small>Each trigger spends up to $100 total, including market fees, against visible ask depth. The sweep can pay up to $0.99 per share after the eligible ask band is met. Hold every position to official resolution. No live orders are used.</small></div></div>
         <div class="row"><div class="rowMain"><b>Data limitation</b><small>Polymarket’s price-to-beat provides the opening reference. Binance BTCUSDT ticks approximate price movement, but they are not Chainlink settlement ticks. The strategy is paper-only and has no established profitability.</small></div></div>
       </div>
     </details>
@@ -159,7 +159,7 @@
     $('modelProbability').textContent=projection.upCanReachBeat
       ?`UP · ${upEta.toFixed(1)}s`
       :projection.downCanReachBeat?`DOWN · ${downEta.toFixed(1)}s`:'No crossing';
-    $('netEdge').textContent=num(w.activeEntryThreshold)==null?'Outside final 120s':`Below ${price(w.activeEntryThreshold)}`;
+    $('netEdge').textContent=num(w.activeEntryThreshold)==null?'Outside final 120s':`≥ ${price(w.minTriggerAsk??0.05)} · < ${price(w.activeEntryThreshold)}`;
     const spot=num(indicator.spot)??num(feed.latestPrice),beat=num(w.priceToBeat);
     $('btcSpot').textContent=spot==null?'—':`$${Number(spot).toLocaleString()} / ${beat==null?'—':`$${Number(beat).toLocaleString()}`}`;
     const horizons=projection.horizonVelocities||{};

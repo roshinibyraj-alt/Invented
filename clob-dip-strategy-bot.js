@@ -9,6 +9,7 @@ const {
 const STARTING_CAPITAL = 5000;
 const RESET_REQUEST_ID = 'invented-btc5m-momentum-cross-reset-20261221-v1';
 const TRIGGER_BUDGET_USD = 100;
+const MIN_TRIGGER_ASK = 0.05;
 const MAX_SWEEP_ASK = 0.99;
 const EARLY_LATE_WINDOW_SECONDS = 120;
 const FINAL_MINUTE_SECONDS = 60;
@@ -25,22 +26,23 @@ const EPS = 1e-7;
 const MAX_SCHEDULES = 600;
 const STRATEGY = Object.freeze({
   id: 'invented-btc5m-btc-indicator-paper-v1',
-  version: 4,
   name: 'BTC 5m · momentum-to-beat fresh-trigger',
   mode: 'PAPER',
   liveTradingEnabled: false,
+  version: 5,
   timeframes: Object.freeze(['5m']),
   windowDurationMs: 5 * 60_000,
   startingCapital: STARTING_CAPITAL,
   maxEntriesPerWindow: null,
   triggerBudgetUsd: TRIGGER_BUDGET_USD,
+  minTriggerAsk: MIN_TRIGGER_ASK,
   maxSweepAsk: MAX_SWEEP_ASK,
   entryThresholds: Object.freeze({
     '61-120sRemaining': LATE_WINDOW_MAX_ASK,
     '1-60sRemaining': FINAL_MINUTE_MAX_ASK,
   }),
-  entryRule: 'During the final 120 seconds, evaluate every fresh BTC tick and CLOB quote. In the 61–120-second band require the selected side ask below $0.30; in the final 60 seconds require it below $0.20. A robust median 5/10/20-second BTCUSDT velocity must project a move through Polymarket’s exact price-to-beat before window close. Fire once per fresh qualifying transition on each side; rearm only after its condition becomes false.',
-  execution: 'Paper-only. Each fresh trigger spends up to $100 total including the market fee, sweeping visible asks through $0.99. The entry threshold applies to the best ask that activates the trigger; the sweep may continue through higher visible asks up to $0.99. Binance BTCUSDT ticks approximate movement; the official Polymarket opening reference supplies the beat. Hold to market resolution.',
+  entryRule: 'During the final 120 seconds, evaluate every fresh BTC tick and CLOB quote. The selected side’s best ask must be at least $0.05 and below $0.30 in the 61–120-second band, or at least $0.05 and below $0.20 in the final 60 seconds. A robust median 5/10/20-second BTCUSDT velocity must project a move through Polymarket’s exact price-to-beat before window close. Fire once per fresh qualifying transition on each side; rearm only after its condition becomes false.',
+  execution: 'Paper-only. Each fresh trigger spends up to $100 total including the market fee, sweeping visible asks through $0.99. The activation ask must be at least $0.05 and below the active time-based threshold; the sweep may continue through higher visible asks up to $0.99. Binance BTCUSDT ticks approximate movement; the official Polymarket opening reference supplies the beat. Hold to market resolution.',
   exitRule: 'Hold each paper position through official market resolution. No early take-profit or stop-loss.',
   warning: 'The directional projection is an unvalidated linear-momentum heuristic, not a measured win probability or profitability guarantee. Binance BTCUSDT is a movement proxy, not Polymarket Chainlink settlement data. Paper-only; no live orders.',
 });
@@ -334,6 +336,7 @@ class ClobDipStrategyBot extends CalibratedBot {
     const fees = feeSchedule(market);
     signal.bestAsk = ask;
     signal.triggerThreshold = triggerThreshold;
+    signal.minTriggerAsk = MIN_TRIGGER_ASK;
     signal.maxSweepAsk = MAX_SWEEP_ASK;
     signal.triggerBudgetUsd = TRIGGER_BUDGET_USD;
 
@@ -346,7 +349,21 @@ class ClobDipStrategyBot extends CalibratedBot {
       return;
     }
 
-    if (!(ask > 0) || !(ask < triggerThreshold)) {
+    if (!Number.isFinite(ask) || ask < MIN_TRIGGER_ASK) {
+      const reason = Number.isFinite(ask)
+        ? `${side} best ask $${ask.toFixed(3)} is below the $${MIN_TRIGGER_ASK.toFixed(2)} minimum trigger price.`
+        : `${side} best ask is unavailable; this trigger was skipped.`;
+      this.recordTriggerAttempt(schedule, {
+        triggerId, status: 'ASK_BELOW_MINIMUM', at: now, side, ask,
+        triggerThreshold, minTriggerAsk: MIN_TRIGGER_ASK, reason,
+      });
+      this.recordDecision(record, 'WAIT', reason, {
+        side, ask, triggerThreshold, minTriggerAsk: MIN_TRIGGER_ASK,
+        indicator: signal, triggerId,
+      });
+      return null;
+    }
+    if (!(ask < triggerThreshold)) {
       const reason = `${side} best ask $${ask.toFixed(3)} is not below the active $${triggerThreshold.toFixed(2)} trigger threshold.`;
       this.recordTriggerAttempt(schedule, {
         triggerId, status: 'ASK_ABOVE_TRIGGER', at: now, side, ask, triggerThreshold, reason,
@@ -510,7 +527,7 @@ class ClobDipStrategyBot extends CalibratedBot {
       const fresh = this.freshQuote(record, market, side, now);
       const ask = fresh ? Number(record.quotes[side].bestAsk) : null;
       const qualifies = canReachBeat && fresh
-        && Number.isFinite(ask) && ask > 0 && ask < triggerThreshold;
+        && Number.isFinite(ask) && ask >= MIN_TRIGGER_ASK && ask < triggerThreshold;
       const triggerState = schedule.triggerStates[side];
       if (!qualifies) {
         triggerState.armed = true;
@@ -545,7 +562,9 @@ class ClobDipStrategyBot extends CalibratedBot {
         ? `BTC momentum does not project either side through the beat within ${Math.ceil(secondsRemaining)}s.`
         : !freshQuote
           ? `BTC projects ${projectionSide}, but waiting for a fresh CLOB ask.`
-          : projectedAsk >= triggerThreshold
+          : projectedAsk < MIN_TRIGGER_ASK
+            ? `${projectionSide} best ask $${projectedAsk.toFixed(3)} is below the $${MIN_TRIGGER_ASK.toFixed(2)} minimum trigger price.`
+            : projectedAsk >= triggerThreshold
             ? `${projectionSide} best ask $${projectedAsk.toFixed(3)} is not below the active $${triggerThreshold.toFixed(2)} threshold.`
             : `${projectionSide} fresh trigger is already consumed; it rearms after the setup becomes false.`;
       this.recordDecision(record, 'WAIT', reason, {
@@ -593,7 +612,7 @@ class ClobDipStrategyBot extends CalibratedBot {
     const account = saved?.accounts?.['5m'];
     if (saved?.strategyId !== STRATEGY.id
       || saved?.historyResetRequestId !== RESET_REQUEST_ID
-      || ![1, 2, STRATEGY.version].includes(Number(saved?.strategyVersion))
+      || ![1, 2, 4, STRATEGY.version].includes(Number(saved?.strategyVersion))
       || !account || Number(account.initialCapital) !== STARTING_CAPITAL
       || !Number.isFinite(Number(account.cash)) || Number(account.cash) < -EPS
       || !Array.isArray(account.positions) || !Array.isArray(account.history)
@@ -722,7 +741,7 @@ class ClobDipStrategyBot extends CalibratedBot {
     const nextAsk = Number(nextQuote?.bestAsk);
     const nextUnitFee = nextFees && nextAsk > 0 ? unitFee(nextAsk, nextFees) : null;
     const estimatedSharesAtBestAsk = nextStakeUsd != null && nextUnitFee != null
-      && activeThreshold != null && nextAsk < activeThreshold
+      && activeThreshold != null && nextAsk >= MIN_TRIGGER_ASK && nextAsk < activeThreshold
       ? Math.floor((nextStakeUsd / (nextAsk + nextUnitFee)) * 1_000_000) / 1_000_000
       : null;
     const currentWindow = market ? {
@@ -740,6 +759,7 @@ class ClobDipStrategyBot extends CalibratedBot {
       evaluationMode: 'Every fresh Binance trade tick and CLOB WebSocket quote update',
       maximumEntriesPerWindow: null,
       entryBudgetUsd: TRIGGER_BUDGET_USD,
+      minTriggerAsk: MIN_TRIGGER_ASK,
       maxSweepAsk: MAX_SWEEP_ASK,
       activeEntryThreshold: activeThreshold,
       triggerStates: schedule?.triggerStates || Object.fromEntries(SIDES.map(side => [side, {

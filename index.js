@@ -421,7 +421,7 @@ async function main() {
   bot.start();
   const server = startServer(bot, process.env.PORT || 3000);
 
-  console.log('MODE: PAPER ONLY -- The BTC momentum-to-beat strategy evaluates fresh Binance BTCUSDT ticks against Polymarket’s official price-to-beat during the final 120 seconds. It uses < $0.30 / < $0.20 staged ask triggers, one $100 fresh-trigger sweep including fees (max ask $0.99), and holds to resolution. Binance is a spot proxy, not Chainlink; no live orders are enabled.');
+  console.log('MODE: PAPER ONLY -- The BTC momentum-to-beat strategy evaluates fresh Binance BTCUSDT ticks against Polymarket’s official price-to-beat during the final 120 seconds. It requires a best ask >= $0.05 and < $0.30 / < $0.20 staged ask triggers, one $100 fresh-trigger sweep including fees (max ask $0.99), and holds to resolution. Binance is a spot proxy, not Chainlink; no live orders are enabled.');
 
   let stopping = false;
   const shutdown = async () => {

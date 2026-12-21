@@ -82,6 +82,7 @@ test('mobile dashboard renders momentum projections, trigger state, buys and pap
       nextEntryShares: 190,
       nextStakeUsd: 100,
       activeEntryThreshold: 0.3,
+      minTriggerAsk: 0.05,
       momentumProjection: {
         velocityUsdPerSecond: 5.2,
         horizonVelocities: { '5s': 4.9, '10s': 5.2, '20s': 5.4 },
@@ -120,7 +121,7 @@ test('mobile dashboard renders momentum projections, trigger state, buys and pap
   assert.equal(elements.get('nextShares').textContent, '$100.00 including fees');
   assert.equal(elements.get('indicatorScore').textContent, '+$5.20/s');
   assert.equal(elements.get('modelProbability').textContent, 'UP · 9.6s');
-  assert.equal(elements.get('netEdge').textContent, 'Below $0.300');
+  assert.equal(elements.get('netEdge').textContent, '≥ $0.050 · < $0.300');
   assert.equal(elements.get('btcSpot').textContent, '$100,000 / $100,050');
   assert.equal(elements.get('upAsk').textContent, '$0.500');
   assert.match(elements.get('upQuoteMeta').textContent, /CLOB WS CONNECTED · quote/);
@@ -145,8 +146,9 @@ test('dashboard explains momentum crossings, staged ask gates, fresh triggers, a
   assert.match(html, /name="viewport"/);
   assert.match(html, /momentum projection against Polymarket’s price-to-beat/i);
   assert.match(html, /median BTCUSDT price velocity from the latest 5, 10, and 20 seconds/i);
-  assert.match(html, /best ask must be below \$0\.30/i);
-  assert.match(html, /In the final 60 seconds, it must be below \$0\.20/i);
+  assert.match(html, /best ask must be at least \$0\.05/i);
+  assert.match(html, /then below \$0\.30/i);
+  assert.match(html, /below \$0\.20/i);
   assert.match(html, /one per fresh setup/i);
   assert.match(html, /up to \$100 total, including market fees/i);
   assert.match(html, /up to \$0\.99 per share/i);

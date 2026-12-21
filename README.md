@@ -5,11 +5,11 @@ The service paper-trades Polymarket BTC five-minute UP/DOWN markets. It compares
 ## Active strategy
 
 - During the final 120 seconds, compute median linear BTCUSDT price velocity across 5-, 10-, and 20-second horizons. Require at least two horizons to agree on direction, then estimate whether that direction reaches Polymarket’s price-to-beat before the window closes.
-- From 120 to 61 seconds remaining, require the projected side’s fresh best ask below $0.30. During the final 60 seconds, require it below $0.20.
+- From 120 to 61 seconds remaining, require the projected side’s fresh best ask to be at least $0.05 and below $0.30. During the final 60 seconds, require it to be at least $0.05 and below $0.20.
 - Fire one entry on each newly qualifying setup, independently by side. A side rearms only after its full setup becomes false, so a continuous setup cannot trigger on every tick. There is no fixed per-window entry-count cap.
-- Each trigger spends up to $100 total including the market’s fees, using visible ask depth and a maximum sweep ask of $0.99. The lower trigger threshold controls activation; it does not cap later levels in the sweep. If visible depth is limited, the paper fill is partial.
+- Each trigger spends up to $100 total including the market’s fees, using visible ask depth and a maximum sweep ask of $0.99. The eligible ask band controls activation; it does not cap later levels in the sweep. If visible depth is limited, the paper fill is partial.
 - Positions remain open through official market resolution. There is no early take-profit or stop-loss.
-- The strategy change archives the previous complete ledger, clears open positions and history, and starts fresh at $5,000. Subsequent restarts restore the new ledger without resetting it.
+- Paper history and open positions are preserved across rule-version updates. The current ledger starts at $5,000; reset only when explicitly requested.
 
 The mobile dashboard shows BTC momentum, estimated time to the beat, active ask thresholds, each side’s CLOB best ask, trigger counts, open-position floating P&L, recent settled trades, and paper equity. The linear projection is an unvalidated heuristic, not a measured probability or profitability guarantee.
 
