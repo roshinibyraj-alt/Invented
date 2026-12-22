@@ -421,7 +421,7 @@ async function main() {
   bot.start();
   const server = startServer(bot, process.env.PORT || 3000);
 
-  console.log('MODE: PAPER ONLY -- The BTC momentum-to-beat strategy requires at least a 55% conservative Gaussian settlement-probability estimate using five-second Binance BTCUSDT velocity, a symmetric dynamic 15-second movement buffer, remaining time, and one-minute realized volatility. Fresh CLOB asks must be >= $0.05 and <= $0.70 to activate a $100 sweep including fees (max ask $0.99); up to 10 fires per side (20 total), five-second global gap. Binance is a spot proxy, not Chainlink; no live orders are enabled.');
+  console.log('MODE: PAPER ONLY -- The BTC momentum-to-beat strategy requires at least a 55% conservative Gaussian settlement-probability estimate using five-second Binance BTCUSDT velocity, a symmetric dynamic 15-second movement buffer, remaining time, and one-minute realized volatility. Fresh CLOB asks must be >= $0.05 and <= $0.50 to activate a $100 sweep including fees (max ask $0.99); up to 10 fires per side (20 total), five-second global gap. Binance is a spot proxy, not Chainlink; no live orders are enabled.');
 
   let stopping = false;
   const shutdown = async () => {

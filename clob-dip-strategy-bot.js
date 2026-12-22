@@ -13,7 +13,7 @@ const MIN_TRIGGER_ASK = 0.05;
 const MAX_SWEEP_ASK = 0.99;
 const ENTRY_START_SECONDS_ELAPSED = 0;
 const ENTRY_WINDOW_MAX_SECONDS_REMAINING = (5 * 60) - ENTRY_START_SECONDS_ELAPSED;
-const ENTRY_TRIGGER_MAX_ASK = 0.70;
+const ENTRY_TRIGGER_MAX_ASK = 0.50;
 const MAX_TRIGGER_FIRES_PER_WINDOW = 20;
 const MAX_TRIGGER_FIRES_PER_SIDE_PER_WINDOW = 10;
 const GLOBAL_TRIGGER_COOLDOWN_MS = 5_000;
@@ -47,8 +47,8 @@ const STRATEGY = Object.freeze({
     '0sElapsedToWindowClose': ENTRY_TRIGGER_MAX_ASK,
   }),
   minimumWinProbability: MINIMUM_WIN_PROBABILITY,
-  entryRule: 'From the moment the five-minute window opens, evaluate every fresh BTC tick and CLOB quote through window close. Use five-second BTCUSDT velocity only for momentum and the trailing 15-second average-movement buffer. Estimate settlement probability using that speed, remaining time, and realized one-minute volatility. The momentum-projected side must have at least 55% conservative estimated chance to settle beyond its adjusted beat level (official opening reference ± the dynamic buffer) before it can enter. This Gaussian estimate uses Binance as a spot proxy and is not a historically calibrated guarantee. Either side still needs a fresh best ask of at least $0.05 and at or below $0.70. Fire once per fresh qualifying transition, up to 10 UP and 10 DOWN fires per window, with at least five seconds between all fires.',
-  execution: 'Paper-only. Each fresh trigger spends up to $100 total including the market fee, sweeping visible asks through $0.99. The activation ask must be at least $0.05 and at or below $0.70; the sweep may continue through higher visible asks up to $0.99. Each side is capped at 10 trigger fires per window (20 combined), with a global five-second cooldown. Binance BTCUSDT ticks approximate movement; the official Polymarket opening reference supplies the beat. Hold to market resolution.',
+  entryRule: 'From the moment the five-minute window opens, evaluate every fresh BTC tick and CLOB quote through window close. Use five-second BTCUSDT velocity only for momentum and the trailing 15-second average-movement buffer. Estimate settlement probability using that speed, remaining time, and realized one-minute volatility. The momentum-projected side must have at least 55% conservative estimated chance to settle beyond its adjusted beat level (official opening reference ± the dynamic buffer) before it can enter. This Gaussian estimate uses Binance as a spot proxy and is not a historically calibrated guarantee. Either side still needs a fresh best ask of at least $0.05 and at or below $0.50. Fire once per fresh qualifying transition, up to 10 UP and 10 DOWN fires per window, with at least five seconds between all fires.',
+  execution: 'Paper-only. Each fresh trigger spends up to $100 total including the market fee, sweeping visible asks through $0.99. The activation ask must be at least $0.05 and at or below $0.50; the sweep may continue through higher visible asks up to $0.99. Each side is capped at 10 trigger fires per window (20 combined), with a global five-second cooldown. Binance BTCUSDT ticks approximate movement; the official Polymarket opening reference supplies the beat. Hold to market resolution.',
   exitRule: 'Hold each paper position through official market resolution. No early take-profit or stop-loss.',
   warning: 'The 55% gate is a conservative Gaussian probability estimate, not an empirically calibrated win rate or guarantee. It uses five-second Binance momentum, a dynamic 15-second buffer, and realized one-minute volatility; Binance is a spot proxy, not Polymarket Chainlink settlement data. Paper-only; no live orders.',
 });
