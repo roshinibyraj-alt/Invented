@@ -84,7 +84,7 @@ function compactDashboardState(state) {
     ]),
     positions: (sourceAccount.positions || []).map(position => pick(position, [
       'id', 'side', 'signalSide', 'triggerPrice', 'rungId', 'orderId',
-      'shares', 'initialShares', 'entryPrice', 'cost', 'totalCost', 'grossCost',
+      'shares', 'initialShares', 'requestedShares', 'entryPrice', 'cost', 'totalCost', 'grossCost',
       'entryFees', 'exitFees', 'unrealizedPnl', 'mark',
       'status', 'windowStart', 'exitPrice', 'exitReason',
       'windowEnd', 'signalAt', 'signalPrice', 'signalMinimumPrice', 'slotIndex', 'slotSecond', 'fills',
@@ -181,6 +181,7 @@ function compactDashboardState(state) {
       'minimumEntryPrice', 'stopLossMove', 'takeProfitActivationMove',
       'trailingDistance', 'windowCutoffSeconds',
       'trailingCooldownMs',
+      'sharesPerTrigger',
       'triggerBudgetUsd', 'minTriggerAsk', 'maxSweepAsk',
       'minimumWinProbability',
       'entryWindowStartsAfterSecondsElapsed', 'entryThresholds', 'version',

@@ -78,21 +78,24 @@ function makeFixture({ probability = 0.8, upAsk = 0.45, upBid = 0.44 } = {}) {
   return { bot, market, tick, setBooks, setProbability, getNow: () => now };
 }
 
-test('new strategy uses fair value, variable fractional-Kelly sizing, and explicit exposure caps', () => {
+test('new strategy uses fair value, fixed shares, and explicit exposure caps', () => {
   const strategy = FairValueEdgeBot.STRATEGY;
   assert.equal(strategy.liveTradingEnabled, false);
-  assert.equal(strategy.version, 6);
+  assert.equal(strategy.version, 7);
   assert.equal(strategy.minimumNetEdge, 0.05);
   assert.equal(strategy.minimumEntryPrice, 0.25);
+  assert.equal(strategy.sharesPerTrigger, 300);
+  assert.equal(strategy.kellyFraction, undefined);
   assert.equal(strategy.stopLossMove, 0.15);
   assert.equal(strategy.takeProfitActivationMove, 0.15);
   assert.equal(strategy.trailingDistance, 0.15);
   assert.equal(strategy.trailingCooldownMs, 15_000);
   assert.equal(strategy.windowCutoffSeconds, 180);
-  assert.equal(strategy.kellyFraction, 0.1);
   assert.equal(strategy.maxStakePerEntryPct, 0.02);
   assert.equal(strategy.maxStakePerWindowPct, 0.05);
-  assert.match(strategy.sizing, /Never increase size to recover a loss/);
+  assert.match(strategy.sizing, /flat 300 shares for every qualifying trigger/);
+  assert.match(strategy.sizing, /skip rather than reduce size/);
+  assert.match(strategy.sizing, /No Kelly sizing/);
   assert.match(strategy.entryRule, /never enter below a \$0\.25 best ask/i);
   assert.match(strategy.exitRule, /fixed \$0\.15/);
   assert.match(strategy.exitRule, /first 15 seconds.*hard stop and trailing stop are inactive/i);
@@ -110,12 +113,12 @@ test('restored windows and snapshots replace the previous exit-policy label', ()
   assert.equal(f.bot.scheduleFor(f.market).exitPolicy, FairValueEdgeBot.STRATEGY.exitRule);
 });
 
-test('Kelly size rises with edge but never exceeds entry cap', () => {
-  const smallEdge = FairValueEdgeBot.kellyStakeFraction(0.65, 0.60);
-  const largerEdge = FairValueEdgeBot.kellyStakeFraction(0.75, 0.60);
-  assert.ok(largerEdge > smallEdge);
-  assert.ok(largerEdge <= 0.02);
-  assert.equal(FairValueEdgeBot.kellyStakeFraction(0.55, 0.60), 0);
+test('every successful trigger uses 300 shares, regardless of its edge strength', () => {
+  const f = makeFixture({ probability: 0.9, upAsk: 0.45, upBid: 0.44 });
+  f.tick(30);
+  assert.equal(f.bot.accounts['5m'].positions.length, 1);
+  assert.equal(f.bot.accounts['5m'].positions[0].shares, 300);
+  assert.equal(f.bot.accounts['5m'].positions[0].requestedShares, 300);
 });
 
 test('asks above the former $0.50 ceiling can qualify when net edge remains', () => {
@@ -124,7 +127,47 @@ test('asks above the former $0.50 ceiling can qualify when net edge remains', ()
   assert.equal(f.bot.accounts['5m'].positions.length, 1);
   assert.equal(f.bot.accounts['5m'].positions[0].side, 'UP');
   assert.equal(f.bot.accounts['5m'].positions[0].entryPrice, 0.75);
+  assert.equal(f.bot.accounts['5m'].positions[0].shares, 300);
   assert.ok(f.bot.accounts['5m'].positions[0].expectedEdge > 0.05);
+});
+
+test('fixed-size triggers skip instead of placing a partial order', () => {
+  const f = makeFixture({ probability: 0.9, upAsk: 0.45, upBid: 0.44 });
+  f.tick(30, { depth: 250 });
+  assert.equal(f.bot.accounts['5m'].positions.length, 0);
+  const schedule = f.bot.windowSchedules[String(START)];
+  assert.equal(schedule.attempts.at(-1).status, 'FIXED_SIZE_NOT_FILLED');
+  assert.equal(schedule.attempts.at(-1).requestedShares, 300);
+
+  f.tick(31, { depth: 300 });
+  assert.equal(f.bot.accounts['5m'].positions.length, 1);
+  assert.equal(f.bot.accounts['5m'].positions[0].shares, 300);
+
+  const capped = makeFixture({ probability: 0.9, upAsk: 0.45, upBid: 0.44 });
+  capped.bot.accounts['5m'].initialCapital = 100;
+  capped.bot.accounts['5m'].cash = 100;
+  capped.tick(30);
+  assert.equal(capped.bot.accounts['5m'].positions.length, 0);
+  assert.equal(capped.bot.windowSchedules[String(START)].attempts.at(-1).status, 'FIXED_SIZE_NOT_FILLED');
+});
+
+test('fixed-size buy plan combines ask levels to exactly 300 shares or rejects it', () => {
+  const market = { feesEnabled: false };
+  const plan = FairValueEdgeBot.buildEdgeBuyPlan({
+    asks: [
+      { price: '0.45', size: '150' },
+      { price: '0.46', size: '150' },
+    ],
+  }, market, 1000, 1000, 0.9);
+  assert.equal(plan.shares, 300);
+  assert.equal(plan.requestedShares, 300);
+  assert.equal(plan.fills.length, 2);
+  assert.ok(Math.abs(plan.entryPrice - 0.455) < 1e-12);
+
+  const shortPlan = FairValueEdgeBot.buildEdgeBuyPlan({
+    asks: [{ price: '0.45', size: '299' }],
+  }, market, 1000, 1000, 0.9);
+  assert.equal(shortPlan, null);
 });
 
 test('does not enter when fee-adjusted edge is below five cents', () => {
@@ -144,6 +187,7 @@ test('a side rearms only after its edge resets, then cumulative window spend rem
   f.setProbability(0.8, 0.2);
   f.tick(50);
   assert.equal(f.bot.accounts['5m'].positions.length, 2);
+  assert.deepEqual(f.bot.accounts['5m'].positions.map(position => position.shares), [300, 300]);
   f.setProbability(0.47, 0.53);
   f.tick(60);
   f.setProbability(0.8, 0.2);

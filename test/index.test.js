@@ -28,9 +28,9 @@ test('paper startup banner describes the fair-value edge strategy and blocks liv
     + fs.readFileSync(require.resolve('../fair-value-edge-bot'), 'utf8');
   assert.match(source, /adaptive fair-value edge strategy/i);
   assert.match(source, /at least 5¢ per share/i);
-  assert.match(source, /10% Kelly/i);
-  assert.match(source, /2% of settled equity per entry/i);
-  assert.match(source, /5% cumulative spend per window/i);
+  assert.match(source, /exactly 300 shares per qualifying trigger/i);
+  assert.match(source, /2% per-entry and 5% per-window exposure caps/i);
+  assert.match(source, /is skipped rather than resizing the order/i);
   assert.match(source, /best ask of at least \$0\.25/i);
   assert.match(source, /fixed stop is 15¢ below entry/i);
   assert.match(source, /trailing stop activates after a 15¢ favorable move/i);

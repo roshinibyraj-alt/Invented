@@ -8,7 +8,7 @@ const RESET_REQUEST_ID = 'invented-btc5m-fixed-10c-exits-3m-cutoff-reset-2026122
 const MIN_NET_EDGE = 0.05;
 const REARM_NET_EDGE = 0.025;
 const SIDE_REENTRY_COOLDOWN_MS = 15_000;
-const KELLY_FRACTION = 0.10;
+const FIXED_SHARES_PER_TRIGGER = 300;
 const MAX_ENTRY_EQUITY_FRACTION = 0.02;
 const MAX_WINDOW_EQUITY_FRACTION = 0.05;
 const MIN_ENTRY_PRICE = 0.25;
@@ -27,14 +27,14 @@ const STRATEGY = Object.freeze({
   name: 'BTC 5m · adaptive fair-value edge',
   mode: 'PAPER',
   liveTradingEnabled: false,
-  version: 6,
+  version: 7,
   timeframes: Object.freeze(['5m']),
   windowDurationMs: 5 * 60_000,
   startingCapital: STARTING_CAPITAL,
   minimumNetEdge: MIN_NET_EDGE,
   rearmNetEdge: REARM_NET_EDGE,
   sideReentryCooldownMs: SIDE_REENTRY_COOLDOWN_MS,
-  kellyFraction: KELLY_FRACTION,
+  sharesPerTrigger: FIXED_SHARES_PER_TRIGGER,
   maxStakePerEntryPct: MAX_ENTRY_EQUITY_FRACTION,
   maxStakePerWindowPct: MAX_WINDOW_EQUITY_FRACTION,
   minimumEntryPrice: MIN_ENTRY_PRICE,
@@ -44,10 +44,10 @@ const STRATEGY = Object.freeze({
   trailingCooldownMs: TRAILING_COOLDOWN_MS,
   windowCutoffSeconds: WINDOW_CUTOFF_SECONDS,
   entryRule: 'Recalculate both sides on each fresh Binance BTC tick and Polymarket CLOB update. Never enter below a $0.25 best ask. Enter only when the conservative settlement estimate exceeds the executable ask plus taker fee by at least 5¢ per share. Rearm a side after its edge falls below 2.5¢, then wait at least 15 seconds between entries on that side. There is no upper price band or fixed trigger count.',
-  sizing: 'Use 10% Kelly based on the estimated probability and all-in share cost, capped at 2% of settled equity per entry and 5% cumulative spend per five-minute window. Size compounds from settled equity. Never increase size to recover a loss.',
+  sizing: 'Request a flat 300 shares for every qualifying trigger. Keep the existing maximum spend of 2% of settled equity per entry and 5% cumulative spend per five-minute window; skip rather than reduce size if 300 shares cannot fit the caps, available cash, fees, or visible edge-qualified ask depth. No Kelly sizing, compounding, or loss-chasing.',
   execution: 'Paper-only taker simulation against fresh visible asks and current Polymarket fees. Use only ask levels that individually retain at least the minimum net edge. There is no wallet signing or live order submission.',
   exitRule: 'Use fixed $0.15 per-share price moves. For the first 15 seconds after each entry, both the hard stop and trailing stop are inactive. After cooldown, the hard stop is $0.15 below average entry; the profit trail activates after a $0.15 rise from entry and follows $0.15 below the post-cooldown peak bid. The model-value exit remains active during cooldown. At three minutes after window open, stop new entries and sell remaining positions into visible bids; retry unsold shares on fresh books. Unclosed shares settle at official resolution.',
-  warning: 'This is an uncalibrated paper model, not a profitability claim. Binance is a spot proxy rather than Chainlink settlement data. Kelly sizing can still lose money when probability estimates are wrong; exposure is capped and loss-chasing is disabled.',
+  warning: 'This is an uncalibrated paper model, not a profitability claim. Binance is a spot proxy rather than Chainlink settlement data. Fixed-size entries can still lose money when probability estimates are wrong; exposure is capped and loss-chasing is disabled.',
 });
 
 function feeSchedule(market) {
@@ -65,12 +65,15 @@ function unitFee(price, fees) {
 function buildEdgeBuyPlan(
   book, market, cash, budgetUsd, probability,
   minEdge = MIN_NET_EDGE, minEntryPrice = MIN_ENTRY_PRICE,
+  requestedShares = FIXED_SHARES_PER_TRIGGER,
 ) {
   const fees = feeSchedule(market);
   if (!book || !fees || !(cash > 0) || !(budgetUsd > 0)
-    || !Number.isFinite(probability) || probability < 0 || probability > 1) return null;
+    || !Number.isFinite(probability) || probability < 0 || probability > 1
+    || !(requestedShares > 0)) return null;
   const spendingLimit = Math.min(cash, budgetUsd);
   let shares = 0;
+  let remainingShares = requestedShares;
   let cost = 0;
   let totalFees = 0;
   const fills = [];
@@ -85,17 +88,20 @@ function buildEdgeBuyPlan(
     const roundingBuffer = fees.rate > 0 ? 0.00001 : 0;
     const affordable = Math.max(0, spendingLimit - cost - totalFees - roundingBuffer)
       / (price + perShareFee);
-    const quantity = Math.floor(Math.min(affordable, depth) * 1_000_000) / 1_000_000;
+    const quantity = Math.floor(Math.min(remainingShares, affordable, depth) * 1_000_000) / 1_000_000;
     if (quantity <= EPS) continue;
     const fee = Number((quantity * perShareFee).toFixed(5));
     fills.push({ price, shares: quantity, fee });
     shares += quantity;
+    remainingShares -= quantity;
     cost += price * quantity;
     totalFees += fee;
+    if (remainingShares <= EPS) break;
   }
-  if (shares <= EPS || cost + totalFees > spendingLimit + EPS) return null;
+  if (shares <= EPS || remainingShares > EPS || cost + totalFees > spendingLimit + EPS) return null;
   return {
     shares,
+    requestedShares,
     cost: Number(cost.toFixed(6)),
     fees: Number(totalFees.toFixed(5)),
     totalCost: Number((cost + totalFees).toFixed(5)),
@@ -146,12 +152,6 @@ function buildSellPlan(book, market, quantity) {
 function settledEquity(account) {
   const realized = (account.history || []).reduce((sum, trade) => sum + (Number(trade.pnl) || 0), 0);
   return Math.max(0, Number(account.initialCapital) + realized);
-}
-
-function kellyStakeFraction(probability, allInCostPerShare) {
-  if (!(probability > allInCostPerShare) || !(allInCostPerShare < 1)) return 0;
-  const fullKelly = (probability - allInCostPerShare) / (1 - allInCostPerShare);
-  return Math.min(MAX_ENTRY_EQUITY_FRACTION, Math.max(0, fullKelly * KELLY_FRACTION));
 }
 
 class FairValueEdgeBot extends ClobDipStrategyBot {
@@ -270,9 +270,7 @@ class FairValueEdgeBot extends ClobDipStrategyBot {
       return false;
     }
 
-    const allInCost = ask + edge.feePerShare;
-    const entryFraction = kellyStakeFraction(edge.probability, allInCost);
-    const entryBudget = equity * entryFraction;
+    const entryBudget = equity * MAX_ENTRY_EQUITY_FRACTION;
     const windowRemaining = Math.max(0, schedule.windowBudgetUsd - schedule.windowSpentUsd);
     const budget = Math.min(account.cash, entryBudget, windowRemaining);
     if (!(budget > 0.01)) {
@@ -285,13 +283,14 @@ class FairValueEdgeBot extends ClobDipStrategyBot {
 
     const plan = buildEdgeBuyPlan(
       this.entryBook(record, market, side), market, account.cash, budget, edge.probability,
-      MIN_NET_EDGE, MIN_ENTRY_PRICE,
+      MIN_NET_EDGE, MIN_ENTRY_PRICE, FIXED_SHARES_PER_TRIGGER,
     );
     if (!plan) {
       this.recordTriggerAttempt(schedule, {
-        triggerId, status: 'NO_EDGE_DEPTH', at: now, side, ask,
+        triggerId, status: 'FIXED_SIZE_NOT_FILLED', at: now, side, ask,
         netEdge: edge.netEdge, riskBudget: budget,
-        reason: 'No visible ask depth retains the minimum edge after fees.',
+        requestedShares: FIXED_SHARES_PER_TRIGGER,
+        reason: `The full ${FIXED_SHARES_PER_TRIGGER} shares could not fit the exposure cap, available cash, fees, and visible asks that retain the minimum edge.`,
       });
       return false;
     }
@@ -308,6 +307,7 @@ class FairValueEdgeBot extends ClobDipStrategyBot {
       windowStart: Number(market.start),
       windowEnd: Number(market.end),
       status: 'OPEN',
+      requestedShares: plan.requestedShares,
       shares: plan.shares,
       initialShares: plan.shares,
       cost: plan.cost,
@@ -731,7 +731,6 @@ class FairValueEdgeBot extends ClobDipStrategyBot {
         minimumNetEdge: MIN_NET_EDGE,
         minimumEntryPrice: MIN_ENTRY_PRICE,
         rearmNetEdge: REARM_NET_EDGE,
-        kellyFraction: KELLY_FRACTION,
         maxStakePerEntryPct: MAX_ENTRY_EQUITY_FRACTION,
         maxStakePerWindowPct: MAX_WINDOW_EQUITY_FRACTION,
         sideReentryCooldownMs: SIDE_REENTRY_COOLDOWN_MS,
@@ -826,11 +825,11 @@ FairValueEdgeBot.PREVIOUS_STRATEGY_ID = PREVIOUS_STRATEGY_ID;
 FairValueEdgeBot.PREVIOUS_STRATEGY_IDS = PREVIOUS_STRATEGY_IDS;
 FairValueEdgeBot.buildEdgeBuyPlan = buildEdgeBuyPlan;
 FairValueEdgeBot.buildSellPlan = buildSellPlan;
-FairValueEdgeBot.kellyStakeFraction = kellyStakeFraction;
 FairValueEdgeBot.MINIMUM_SIDE_PROBABILITY = MINIMUM_SIDE_PROBABILITY;
 FairValueEdgeBot.SIDE_REENTRY_COOLDOWN_MS = SIDE_REENTRY_COOLDOWN_MS;
 FairValueEdgeBot.EXIT_MOVE = EXIT_MOVE;
 FairValueEdgeBot.MIN_ENTRY_PRICE = MIN_ENTRY_PRICE;
+FairValueEdgeBot.FIXED_SHARES_PER_TRIGGER = FIXED_SHARES_PER_TRIGGER;
 FairValueEdgeBot.TRAILING_COOLDOWN_MS = TRAILING_COOLDOWN_MS;
 FairValueEdgeBot.WINDOW_CUTOFF_SECONDS = WINDOW_CUTOFF_SECONDS;
 

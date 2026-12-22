@@ -138,7 +138,7 @@ test('mobile dashboard renders fair-value edges, adaptive sizing, exits and pape
   });
   assert.equal(elements.get('status').textContent, 'RUNNING');
   assert.equal(elements.get('balance').textContent, '$5,010.00');
-  assert.equal(elements.get('nextShares').textContent, '10% Kelly · ≤2% entry');
+  assert.equal(elements.get('nextShares').textContent, '300 shares · exposure-capped');
   assert.equal(elements.get('indicatorScore').textContent, '+22.0¢');
   assert.match(elements.get('indicatorSummary').textContent, /UP 72\.0% \/ DOWN 28\.0% conservative probability/);
   assert.equal(elements.get('modelProbability').textContent, 'UP 72.0% · DOWN 28.0%');
@@ -215,8 +215,10 @@ test('dashboard explains fair-value entries, bounded sizing, exits, and data lim
   assert.match(html, /fee-adjusted value entries with bounded sizing and exits/i);
   assert.match(html, /BTC 5s movement/i);
   assert.match(html, /estimated advantage is at least 5¢ per share/i);
-  assert.match(html, /capped at 2% of settled equity per entry and 5% cumulative spend per window/i);
-  assert.match(html, /A losing trade never increases the next stake/i);
+  assert.match(html, /Request exactly 300 shares per qualifying trigger/i);
+  assert.match(html, /2% per-entry and 5% per-window exposure caps/i);
+  assert.match(html, /skip instead of reducing size/i);
+  assert.match(html, /No Kelly sizing or compounding/i);
   assert.match(html, /For 15 seconds after each entry, both fixed and trailing stop-loss checks are inactive/i);
   assert.match(html, /Skip any side below a \$0\.25 best ask/i);
   assert.match(html, /After cooldown, the fixed stop is 15¢ below average entry/i);
