@@ -204,9 +204,13 @@
       :'Paper history is active; no reset reported.';
     $('events').innerHTML=(s.events||[]).slice(0,8).map(e=>`<div class="row"><div class="rowMain"><small>${when(e.at)} · ${esc(e.message)}</small></div></div>`).join('')||'<div class="empty">No activity yet</div>';
   }
+  let dashboardStateRequestInFlight=false;
   async function refresh(){
+    if(dashboardStateRequestInFlight)return;
+    dashboardStateRequestInFlight=true;
     try{const r=await fetch('/api/dashboard-state',{cache:'no-store'});if(!r.ok)throw new Error('Dashboard state unavailable');render(await r.json())}
     catch(e){$('status').textContent='RECONNECTING';$('status').className='badge bad'}
+    finally{dashboardStateRequestInFlight=false}
   }
   let liveQuoteRequestInFlight=false;
   function renderLiveQuotes(s){
@@ -236,7 +240,7 @@
       $('downQuoteMeta').textContent='CLOB WS/API reconnecting';
     }finally{liveQuoteRequestInFlight=false}
   }
-  refresh();setInterval(refresh,2500);
+  refresh();setInterval(refresh,250);
   refreshLiveQuotes();setInterval(refreshLiveQuotes,250);
 </script>
 </body>

@@ -157,6 +157,50 @@ test('dashboard polls compact CLOB WebSocket quotes every 250ms', () => {
   assert.match(html, /setInterval\(refreshLiveQuotes,250\)/);
 });
 
+test('dashboard state refresh matches the quote cadence without overlapping requests', async () => {
+  const elements = new Map();
+  const intervals = [];
+  const requests = [];
+  const document = {
+    getElementById(id) {
+      if (!elements.has(id)) elements.set(id, {
+        id, textContent: '', innerHTML: '', className: '', attributes: {},
+        setAttribute(name, value) { this.attributes[name] = String(value); },
+      });
+      return elements.get(id);
+    },
+  };
+  const pendingStateRequest = new Promise(() => {});
+  vm.runInNewContext(script, {
+    document,
+    fetch: url => {
+      const endpoint = String(url);
+      requests.push(endpoint);
+      return endpoint.includes('/api/dashboard-state')
+        ? pendingStateRequest
+        : Promise.resolve({
+          ok: true,
+          json: async () => ({ now: 2000, websocket: { status: 'CONNECTED' }, quotes: {} }),
+        });
+    },
+    setInterval: (callback, delay) => {
+      intervals.push({ callback, delay });
+      return intervals.length;
+    },
+    console,
+  });
+
+  const statePoll = intervals.find(interval => interval.callback.name === 'refresh');
+  assert.ok(statePoll);
+  assert.equal(statePoll.delay, 250);
+  assert.equal(requests.filter(url => url.includes('/api/dashboard-state')).length, 1);
+
+  statePoll.callback();
+  statePoll.callback();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(requests.filter(url => url.includes('/api/dashboard-state')).length, 1);
+});
+
 test('dashboard explains momentum crossings, the uniform ask gate, fresh triggers, and paper execution', () => {
   assert.match(html, /name="viewport"/);
   assert.match(html, /momentum projection against Polymarket’s price-to-beat/i);
