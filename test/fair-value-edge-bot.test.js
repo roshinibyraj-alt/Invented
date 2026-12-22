@@ -81,12 +81,14 @@ function makeFixture({ probability = 0.8, upAsk = 0.45, upBid = 0.44 } = {}) {
 test('new strategy uses fair value, fixed shares, and explicit exposure caps', () => {
   const strategy = FairValueEdgeBot.STRATEGY;
   assert.equal(strategy.liveTradingEnabled, false);
-  assert.equal(strategy.version, 7);
+  assert.equal(strategy.version, 8);
   assert.equal(strategy.minimumNetEdge, 0.05);
   assert.equal(strategy.minimumEntryPrice, 0.25);
   assert.equal(strategy.sharesPerTrigger, 300);
+  assert.equal(strategy.maxOpenPositions, 1);
+  assert.equal(strategy.sellOnlyAtNonLoss, true);
   assert.equal(strategy.kellyFraction, undefined);
-  assert.equal(strategy.stopLossMove, 0.15);
+  assert.equal(strategy.stopLossMove, undefined);
   assert.equal(strategy.takeProfitActivationMove, 0.15);
   assert.equal(strategy.trailingDistance, 0.15);
   assert.equal(strategy.trailingCooldownMs, 15_000);
@@ -97,10 +99,11 @@ test('new strategy uses fair value, fixed shares, and explicit exposure caps', (
   assert.match(strategy.sizing, /skip rather than reduce size/);
   assert.match(strategy.sizing, /No Kelly sizing/);
   assert.match(strategy.entryRule, /never enter below a \$0\.25 best ask/i);
-  assert.match(strategy.exitRule, /fixed \$0\.15/);
-  assert.match(strategy.exitRule, /first 15 seconds.*hard stop and trailing stop are inactive/i);
-  assert.match(strategy.exitRule, /model-value exit remains active during cooldown/i);
-  assert.match(strategy.exitRule, /three minutes/);
+  assert.match(strategy.entryRule, /at most one open position across all windows/i);
+  assert.match(strategy.exitRule, /Never sell below the per-share break-even price/i);
+  assert.match(strategy.exitRule, /if triggered below break-even, wait/i);
+  assert.match(strategy.exitRule, /three minutes after window open, stop new entries/i);
+  assert.match(strategy.warning, /losses at official settlement/i);
 });
 
 test('restored windows and snapshots replace the previous exit-policy label', () => {
@@ -177,7 +180,7 @@ test('does not enter when fee-adjusted edge is below five cents', () => {
   assert.match(f.bot.records['5m'].decision.reason, /needs at least 5¢/);
 });
 
-test('a side rearms only after its edge resets, then cumulative window spend remains capped', () => {
+test('a side rearms after its edge resets but cannot add while one position remains open', () => {
   const f = makeFixture({ probability: 0.8, upAsk: 0.45, upBid: 0.44 });
   f.tick(30);
   assert.equal(f.bot.accounts['5m'].positions.length, 1);
@@ -186,18 +189,19 @@ test('a side rearms only after its edge resets, then cumulative window spend rem
   assert.equal(f.bot.windowSchedules[String(START)].triggerStates.UP.armed, true);
   f.setProbability(0.8, 0.2);
   f.tick(50);
-  assert.equal(f.bot.accounts['5m'].positions.length, 2);
-  assert.deepEqual(f.bot.accounts['5m'].positions.map(position => position.shares), [300, 300]);
+  assert.equal(f.bot.accounts['5m'].positions.length, 1);
+  assert.equal(f.bot.windowSchedules[String(START)].attempts[0].status, 'ONE_POSITION_LIMIT');
   f.setProbability(0.47, 0.53);
   f.tick(60);
   f.setProbability(0.8, 0.2);
   f.tick(70);
   const schedule = f.bot.windowSchedules[String(START)];
+  assert.equal(f.bot.accounts['5m'].positions.length, 1);
   assert.ok(schedule.windowSpentUsd <= schedule.windowBudgetUsd + 1e-4);
   assert.ok(schedule.windowBudgetUsd <= 1_000);
 });
 
-test('same-side re-entry waits 15 seconds after rearming and edge snapshots stay immutable', () => {
+test('rearmed same-side signals stay blocked while the existing position is open', () => {
   const f = makeFixture({ probability: 0.8, upAsk: 0.45, upBid: 0.44 });
   f.tick(30);
   assert.equal(f.bot.accounts['5m'].positions.length, 1);
@@ -210,7 +214,7 @@ test('same-side re-entry waits 15 seconds after rearming and edge snapshots stay
   f.tick(35);
   assert.equal(f.bot.accounts['5m'].positions.length, 1);
   const decision = f.bot.records['5m'].decision;
-  assert.match(decision.reason, /UP same-side cooldown/);
+  assert.match(decision.reason, /Holding the existing UP position/);
   assert.ok(Math.abs(decision.edgeBySide.UP - 0.35) < 1e-9);
   assert.equal(decision.indicator.conservativeUpProbability, 0.8);
   assert.equal(decision.evaluationAt, START + 35_000);
@@ -219,7 +223,8 @@ test('same-side re-entry waits 15 seconds after rearming and edge snapshots stay
   assert.ok(Math.abs(decision.edgeBySide.UP - 0.35) < 1e-9);
 
   f.tick(46);
-  assert.equal(f.bot.accounts['5m'].positions.length, 2);
+  assert.equal(f.bot.accounts['5m'].positions.length, 1);
+  assert.equal(f.bot.records['5m'].decision.action, 'ONE_POSITION_LIMIT');
   const snapshot = f.bot.snapshot().currentWindow.edgeSnapshot;
   assert.equal(snapshot.at, START + 46_000);
   assert.ok(Math.abs(snapshot.edgeBySide.UP - 0.35) < 1e-9);
@@ -231,7 +236,7 @@ test('trailing stop waits 15 seconds, then tracks post-cooldown peaks and exits 
   f.tick(30);
   const position = f.bot.accounts['5m'].positions[0];
   assert.ok(position);
-  assert.ok(Math.abs(position.stopLossBid - 0.30) < 1e-9);
+  assert.equal(position.stopLossBid, null);
   assert.ok(Math.abs(position.takeProfitActivationBid - 0.60) < 1e-9);
   assert.equal(position.trailingCooldownRemainingMs, 15_000);
   // Simulate an open position restored from the prior release, which has no
@@ -254,28 +259,62 @@ test('trailing stop waits 15 seconds, then tracks post-cooldown peaks and exits 
   assert.equal(f.bot.accounts['5m'].positions.length, 0);
   assert.equal(f.bot.accounts['5m'].history.length, 1);
   assert.equal(f.bot.accounts['5m'].history[0].status, 'CLOSED_BY_STRATEGY');
-  assert.equal(f.bot.accounts['5m'].history[0].exitReason, 'trailing profit protection');
+  assert.equal(f.bot.accounts['5m'].history[0].exitReason, 'profitable trailing exit');
   assert.ok(f.bot.accounts['5m'].history[0].pnl > 0);
 });
 
-test('hard stop ignores adverse bids during cooldown, then activates at 15 seconds', () => {
+test('adverse bids never sell a position below its fee-adjusted break-even floor', () => {
   const f = makeFixture({ probability: 0.9, upAsk: 0.45, upBid: 0.44 });
   f.tick(30);
   const position = f.bot.accounts['5m'].positions[0];
   assert.ok(position);
+  const cashAfterEntry = f.bot.accounts['5m'].cash;
   f.tick(40, { ask: 0.16, bid: 0.15 });
   assert.equal(f.bot.accounts['5m'].positions.length, 1);
   assert.equal(position.stopLossActive, false);
-  assert.equal(position.stopLossCooldownRemainingMs, 5_000);
+  assert.equal(position.trailingCooldownRemainingMs, 5_000);
   f.tick(44, { ask: 0.16, bid: 0.15 });
   assert.equal(f.bot.accounts['5m'].positions.length, 1);
-  assert.equal(position.stopLossCooldownRemainingMs, 1_000);
+  assert.equal(position.trailingCooldownRemainingMs, 1_000);
   f.tick(45, { ask: 0.31, bid: 0.30 });
-  assert.equal(f.bot.accounts['5m'].positions.length, 0);
-  assert.equal(f.bot.accounts['5m'].history[0].exitReason, 'fixed 15¢ stop-loss');
+  assert.equal(f.bot.accounts['5m'].positions.length, 1);
+  assert.equal(f.bot.accounts['5m'].history.length, 0);
+  assert.equal(f.bot.accounts['5m'].cash, cashAfterEntry);
+  assert.equal(position.minimumProfitableBid, 0.45);
 });
 
-test('live snapshot shows current stop and target distances for each open position', () => {
+test('direct exit attempts sell only profitable visible depth and keep the same position otherwise', () => {
+  const f = makeFixture({ probability: 0.9, upAsk: 0.45, upBid: 0.44 });
+  f.market.feesEnabled = true;
+  f.market.feeSchedule = { rate: 0.25, exponent: 2 };
+  f.tick(30);
+  const position = f.bot.accounts['5m'].positions[0];
+  const cashAfterEntry = f.bot.accounts['5m'].cash;
+
+  f.tick(40, { ask: 0.45, bid: 0.44 });
+  assert.equal(f.bot.closePosition(
+    position, f.bot.records['5m'], f.market, START + 40_000, 'test exit',
+  ), false);
+  assert.equal(f.bot.accounts['5m'].positions.length, 1);
+  assert.equal(f.bot.accounts['5m'].cash, cashAfterEntry);
+
+  f.tick(41, { ask: 0.47, bid: 0.46 });
+  assert.equal(f.bot.closePosition(
+    position, f.bot.records['5m'], f.market, START + 41_000, 'test exit',
+  ), false);
+  assert.equal(f.bot.accounts['5m'].positions.length, 1);
+  assert.equal(f.bot.accounts['5m'].cash, cashAfterEntry);
+
+  f.tick(42, { ask: 0.51, bid: 0.50 });
+  assert.equal(f.bot.closePosition(
+    position, f.bot.records['5m'], f.market, START + 42_000, 'test exit',
+  ), true);
+  assert.equal(f.bot.accounts['5m'].positions.length, 0);
+  assert.equal(f.bot.accounts['5m'].history.length, 1);
+  assert.ok(f.bot.accounts['5m'].history[0].pnl > 0);
+});
+
+test('live snapshot shows the profit-only floor and trailing target for an open position', () => {
   const f = makeFixture({ probability: 0.9, upAsk: 0.45, upBid: 0.44 });
   f.tick(30);
 
@@ -283,13 +322,14 @@ test('live snapshot shows current stop and target distances for each open positi
   const position = snapshot.accounts['5m'].positions[0];
   assert.equal(position.bestBidForExit, 0.44);
   assert.equal(position.trailingCooldownRemainingMs, 15_000);
-  assert.equal(position.stopLossCooldownRemainingMs, 15_000);
+  assert.equal(position.stopLossCooldownRemainingMs, 0);
   assert.equal(position.stopLossActive, false);
   assert.equal(position.activeStopBid, null);
   assert.equal(position.stopDistance, null);
   assert.equal(position.trailingCooldownActive, true);
   assert.equal(position.trailingActive, false);
-  assert.ok(Math.abs(position.stopLossBid - 0.30) < 1e-9);
+  assert.equal(position.stopLossBid, null);
+  assert.equal(position.minimumProfitableBid, 0.45);
   assert.ok(Math.abs(position.takeProfitActivationBid - 0.60) < 1e-9);
   assert.equal(position.stopLossActive, false);
   assert.equal(position.activeStopBid, null);
@@ -310,32 +350,34 @@ test('best asks below 25¢ are blocked and the armed signal can enter at 25¢', 
   assert.equal(f.bot.accounts['5m'].positions[0].entryPrice, 0.25);
 });
 
-test('three-minute cutoff closes open positions and blocks further entries', () => {
+test('three-minute cutoff stops entries but holds an underwater position for settlement', () => {
   const f = makeFixture({ probability: 0.9, upAsk: 0.45, upBid: 0.44 });
   f.tick(30);
   assert.equal(f.bot.accounts['5m'].positions.length, 1);
 
-  f.tick(180, { ask: 0.50, bid: 0.49 });
-  assert.equal(f.bot.accounts['5m'].positions.length, 0);
-  assert.equal(f.bot.accounts['5m'].history.length, 1);
-  assert.equal(f.bot.accounts['5m'].history[0].exitReason, '3-minute window cutoff');
+  f.tick(180, { ask: 0.40, bid: 0.39 });
+  assert.equal(f.bot.accounts['5m'].positions.length, 1);
+  assert.equal(f.bot.accounts['5m'].history.length, 0);
   assert.equal(f.bot.records['5m'].decision.action, 'WINDOW_CUTOFF');
+  assert.match(f.bot.records['5m'].decision.reason, /holding the open position until a profitable exit or official settlement/i);
   assert.equal(f.bot.snapshot().currentWindow.windowCutoffReached, true);
+
+  f.tick(181, { ask: 0.40, bid: 0.39 });
+  assert.equal(f.bot.accounts['5m'].positions.length, 1);
+  assert.equal(f.bot.accounts['5m'].history.length, 0);
+  assert.equal(f.bot.records['5m'].decision.action, 'WINDOW_CUTOFF');
 });
 
-test('cutoff retries positions without visible exit depth and does not resume entries', () => {
+test('only one side can open even when UP and DOWN qualify together', () => {
   const f = makeFixture({ probability: 0.9, upAsk: 0.45, upBid: 0.44 });
+  f.setProbability(0.9, 0.9);
   f.tick(30);
   assert.equal(f.bot.accounts['5m'].positions.length, 1);
-
-  f.tick(180, { ask: 0.50, bid: 0.49, depth: 0 });
+  assert.equal(f.bot.accounts['5m'].positions[0].side, 'UP');
+  f.tick(31);
   assert.equal(f.bot.accounts['5m'].positions.length, 1);
-  assert.match(f.bot.records['5m'].decision.reason, /retrying visible-bid exits/);
-
-  f.tick(181, { ask: 0.50, bid: 0.49 });
-  assert.equal(f.bot.accounts['5m'].positions.length, 0);
-  assert.equal(f.bot.accounts['5m'].history[0].exitReason, '3-minute window cutoff');
-  assert.equal(f.bot.records['5m'].decision.action, 'WINDOW_CUTOFF');
+  assert.ok(f.bot.windowSchedules[String(START)].attempts
+    .some(attempt => attempt.status === 'ONE_POSITION_LIMIT' && attempt.side === 'DOWN'));
 });
 
 test('requested reset archives old history and starts clean at $20,000 exactly once', async () => {

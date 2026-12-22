@@ -32,10 +32,11 @@ test('paper startup banner describes the fair-value edge strategy and blocks liv
   assert.match(source, /2% per-entry and 5% per-window exposure caps/i);
   assert.match(source, /is skipped rather than resizing the order/i);
   assert.match(source, /best ask of at least \$0\.25/i);
-  assert.match(source, /fixed stop is 15¢ below entry/i);
-  assert.match(source, /trailing stop activates after a 15¢ favorable move/i);
-  assert.match(source, /both stop-loss checks are inactive for 15 seconds/i);
-  assert.match(source, /At 3 minutes into each window, entries stop/i);
+  assert.match(source, /at most one open position across all windows/i);
+  assert.match(source, /No sale may reduce net proceeds below its entry cost and fees/i);
+  assert.match(source, /15¢ trailing exit can sell only after the break-even floor is met/i);
+  assert.match(source, /There is no hard stop or forced cutoff sale/i);
+  assert.match(source, /At 3 minutes, entries stop/i);
   assert.match(source, /startingCapital: STARTING_CAPITAL/);
   assert.match(source, /no live orders are enabled/i);
   assert.match(source, /const Bot = FairValueEdgeBot/);
