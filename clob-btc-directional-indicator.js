@@ -15,7 +15,7 @@ const COMPONENT_WEIGHTS = Object.freeze({
   rsiMomentum: 10,
   breakoutConfirmation: 5,
 });
-const MINIMUM_SIDE_PROBABILITY = 0.5;
+const MINIMUM_SIDE_PROBABILITY = 0.65;
 
 const clamp = (value, low, high) => Math.max(low, Math.min(high, value));
 const finite = Number.isFinite;
@@ -183,11 +183,12 @@ function evaluateDirectionalIndicator({
     spot,
     BEAT_BUFFER_LOOKBACK_SECONDS,
   );
+  let velocityUsdPerSecond = null;
   if (momentumPoint && Number(momentumPoint.price) > 0
     && elapsedSeconds > 0 && Number.isFinite(beatBufferUsd)) {
     const referenceAdjustedSpot = windowOpen + (spot - binanceWindowOpen);
     const distanceFromBeat = referenceAdjustedSpot - windowOpen;
-    const velocityUsdPerSecond = (spot - Number(momentumPoint.price)) / elapsedSeconds;
+    velocityUsdPerSecond = (spot - Number(momentumPoint.price)) / elapsedSeconds;
     const adjustedUpBeatPrice = windowOpen + beatBufferUsd;
     const adjustedDownBeatPrice = windowOpen - beatBufferUsd;
     const distanceToUpBeatUsd = adjustedUpBeatPrice - referenceAdjustedSpot;
@@ -219,6 +220,14 @@ function evaluateDirectionalIndicator({
       downCanReachBeat: velocityUsdPerSecond < 0
         && Number.isFinite(downSecondsToBeat) && downSecondsToBeat <= remainingSeconds,
     };
+  }
+  if (!momentumProjection || !finite(Number(velocityUsdPerSecond))
+    || !finite(Number(beatBufferUsd))) {
+    return blocked('WARMUP', 'Waiting for fresh five-second BTC velocity and the full trailing 15-second movement buffer.', {
+      spot,
+      tickAgeMs,
+      priceSource: 'BINANCE_BTCUSDT_SPOT_PROXY',
+    });
   }
 
   const closedCandles = (minuteCandles || [])
@@ -268,7 +277,36 @@ function evaluateDirectionalIndicator({
   );
   const referenceAdjustedSpot = windowOpen + (spot - binanceWindowOpen);
   const distanceFromBeat = referenceAdjustedSpot - windowOpen;
-  const upProbability = clamp(cdf(distanceFromBeat / probabilityStd), 0.02, 0.98);
+  const momentumForecastSeconds = Math.min(MOMENTUM_LOOKBACK_SECONDS, remainingSeconds);
+  const momentumDriftUsd = finite(Number(velocityUsdPerSecond))
+    ? Number(velocityUsdPerSecond) * momentumForecastSeconds
+    : 0;
+  const forecastDistanceFromBeat = distanceFromBeat + momentumDriftUsd;
+  const upProbability = clamp(cdf(forecastDistanceFromBeat / probabilityStd), 0.02, 0.98);
+  const downProbability = clamp(1 - upProbability, 0.02, 0.98);
+  const conservativeUpProbability = clamp(
+    cdf((forecastDistanceFromBeat - beatBufferUsd) / probabilityStd),
+    0.02,
+    0.98,
+  );
+  const conservativeDownProbability = clamp(
+    cdf((-forecastDistanceFromBeat - beatBufferUsd) / probabilityStd),
+    0.02,
+    0.98,
+  );
+  if (momentumProjection) {
+    Object.assign(momentumProjection, {
+      momentumForecastSeconds,
+      momentumDriftUsd,
+      forecastDistanceFromBeatUsd: forecastDistanceFromBeat,
+      forecastStdDevUsd: probabilityStd,
+      upWinProbability: upProbability,
+      downWinProbability: downProbability,
+      conservativeUpProbability,
+      conservativeDownProbability,
+      minimumWinProbability: MINIMUM_SIDE_PROBABILITY,
+    });
+  }
   const priorProbability = [...previousProbabilities].reverse().find(sample => (
     now - Number(sample.at) >= 8_000
     && now - Number(sample.at) <= 20_000
@@ -332,15 +370,19 @@ function evaluateDirectionalIndicator({
   );
   const upScore = weightedScore(upSupports);
   const downScore = weightedScore(downSupports);
-  const side = upScore >= downScore ? 'UP' : 'DOWN';
+  const technicalSide = upScore >= downScore ? 'UP' : 'DOWN';
+  const side = velocityUsdPerSecond > 0 ? 'UP' : velocityUsdPerSecond < 0 ? 'DOWN' : technicalSide;
   const confidence = side === 'UP' ? upScore : downScore;
-  const sideProbability = side === 'UP' ? upProbability : 1 - upProbability;
+  const sideProbability = side === 'UP' ? upProbability : downProbability;
+  const conservativeSideProbability = side === 'UP'
+    ? conservativeUpProbability
+    : conservativeDownProbability;
   const scoreGap = Math.abs(upScore - downScore);
-  const directionConfirmed = sideProbability > MINIMUM_SIDE_PROBABILITY;
+  const directionConfirmed = conservativeSideProbability >= MINIMUM_SIDE_PROBABILITY;
   const status = directionConfirmed ? 'SIGNAL' : 'NO_SIGNAL';
   const reason = directionConfirmed
-    ? `${side} candidate from the higher weighted technical score (${confidence.toFixed(1)} vs ${Math.min(upScore, downScore).toFixed(1)}); reference-adjusted side probability ${(sideProbability * 100).toFixed(1)}% confirms direction.`
-    : `${side} has the higher technical score (${confidence.toFixed(1)}), but the reference-adjusted probability favors the opposite side; entry blocked.`;
+    ? `${side} 5-second momentum direction has a conservative estimated settlement probability of ${(conservativeSideProbability * 100).toFixed(1)}%, above the ${(MINIMUM_SIDE_PROBABILITY * 100).toFixed(0)}% entry minimum.`
+    : `${side} 5-second momentum direction has a conservative estimated settlement probability of ${(conservativeSideProbability * 100).toFixed(1)}%, below the ${(MINIMUM_SIDE_PROBABILITY * 100).toFixed(0)}% entry minimum.`;
 
   const componentDetails = Object.fromEntries(
     Object.entries(upSupports).map(([key, value]) => [key, {
@@ -355,13 +397,22 @@ function evaluateDirectionalIndicator({
     at: now,
     side: directionConfirmed ? side : null,
     candidateSide: side,
+    technicalCandidateSide: technicalSide,
     confidence: Number(confidence.toFixed(2)),
     upScore: Number(upScore.toFixed(2)),
     downScore: Number(downScore.toFixed(2)),
     scoreGap: Number(scoreGap.toFixed(2)),
     upProbability: Number(upProbability.toFixed(6)),
-    downProbability: Number((1 - upProbability).toFixed(6)),
+    downProbability: Number(downProbability.toFixed(6)),
     sideProbability: Number(sideProbability.toFixed(6)),
+    conservativeUpProbability: Number(conservativeUpProbability.toFixed(6)),
+    conservativeDownProbability: Number(conservativeDownProbability.toFixed(6)),
+    conservativeSideProbability: Number(conservativeSideProbability.toFixed(6)),
+    minimumWinProbability: MINIMUM_SIDE_PROBABILITY,
+    momentumDriftUsd: Number(momentumDriftUsd.toFixed(6)),
+    momentumForecastSeconds,
+    forecastStdDevUsd: Number(probabilityStd.toFixed(6)),
+    forecastDistanceFromBeatUsd: Number(forecastDistanceFromBeat.toFixed(6)),
     probabilityDelta: Number(probabilityDelta.toFixed(6)),
     probabilityAccelerationReady: Boolean(priorProbability),
     momentumProjection,
@@ -383,7 +434,7 @@ function evaluateDirectionalIndicator({
     components: componentDetails,
     historyCandles: closedCandles.length,
     priceSource: 'BINANCE_BTCUSDT_SPOT_PROXY',
-    warning: 'Documented-rule approximation only; the confidence score is not a measured win probability. The official Polymarket opening reference is used, with Binance spot movement as a proxy.',
+    warning: 'Conservative Gaussian settlement-probability estimate; not empirically calibrated or guaranteed. It uses five-second Binance momentum, a 15-second movement buffer, one-minute realized volatility, and the official Polymarket opening reference. Binance is not Chainlink settlement data.',
   };
 }
 

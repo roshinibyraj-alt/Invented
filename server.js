@@ -96,6 +96,8 @@ function compactDashboardState(state) {
         'triggerId', 'triggerThreshold', 'maxSweepAsk', 'triggerBudgetUsd', 'priceToBeat',
         'momentumUsdPerSecond', 'projectedSecondsToBeat', 'beatBufferUsd',
         'adjustedBeatPrice', 'momentumLookbackSeconds', 'bufferLookbackSeconds',
+         'estimatedWinProbability', 'conservativeWinProbability', 'minimumWinProbability',
+         'momentumDriftUsd', 'probabilityStdDevUsd', 'probabilityModel',
     ])),
     history: (sourceAccount.history || []).slice(0, 12).map(trade => pick(trade, [
       'id', 'side', 'signalSide', 'triggerPrice', 'rungId', 'status',
@@ -109,6 +111,8 @@ function compactDashboardState(state) {
        'triggerId', 'triggerThreshold', 'maxSweepAsk', 'triggerBudgetUsd', 'priceToBeat',
        'momentumUsdPerSecond', 'projectedSecondsToBeat', 'beatBufferUsd',
        'adjustedBeatPrice', 'momentumLookbackSeconds', 'bufferLookbackSeconds',
+        'estimatedWinProbability', 'conservativeWinProbability', 'minimumWinProbability',
+        'momentumDriftUsd', 'probabilityStdDevUsd', 'probabilityModel',
     ])),
     equityCurve: compactEquityCurve(sourceAccount.equityCurve),
   };
@@ -166,6 +170,7 @@ function compactDashboardState(state) {
         'evaluationMode', 'maxEntriesPerWindow', 'riskBudgetPercent',
         'modelUncertaintyHaircut', 'minimumNetEdge', 'entryRule',
       'triggerBudgetUsd', 'minTriggerAsk', 'maxSweepAsk',
+      'minimumWinProbability',
       'entryWindowStartsAfterSecondsElapsed', 'entryThresholds', 'version',
     ]),
     model: pick(state.model, [
@@ -180,6 +185,9 @@ function compactDashboardState(state) {
       'learnerConfidence', 'learnerSamples', 'learnerStatus', 'training',
        'learnerState', 'reason', 'spot', 'beatPrice', 'distanceUsd',
        'confidence', 'sideProbability', 'upScore', 'downScore',
+        'conservativeUpProbability', 'conservativeDownProbability',
+        'conservativeSideProbability', 'minimumWinProbability', 'momentumDriftUsd',
+        'momentumForecastSeconds', 'forecastStdDevUsd', 'forecastDistanceFromBeatUsd',
       'secondsRemaining', 'uncertaintyMargin', 'expectedRemainingMoveUsd',
       'momentumUsdPerSecond', 'sigmaPerRootSecond', 'basisUncertaintyUsd',
       'candidateUp', 'candidateDown', 'candidateConfidence', 'learningGuard',
@@ -238,7 +246,10 @@ function compactDashboardState(state) {
        indicator: pick(sourceWindow.indicator, [
          'status', 'reason', 'side', 'candidateSide', 'confidence',
          'upScore', 'downScore', 'scoreGap', 'upProbability', 'downProbability',
-         'sideProbability', 'probabilityDelta', 'probabilityAccelerationReady',
+          'sideProbability', 'conservativeUpProbability', 'conservativeDownProbability',
+          'conservativeSideProbability', 'minimumWinProbability', 'momentumDriftUsd',
+          'forecastStdDevUsd', 'forecastDistanceFromBeatUsd', 'probabilityDelta',
+          'probabilityAccelerationReady',
          'spot', 'windowOpen', 'distanceUsd', 'secondsRemaining', 'tickAgeMs',
           'atrUsd', 'volatilityPerMinuteUsd',
          'ema9', 'ema21', 'rsi', 'volumeImbalance', 'breakout', 'historyCandles',

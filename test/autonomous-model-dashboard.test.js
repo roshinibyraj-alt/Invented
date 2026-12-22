@@ -55,6 +55,7 @@ test('mobile dashboard renders momentum projections, trigger state, buys and pap
         entryFees: 0, openedAt: 1000, slotSecond: 20, riskBudget: 50, unrealizedPnl: 1,
         triggerId: '100-UP-1', triggerThreshold: 0.3, totalCost: 4,
         projectedSecondsToBeat: 9.6, beatBufferUsd: 10, adjustedBeatPrice: 100060,
+        conservativeWinProbability: 0.72,
       }],
       history: [{
         side: 'DOWN', winner: 'DOWN', pnl: 10, initialShares: 10,
@@ -107,6 +108,9 @@ test('mobile dashboard renders momentum projections, trigger state, buys and pap
         status: 'WARMUP',
         reason: 'Legacy diagnostics warming up.',
         spot: 100000,
+        conservativeUpProbability: 0.72,
+        conservativeDownProbability: 0.28,
+        minimumWinProbability: 0.65,
         momentumProjection: {
           velocityUsdPerSecond: 5.2,
           horizonVelocities: { '5s': 5.2 },
@@ -128,8 +132,8 @@ test('mobile dashboard renders momentum projections, trigger state, buys and pap
   assert.equal(elements.get('balance').textContent, '$5,010.00');
   assert.equal(elements.get('nextShares').textContent, '$100.00 including fees');
   assert.equal(elements.get('indicatorScore').textContent, '+$5.20/s');
-  assert.equal(elements.get('indicatorSummary').textContent, 'BTC 5s velocity +$5.20/s · 15s average-move buffer ±$10.00 · -$50.00 from beat');
-  assert.equal(elements.get('modelProbability').textContent, 'UP · 9.6s');
+  assert.equal(elements.get('indicatorSummary').textContent, 'BTC 5s velocity +$5.20/s · 15s buffer ±$10.00 · UP 72.0% / DOWN 28.0% conservative win estimate · -$50.00 from beat');
+  assert.equal(elements.get('modelProbability').textContent, 'UP 72.0% · needs 65%');
   assert.equal(elements.get('netEdge').textContent, '≥ $0.050 · < $0.400');
   assert.equal(elements.get('triggerPolicy').textContent, 'UP 2/10 · DOWN 1/10 · 3/20 total · 5s minimum gap');
   assert.equal(elements.get('btcSpot').textContent, '$100,000 / $100,050');
@@ -141,7 +145,7 @@ test('mobile dashboard renders momentum projections, trigger state, buys and pap
   assert.equal(elements.get('openCount').textContent, '1');
   assert.match(elements.get('positions').innerHTML, /UP · 10\.00 shares · entry \$0\.400/);
   assert.match(elements.get('positions').innerHTML, /trigger 100-UP-1/);
-  assert.match(elements.get('positions').innerHTML, /buffer ±\$10\.00 · adjusted beat \$100,060\.00/);
+  assert.match(elements.get('positions').innerHTML, /buffer ±\$10\.00 · ETA 9\.6s/);
   assert.match(elements.get('positions').innerHTML, /\$1\.00/);
   assert.match(elements.get('history').innerHTML, /DOWN · WIN/);
 });
@@ -156,8 +160,9 @@ test('dashboard polls compact CLOB WebSocket quotes every 250ms', () => {
 test('dashboard explains momentum crossings, the uniform ask gate, fresh triggers, and paper execution', () => {
   assert.match(html, /name="viewport"/);
   assert.match(html, /momentum projection against Polymarket’s price-to-beat/i);
-  assert.match(html, /velocity from the latest five seconds only/i);
-  assert.match(html, /mean absolute one-second BTCUSDT movement sampled over the trailing 15 seconds/i);
+  assert.match(html, /five-second BTCUSDT velocity/i);
+  assert.match(html, /trailing 15-second movement buffer/i);
+  assert.match(html, /65% conservative model estimate/i);
   assert.match(html, /from the moment the window opens/i);
   assert.match(html, /best ask must be at least \$0\.05/i);
   assert.match(html, /strictly below \$0\.40/i);
@@ -167,7 +172,7 @@ test('dashboard explains momentum crossings, the uniform ask gate, fresh trigger
   assert.doesNotMatch(html, /Shadow test · signals 2 and 3/);
   assert.match(html, /id="nextShares"/);
   assert.match(html, /Binance proxy · not Chainlink/i);
-  assert.match(html, /unvalidated heuristic/i);
+  assert.match(html, /not an empirically calibrated/i);
   assert.match(html, /PAPER ONLY/i);
   assert.ok(html.indexOf('id="positions"') < html.indexOf('id="chart"'));
   assert.ok(html.indexOf('id="history"') < html.indexOf('id="chart"'));

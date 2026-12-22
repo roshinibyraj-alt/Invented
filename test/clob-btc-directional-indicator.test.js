@@ -140,15 +140,18 @@ test('technical helper calculations return finite EMA, RSI, and ATR values', () 
   assert.ok(averageTrueRange(candles, 14) > 0);
 });
 
-test('a strong weighted UP setup produces a signal and labels probability as an estimate', () => {
-  const result = evaluate();
+test('a strong positive five-second move produces an UP signal only above the 65% floor', () => {
+  const now = START + 60_000;
+  const feed = feedFixture({ now, price: SPOT + 80 });
+  const result = evaluate({ now, feed });
   assert.equal(result.status, 'SIGNAL');
   assert.equal(result.side, 'UP');
-  assert.ok(result.confidence >= 70);
-  assert.ok(result.sideProbability > 0);
+  assert.ok(result.conservativeSideProbability >= 0.65);
+  assert.ok(result.confidence >= 0);
   assert.equal(result.priceSource, 'BINANCE_BTCUSDT_SPOT_PROXY');
   assert.equal(result.openingReferenceSource, 'POLYMARKET_CHAINLINK_OPEN_REFERENCE');
-  assert.match(result.warning, /not a measured win probability/i);
+  assert.match(result.warning, /not empirically calibrated/i);
+  assert.ok(result.momentumDriftUsd > 0);
   assert.ok(result.components.volumePressure.upSupport > 0.9);
 });
 
@@ -163,13 +166,10 @@ test('blocks a technical-score side when beat-adjusted probability favors the op
   const now = START + 30_000;
   const feed = feedFixture({ now, price: SPOT - 20 });
   feed.currentCandle.open = SPOT;
-  feed.priceHistory = [
-    { at: now - 20_000, price: SPOT - 22 },
-    { at: now - 15_000, price: SPOT - 21.5 },
-    { at: now - 10_000, price: SPOT - 21 },
-    { at: now - 5_000, price: SPOT - 20.5 },
-    { at: now, price: SPOT - 20 },
-  ];
+  feed.priceHistory = Array.from({ length: 16 }, (_, index) => ({
+    at: now - (15 - index) * 1000,
+    price: SPOT - 21.5 + index * 0.1,
+  }));
   const result = evaluate({
     now,
     feed,
@@ -195,6 +195,10 @@ test('flat beat-adjusted price blocks an unconfirmed technical-score direction',
     volume: 0,
     updatedAt: now,
   };
+  feed.priceHistory = Array.from({ length: 16 }, (_, index) => ({
+    at: now - (15 - index) * 1000,
+    price: flatPrice,
+  }));
   feed.tradeFlow = () => ({ imbalance: 0, tradeCount: 0 });
   const flatCandles = candleHistory(now).map(candle => ({
     ...candle,
@@ -243,7 +247,7 @@ test('the approximate signal is not blocked by a fixed opening-range ATR gate', 
   assert.notEqual(result.status, 'OPENING_VOLATILITY_WAIT');
 });
 
-test('a modeled probability above 55% remains eligible for value evaluation', () => {
+test('a momentum-based conservative probability above 65% qualifies', () => {
   const now = START + 60_000;
   const feed = feedFixture({ now, price: SPOT + 10 });
   const result = evaluate({
@@ -252,7 +256,8 @@ test('a modeled probability above 55% remains eligible for value evaluation', ()
     minuteCandles: candleHistory(now),
     previousProbabilities: [{ at: now - 10_000, upProbability: 0.5 }],
   });
-  assert.ok(result.sideProbability > 0.55, `expected >55%, received ${result.sideProbability}`);
+  assert.ok(result.conservativeSideProbability >= 0.65,
+    `expected >=65%, received ${result.conservativeSideProbability}`);
   assert.equal(result.status, 'SIGNAL');
 });
 
@@ -277,6 +282,8 @@ test('uses five-second velocity and a dynamic plus-buffer beat for UP projection
   assert.deepEqual(Object.keys(result.momentumProjection.horizonVelocities), ['5s']);
   assert.ok(Math.abs(result.momentumProjection.beatBufferUsd - 25 / 15) < 0.001);
   assert.ok(Math.abs(result.momentumProjection.adjustedUpBeatPrice - (SPOT + 50 + 25 / 15)) < 0.001);
+  assert.equal(result.momentumProjection.momentumForecastSeconds, 5);
+  assert.ok(Math.abs(result.momentumProjection.momentumDriftUsd - 25) < 0.001);
   assert.equal(result.momentumProjection.upCanReachBeat, true);
   assert.ok(Math.abs(result.momentumProjection.upSecondsToBeat - (50 + 25 / 15) / 5) < 0.01);
 });

@@ -7,7 +7,7 @@ const {
 } = require('./clob-btc-directional-indicator');
 
 const STARTING_CAPITAL = 20_000;
-const RESET_REQUEST_ID = 'invented-btc5m-5s-momentum-adaptive-beat-reset-20261222-v1';
+const RESET_REQUEST_ID = 'invented-btc5m-65pct-speed-probability-reset-20261222-v1';
 const TRIGGER_BUDGET_USD = 100;
 const MIN_TRIGGER_ASK = 0.05;
 const MAX_SWEEP_ASK = 0.99;
@@ -17,6 +17,7 @@ const ENTRY_TRIGGER_MAX_ASK = 0.40;
 const MAX_TRIGGER_FIRES_PER_WINDOW = 20;
 const MAX_TRIGGER_FIRES_PER_SIDE_PER_WINDOW = 10;
 const GLOBAL_TRIGGER_COOLDOWN_MS = 5_000;
+const MINIMUM_WIN_PROBABILITY = MINIMUM_SIDE_PROBABILITY;
 const PREVIOUS_STRATEGY_IDS = Object.freeze([
   'invented-btc5m-clob-dip-10s-v1',
   'invented-btc5m-autonomous-learning-v1',
@@ -31,7 +32,7 @@ const STRATEGY = Object.freeze({
   name: 'BTC 5m · momentum-to-beat fresh-trigger',
   mode: 'PAPER',
   liveTradingEnabled: false,
-  version: 10,
+  version: 11,
   timeframes: Object.freeze(['5m']),
   windowDurationMs: 5 * 60_000,
   startingCapital: STARTING_CAPITAL,
@@ -45,10 +46,11 @@ const STRATEGY = Object.freeze({
   entryThresholds: Object.freeze({
     '0sElapsedToWindowClose': ENTRY_TRIGGER_MAX_ASK,
   }),
-  entryRule: 'From the moment the five-minute window opens, evaluate every fresh BTC tick and CLOB quote through window close. Calculate BTCUSDT velocity from the latest five seconds only. Set a symmetric dynamic price-to-beat buffer equal to the mean absolute one-second BTCUSDT movement sampled over the trailing 15 seconds: UP must project through opening reference + buffer; DOWN through opening reference - buffer before window close. Either side may trigger when its best ask is at least $0.05 and strictly below $0.40. Fire once per fresh qualifying transition, up to 10 UP and 10 DOWN fires per window, with at least five seconds between all fires.',
+  minimumWinProbability: MINIMUM_WIN_PROBABILITY,
+  entryRule: 'From the moment the five-minute window opens, evaluate every fresh BTC tick and CLOB quote through window close. Use five-second BTCUSDT velocity only for momentum and the trailing 15-second average-movement buffer. Estimate settlement probability using that speed, remaining time, and realized one-minute volatility. The momentum-projected side must have at least 65% conservative estimated chance to settle beyond its adjusted beat level (official opening reference ± the dynamic buffer) before it can enter. This Gaussian estimate uses Binance as a spot proxy and is not a historically calibrated guarantee. Either side still needs a fresh best ask of at least $0.05 and strictly below $0.40. Fire once per fresh qualifying transition, up to 10 UP and 10 DOWN fires per window, with at least five seconds between all fires.',
   execution: 'Paper-only. Each fresh trigger spends up to $100 total including the market fee, sweeping visible asks through $0.99. The activation ask must be at least $0.05 and strictly below $0.40; the sweep may continue through higher visible asks up to $0.99. Each side is capped at 10 trigger fires per window (20 combined), with a global five-second cooldown. Binance BTCUSDT ticks approximate movement; the official Polymarket opening reference supplies the beat. Hold to market resolution.',
   exitRule: 'Hold each paper position through official market resolution. No early take-profit or stop-loss.',
-  warning: 'The directional projection and adaptive movement buffer are unvalidated heuristics, not measured probabilities or profitability guarantees. Binance BTCUSDT is a movement proxy, not Polymarket Chainlink settlement data. Paper-only; no live orders.',
+  warning: 'The 65% gate is a conservative Gaussian probability estimate, not an empirically calibrated win rate or guarantee. It uses five-second Binance momentum, a dynamic 15-second buffer, and realized one-minute volatility; Binance is a spot proxy, not Polymarket Chainlink settlement data. Paper-only; no live orders.',
 });
 
 function emptyAccount() {
@@ -343,6 +345,12 @@ class ClobDipStrategyBot extends CalibratedBot {
     signal.minTriggerAsk = MIN_TRIGGER_ASK;
     signal.maxSweepAsk = MAX_SWEEP_ASK;
     signal.triggerBudgetUsd = TRIGGER_BUDGET_USD;
+    const exactWinProbability = side === 'UP'
+      ? Number(signal.upProbability)
+      : Number(signal.downProbability);
+    const conservativeWinProbability = side === 'UP'
+      ? Number(signal.conservativeUpProbability)
+      : Number(signal.conservativeDownProbability);
 
     if (!fees) {
       const reason = 'The current Polymarket fee schedule is unavailable; skipped this trigger.';
@@ -451,10 +459,18 @@ class ClobDipStrategyBot extends CalibratedBot {
       momentumUsdPerSecond: projection.velocityUsdPerSecond ?? null,
       projectedSecondsToBeat: secondsToBeat ?? null,
       signalProbability: side === 'UP' ? signal.upProbability : signal.downProbability,
-      signalConfidence: null,
+      estimatedWinProbability: Number.isFinite(exactWinProbability) ? exactWinProbability : null,
+      conservativeWinProbability: Number.isFinite(conservativeWinProbability)
+        ? conservativeWinProbability : null,
+      minimumWinProbability: MINIMUM_WIN_PROBABILITY,
+      signalConfidence: Number.isFinite(conservativeWinProbability)
+        ? conservativeWinProbability : null,
+      momentumDriftUsd: projection.momentumDriftUsd ?? signal.momentumDriftUsd ?? null,
+      probabilityStdDevUsd: projection.forecastStdDevUsd ?? signal.forecastStdDevUsd ?? null,
+      probabilityModel: '5s momentum shift + 1m realized volatility + adaptive 15s beat buffer',
       signalReason: signal.reason,
       riskBudget: TRIGGER_BUDGET_USD,
-      entryReason: `Fresh ${side} momentum-to-beat trigger; $${TRIGGER_BUDGET_USD.toFixed(2)} total-cost paper sweep, activation ask below $${triggerThreshold.toFixed(2)}, maximum swept ask $${MAX_SWEEP_ASK.toFixed(2)}.`,
+      entryReason: `Fresh ${side} momentum-to-beat trigger with ${(Number.isFinite(conservativeWinProbability) ? conservativeWinProbability * 100 : 0).toFixed(1)}% conservative estimated win probability (minimum ${(MINIMUM_WIN_PROBABILITY * 100).toFixed(0)}%); $${TRIGGER_BUDGET_USD.toFixed(2)} total-cost paper sweep.`,
       slotIndex: null,
       slotSecond: Math.floor((now - Number(market.start)) / 1000),
     };
@@ -466,7 +482,7 @@ class ClobDipStrategyBot extends CalibratedBot {
       if (level) level.available = Math.max(0, Number(level.available) - fill.shares);
     }
 
-    const reason = `Bought ${plan.shares.toFixed(4)} ${side} shares at $${plan.entryPrice.toFixed(3)} average for $${plan.totalCost.toFixed(2)} total; 5-second momentum projects the adjusted beat crossing in ${Number(secondsToBeat).toFixed(1)}s.`;
+    const reason = `Bought ${plan.shares.toFixed(4)} ${side} shares at $${plan.entryPrice.toFixed(3)} average for $${plan.totalCost.toFixed(2)} total; conservative estimated win probability ${(conservativeWinProbability * 100).toFixed(1)}% clears the ${(MINIMUM_WIN_PROBABILITY * 100).toFixed(0)}% minimum.`;
     this.recordTriggerAttempt(schedule, {
       triggerId,
       status: 'TRADED',
@@ -480,6 +496,9 @@ class ClobDipStrategyBot extends CalibratedBot {
       totalCost: plan.totalCost,
       riskBudget: TRIGGER_BUDGET_USD,
       projectedSecondsToBeat: secondsToBeat,
+      estimatedWinProbability: position.estimatedWinProbability,
+      conservativeWinProbability: position.conservativeWinProbability,
+      minimumWinProbability: MINIMUM_WIN_PROBABILITY,
       positionId: position.id,
       reason,
     });
@@ -545,13 +564,26 @@ class ClobDipStrategyBot extends CalibratedBot {
     const qualifyingSides = [];
     const coolingSides = [];
     const cappedSides = [];
+    const lowProbabilitySides = [];
     for (const side of SIDES) {
       const canReachBeat = side === 'UP'
         ? projection.upCanReachBeat
         : projection.downCanReachBeat;
+      const conservativeWinProbability = side === 'UP'
+        ? Number(indicator?.conservativeUpProbability)
+        : Number(indicator?.conservativeDownProbability);
+      const probabilityQualified = Number.isFinite(conservativeWinProbability)
+        && conservativeWinProbability >= MINIMUM_WIN_PROBABILITY;
+      if (canReachBeat && !probabilityQualified) {
+        lowProbabilitySides.push({
+          side,
+          estimatedWinProbability: Number.isFinite(conservativeWinProbability)
+            ? conservativeWinProbability : null,
+        });
+      }
       const fresh = this.freshQuote(record, market, side, now);
       const ask = fresh ? Number(record.quotes[side].bestAsk) : null;
-      const qualifies = canReachBeat && fresh
+      const qualifies = canReachBeat && probabilityQualified && fresh
         && Number.isFinite(ask) && ask >= MIN_TRIGGER_ASK && ask < triggerThreshold;
       const triggerState = schedule.triggerStates[side];
       if (!qualifies) {
@@ -626,10 +658,17 @@ class ClobDipStrategyBot extends CalibratedBot {
       const projectionSide = projection.upCanReachBeat
         ? 'UP'
         : projection.downCanReachBeat ? 'DOWN' : null;
+      const projectedProbability = projectionSide === 'UP'
+        ? Number(indicator?.conservativeUpProbability)
+        : projectionSide === 'DOWN' ? Number(indicator?.conservativeDownProbability) : null;
       const freshQuote = projectionSide && this.freshQuote(record, market, projectionSide, now);
       const projectedAsk = freshQuote ? Number(record.quotes[projectionSide].bestAsk) : null;
       const reason = !projectionSide
         ? `BTC momentum does not project either side through the beat within ${Math.ceil(secondsRemaining)}s.`
+        : !Number.isFinite(projectedProbability)
+          ? 'Waiting for enough BTC history to estimate settlement probability; no entry without a probability estimate.'
+          : projectedProbability < MINIMUM_WIN_PROBABILITY
+            ? `${projectionSide} momentum projection estimates only ${(projectedProbability * 100).toFixed(1)}% conservative chance to win, below the ${(MINIMUM_WIN_PROBABILITY * 100).toFixed(0)}% minimum; entry blocked.`
         : !freshQuote
           ? `BTC projects ${projectionSide}, but waiting for a fresh CLOB ask.`
           : projectedAsk < MIN_TRIGGER_ASK
@@ -640,6 +679,9 @@ class ClobDipStrategyBot extends CalibratedBot {
       this.recordDecision(record, 'WAIT', reason, {
         indicator, secondsRemaining, triggerThreshold,
         projectedSide: projectionSide, ask: projectedAsk,
+        projectedWinProbability: Number.isFinite(projectedProbability) ? projectedProbability : null,
+        minimumWinProbability: MINIMUM_WIN_PROBABILITY,
+        lowProbabilitySides,
       });
       return;
     }
@@ -671,18 +713,18 @@ class ClobDipStrategyBot extends CalibratedBot {
       archiveFile: archiveFile ? require('node:path').basename(archiveFile) : null,
       archivedClosed: savedLedger?.accounts?.['5m']?.history?.length || 0,
       archivedOpen: savedLedger?.accounts?.['5m']?.positions?.length || 0,
-      reason: 'Paper-ledger reset to $20,000 for the five-second momentum and adaptive 15-second beat buffer update.',
+      reason: 'Paper-ledger reset to $20,000 for the 65% conservative estimated-win-probability gate.',
     };
     this.historyResetRequestId = requestId;
     this.dirty = true;
-    this.log(`Archived the previous paper ledger and reset to $${STARTING_CAPITAL.toFixed(2)} for the BTC momentum-to-beat strategy.`);
+    this.log(`Archived the previous paper ledger and reset to $${STARTING_CAPITAL.toFixed(2)} for the 65% BTC momentum probability strategy.`);
   }
 
   restoreLedger(saved) {
     const account = saved?.accounts?.['5m'];
     if (saved?.strategyId !== STRATEGY.id
       || saved?.historyResetRequestId !== RESET_REQUEST_ID
-      || ![1, 2, 4, 5, 6, 7, 8, 9, STRATEGY.version].includes(Number(saved?.strategyVersion))
+      || ![1, 2, 4, 5, 6, 7, 8, 9, 10, STRATEGY.version].includes(Number(saved?.strategyVersion))
       || !account || Number(account.initialCapital) !== STARTING_CAPITAL
       || !Number.isFinite(Number(account.cash)) || Number(account.cash) < -EPS
       || !Array.isArray(account.positions) || !Array.isArray(account.history)
@@ -855,6 +897,7 @@ class ClobDipStrategyBot extends CalibratedBot {
       triggerCooldownMs: GLOBAL_TRIGGER_COOLDOWN_MS,
       lastTriggerAt: schedule?.lastTriggerAt || null,
       entryBudgetUsd: TRIGGER_BUDGET_USD,
+      minimumWinProbability: MINIMUM_WIN_PROBABILITY,
       minTriggerAsk: MIN_TRIGGER_ASK,
       maxSweepAsk: MAX_SWEEP_ASK,
       activeEntryThreshold: activeThreshold,
@@ -917,6 +960,9 @@ class ClobDipStrategyBot extends CalibratedBot {
           DOWN: schedule?.indicator?.downScore ?? null,
         },
         confidence: schedule?.indicator?.confidence ?? null,
+        conservativeUpProbability: schedule?.indicator?.conservativeUpProbability ?? null,
+        conservativeDownProbability: schedule?.indicator?.conservativeDownProbability ?? null,
+        minimumWinProbability: MINIMUM_WIN_PROBABILITY,
         source: 'Polymarket Chainlink price-to-beat reference + Binance BTCUSDT movement proxy',
         reason: record.decision?.reason || 'Waiting for the current Polymarket CLOB market and Binance indicator inputs.',
       },
@@ -946,5 +992,6 @@ ClobDipStrategyBot.MIGRATABLE_STRATEGY_IDS = MIGRATABLE_STRATEGY_IDS;
 ClobDipStrategyBot.buildBuyPlan = buildBuyPlan;
 ClobDipStrategyBot.quote = quote;
 ClobDipStrategyBot.MINIMUM_SIDE_PROBABILITY = MINIMUM_SIDE_PROBABILITY;
+ClobDipStrategyBot.MINIMUM_WIN_PROBABILITY = MINIMUM_WIN_PROBABILITY;
 
 module.exports = ClobDipStrategyBot;

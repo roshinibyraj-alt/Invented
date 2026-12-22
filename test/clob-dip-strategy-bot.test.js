@@ -19,9 +19,13 @@ function signal(at, overrides = {}) {
     confidence: 82,
     upScore: 82,
     downScore: 18,
-    upProbability: 0.55,
-    downProbability: 0.45,
-    sideProbability: 0.55,
+    upProbability: 0.85,
+    downProbability: 0.15,
+    sideProbability: 0.85,
+    conservativeUpProbability: 0.8,
+    conservativeDownProbability: 0.2,
+    conservativeSideProbability: 0.8,
+    minimumWinProbability: 0.65,
     spot: 100_100,
     windowOpen: 100_100,
     momentumProjection: {
@@ -140,7 +144,7 @@ function fixture({
 test('strategy is paper-only with fixed fresh-trigger budgets and one uniform ask threshold', () => {
   const strategy = ClobDipStrategyBot.STRATEGY;
   assert.equal(strategy.liveTradingEnabled, false);
-  assert.equal(strategy.version, 10);
+  assert.equal(strategy.version, 11);
   assert.equal(strategy.startingCapital, 20_000);
   assert.equal(strategy.maxEntriesPerWindow, 20);
   assert.equal(strategy.maxTriggerFiresPerSidePerWindow, 10);
@@ -149,16 +153,18 @@ test('strategy is paper-only with fixed fresh-trigger budgets and one uniform as
   assert.equal(strategy.minTriggerAsk, 0.05);
   assert.equal(strategy.maxSweepAsk, 0.99);
   assert.equal(strategy.entryWindowStartsAfterSecondsElapsed, 0);
+  assert.equal(strategy.minimumWinProbability, 0.65);
   assert.equal(strategy.entryThresholds['0sElapsedToWindowClose'], 0.4);
   assert.equal(Object.hasOwn(strategy, 'shadowEntriesPerWindow'), false);
-  assert.match(strategy.entryRule, /velocity from the latest five seconds only/i);
-  assert.match(strategy.entryRule, /trailing 15 seconds/i);
+  assert.match(strategy.entryRule, /five-second BTCUSDT velocity only for momentum/i);
+  assert.match(strategy.entryRule, /trailing 15-second average-movement buffer/i);
   assert.match(strategy.entryRule, /from the moment the five-minute window opens/i);
   assert.match(strategy.entryRule, /strictly below \$0\.40/i);
   assert.match(strategy.entryRule, /up to 10 UP and 10 DOWN fires per window/i);
   assert.match(strategy.entryRule, /at least five seconds between all fires/i);
+  assert.match(strategy.entryRule, /at least 65% conservative estimated chance/i);
   assert.match(strategy.execution, /Binance BTCUSDT/);
-  assert.match(strategy.warning, /directional projection and adaptive movement buffer are unvalidated heuristics/i);
+  assert.match(strategy.warning, /conservative Gaussian probability estimate/i);
 });
 
 test('refresh loads and passes the exact Polymarket beat reference to the indicator', async () => {
@@ -209,6 +215,58 @@ test('does not require the old weighted SIGNAL status when the new projection qu
   assert.equal(f.bot.accounts['5m'].positions[0].side, 'UP');
 });
 
+test('a projected side is blocked when its conservative probability is below 65%', () => {
+  const f = fixture({
+    indicatorResult: at => signal(at, {
+      upProbability: 0.58,
+      downProbability: 0.42,
+      conservativeUpProbability: 0.649,
+      conservativeDownProbability: 0.31,
+    }),
+  });
+  f.at(180, { upAsk: 0.25, downAsk: 0.6 });
+  assert.equal(f.bot.accounts['5m'].positions.length, 0);
+  assert.match(f.bot.records['5m'].decision.reason, /64\.9%.*below the 65% minimum/i);
+  assert.equal(f.bot.windowSchedules[String(START)].triggerStates.UP.triggerCount, 0);
+});
+
+test('a projected side at exactly 65% passes the probability gate', () => {
+  const f = fixture({
+    indicatorResult: at => signal(at, {
+      upProbability: 0.7,
+      downProbability: 0.3,
+      conservativeUpProbability: 0.65,
+      conservativeDownProbability: 0.25,
+    }),
+  });
+  f.at(180, { upAsk: 0.25, downAsk: 0.6 });
+  assert.equal(f.bot.accounts['5m'].positions.length, 1);
+  assert.equal(f.bot.accounts['5m'].positions[0].conservativeWinProbability, 0.65);
+  assert.equal(f.bot.accounts['5m'].positions[0].minimumWinProbability, 0.65);
+});
+
+test('a fast DOWN projection cannot bypass a low DOWN probability when UP probability is high', () => {
+  const f = fixture({
+    indicatorResult: at => signal(at, {
+      upProbability: 0.9,
+      downProbability: 0.1,
+      conservativeUpProbability: 0.84,
+      conservativeDownProbability: 0.12,
+      momentumProjection: {
+        ...signal(at).momentumProjection,
+        velocityUsdPerSecond: -3,
+        upCanReachBeat: false,
+        downCanReachBeat: true,
+        upSecondsToBeat: null,
+        downSecondsToBeat: 10,
+      },
+    }),
+  });
+  f.at(180, { upAsk: 0.6, downAsk: 0.25 });
+  assert.equal(f.bot.accounts['5m'].positions.length, 0);
+  assert.match(f.bot.records['5m'].decision.reason, /DOWN momentum projection estimates only 12\.0%/i);
+});
+
 test('buys $100 including fees when a projected UP cross has an ask below $0.40', () => {
   const f = fixture();
   f.at(180, { upAsk: 0.25, downAsk: 0.6 });
@@ -243,6 +301,10 @@ test('global cooldown applies across UP and DOWN and permits a valid signal at f
       return {
         ...base,
         side,
+        upProbability: side === 'UP' ? 0.85 : 0.15,
+        downProbability: side === 'DOWN' ? 0.85 : 0.15,
+        conservativeUpProbability: side === 'UP' ? 0.8 : 0.2,
+        conservativeDownProbability: side === 'DOWN' ? 0.8 : 0.2,
         momentumProjection: {
           ...base.momentumProjection,
           upCanReachBeat: side === 'UP',
@@ -274,6 +336,10 @@ test('each side gets ten fires and the combined window cap is twenty', () => {
       return {
         ...base,
         side,
+        upProbability: side === 'UP' ? 0.85 : 0.15,
+        downProbability: side === 'DOWN' ? 0.85 : 0.15,
+        conservativeUpProbability: side === 'UP' ? 0.8 : 0.2,
+        conservativeDownProbability: side === 'DOWN' ? 0.8 : 0.2,
         momentumProjection: {
           ...base.momentumProjection,
           upCanReachBeat: side === 'UP',
@@ -311,6 +377,10 @@ test('reaching the UP limit still allows DOWN and blocks only further UP fires',
       return {
         ...base,
         side,
+        upProbability: side === 'UP' ? 0.85 : 0.15,
+        downProbability: side === 'DOWN' ? 0.85 : 0.15,
+        conservativeUpProbability: side === 'UP' ? 0.8 : 0.2,
+        conservativeDownProbability: side === 'DOWN' ? 0.8 : 0.2,
         momentumProjection: {
           ...base.momentumProjection,
           upCanReachBeat: side === 'UP',
@@ -369,6 +439,10 @@ test('the same below-$0.40 trigger applies to DOWN late in the window', () => {
   const f = fixture({
     indicatorResult: at => signal(at, {
       side: null,
+      upProbability: 0.15,
+      downProbability: 0.85,
+      conservativeUpProbability: 0.2,
+      conservativeDownProbability: 0.8,
       momentumProjection: {
         velocityUsdPerSecond: -2,
         horizonVelocities: { '5s': -1.8, '10s': -2, '20s': -2.2 },
@@ -553,7 +627,7 @@ test('strategy replacement archives the prior ledger and starts at $20,000', asy
   assert.equal(f.bot.accounts['5m'].initialCapital, 20_000);
   assert.deepEqual(f.bot.windowSchedules, {});
   assert.equal(saved.strategyId, ClobDipStrategyBot.STRATEGY.id);
-  assert.equal(saved.strategyVersion, 10);
+  assert.equal(saved.strategyVersion, 11);
   assert.equal(saved.ledgerReset.archivedClosed, 1);
   assert.equal(saved.ledgerReset.archivedOpen, 1);
   assert.equal(saved.ledgerReset.initialCapital, 20_000);
@@ -619,7 +693,7 @@ test('reset archives the current ledger and starts the $100-trigger strategy at 
   assert.equal(f.bot.accounts['5m'].initialCapital, 20_000);
   assert.equal(f.bot.accounts['5m'].positions.length, 0);
   assert.equal(f.bot.accounts['5m'].history.length, 0);
-  assert.equal(saved.strategyVersion, 10);
+  assert.equal(saved.strategyVersion, 11);
   assert.equal(saved.historyResetRequestId, ClobDipStrategyBot.RESET_REQUEST_ID);
   assert.equal(saved.ledgerReset.initialCapital, 20_000);
   assert.equal(saved.ledgerReset.archivedClosed, 1);
@@ -676,7 +750,7 @@ test('version-one indicator ledger upgrades without resetting balance or trades'
   assert.equal(archives, 0);
   assert.equal(f.bot.accounts['5m'].cash, 4959.5);
   assert.equal(f.bot.accounts['5m'].positions[0].id, 'v1-open');
-  assert.equal(persisted.strategyVersion, 10);
+  assert.equal(persisted.strategyVersion, 11);
   assert.equal(persisted.accounts['5m'].positions[0].id, 'v1-open');
 });
 
@@ -721,7 +795,7 @@ test('version-two indicator ledger upgrades without archiving or resetting histo
   assert.equal(archived, false);
   assert.equal(f.bot.accounts['5m'].history[0].id, 'v2-closed');
   assert.equal(f.bot.accounts['5m'].cash, 4994);
-  assert.equal(persisted.strategyVersion, 10);
+  assert.equal(persisted.strategyVersion, 11);
   assert.equal(persisted.accounts['5m'].history[0].id, 'v2-closed');
 });
 
@@ -763,7 +837,7 @@ test('version-four paper ledger preserves balance and history through the minimu
   assert.equal(await restoreOrResetLedger(f.bot, saved, ClobDipStrategyBot.STRATEGY.id), 'restored');
   assert.equal(f.bot.accounts['5m'].cash, 5012);
   assert.equal(f.bot.accounts['5m'].history[0].id, 'v4-closed');
-  assert.equal(persisted.strategyVersion, 10);
+  assert.equal(persisted.strategyVersion, 11);
 });
 
 test('restores the current version-5 ledger without archiving or resetting it', async () => {
@@ -804,7 +878,7 @@ test('restores the current version-5 ledger without archiving or resetting it', 
   assert.equal(await restoreOrResetLedger(f.bot, saved, ClobDipStrategyBot.STRATEGY.id), 'restored');
   assert.equal(f.bot.accounts['5m'].cash, 5012);
   assert.equal(f.bot.accounts['5m'].history[0].id, 'v5-closed');
-  assert.equal(persisted.strategyVersion, 10);
+  assert.equal(persisted.strategyVersion, 11);
 });
 
 test('restores the deployed version-6 ledger without archiving or resetting it', async () => {
@@ -845,7 +919,7 @@ test('restores the deployed version-6 ledger without archiving or resetting it',
   assert.equal(await restoreOrResetLedger(f.bot, saved, ClobDipStrategyBot.STRATEGY.id), 'restored');
   assert.equal(f.bot.accounts['5m'].cash, 5006);
   assert.equal(f.bot.accounts['5m'].history[0].id, 'v6-closed');
-  assert.equal(persisted.strategyVersion, 10);
+  assert.equal(persisted.strategyVersion, 11);
 });
 
 test('restores the deployed version-7 ledger and derives its shared count and cooldown', async () => {
@@ -879,7 +953,7 @@ test('restores the deployed version-7 ledger and derives its shared count and co
   assert.equal(target.bot.accounts['5m'].positions.length, 1);
   assert.equal(target.bot.windowSchedules[String(START)].totalTriggerCount, 1);
   assert.equal(target.bot.windowSchedules[String(START)].lastTriggerAt, START + 180_000);
-  assert.equal(persisted.strategyVersion, 10);
+  assert.equal(persisted.strategyVersion, 11);
 });
 
 test('requested reset archives the existing same-strategy ledger and starts at $20,000', async () => {
@@ -924,7 +998,7 @@ test('requested reset archives the existing same-strategy ledger and starts at $
   assert.equal(f.bot.accounts['5m'].cash, 20_000);
   assert.equal(f.bot.accounts['5m'].initialCapital, 20_000);
   assert.equal(f.bot.accounts['5m'].history.length, 0);
-  assert.equal(persisted.strategyVersion, 10);
+  assert.equal(persisted.strategyVersion, 11);
   assert.equal(persisted.historyResetRequestId, ClobDipStrategyBot.RESET_REQUEST_ID);
   assert.equal(persisted.ledgerReset.initialCapital, 20_000);
   assert.equal(persisted.ledgerReset.archivedClosed, 1);

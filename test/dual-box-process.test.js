@@ -66,8 +66,9 @@ test('real process archives and resets the previous CLOB dip history for momentu
     assert.equal(state.strategy.id, Bot.STRATEGY.id);
     assert.match(state.strategy.name, /momentum-to-beat fresh-trigger/i);
     assert.match(state.strategy.entryRule, /from the moment the five-minute window opens/i);
-    assert.match(state.strategy.entryRule, /velocity from the latest five seconds only/i);
-    assert.match(state.strategy.entryRule, /trailing 15 seconds/i);
+    assert.match(state.strategy.entryRule, /five-second BTCUSDT velocity only for momentum/i);
+    assert.match(state.strategy.entryRule, /trailing 15-second average-movement buffer/i);
+    assert.match(state.strategy.entryRule, /at least 65% conservative estimated chance/i);
     assert.match(state.strategy.execution, /visible asks through \$0\.99/i);
     assert.equal(state.strategy.liveTradingEnabled, false);
     assert.equal(state.strategy.startingCapital, 20_000);
