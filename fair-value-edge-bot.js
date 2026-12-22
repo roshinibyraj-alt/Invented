@@ -4,9 +4,10 @@ const ClobDipStrategyBot = require('./clob-dip-strategy-bot');
 const { MINIMUM_SIDE_PROBABILITY } = require('./clob-btc-directional-indicator');
 
 const STARTING_CAPITAL = 20_000;
-const RESET_REQUEST_ID = 'invented-btc5m-fair-value-edge-reset-20261222-v1';
+const RESET_REQUEST_ID = 'invented-btc5m-fair-value-edge-reset-20261222-v2';
 const MIN_NET_EDGE = 0.05;
 const REARM_NET_EDGE = 0.025;
+const SIDE_REENTRY_COOLDOWN_MS = 15_000;
 const KELLY_FRACTION = 0.10;
 const MAX_ENTRY_EQUITY_FRACTION = 0.02;
 const MAX_WINDOW_EQUITY_FRACTION = 0.05;
@@ -27,17 +28,18 @@ const STRATEGY = Object.freeze({
   name: 'BTC 5m · adaptive fair-value edge',
   mode: 'PAPER',
   liveTradingEnabled: false,
-  version: 1,
+  version: 2,
   timeframes: Object.freeze(['5m']),
   windowDurationMs: 5 * 60_000,
   startingCapital: STARTING_CAPITAL,
   minimumNetEdge: MIN_NET_EDGE,
   rearmNetEdge: REARM_NET_EDGE,
+  sideReentryCooldownMs: SIDE_REENTRY_COOLDOWN_MS,
   kellyFraction: KELLY_FRACTION,
   maxStakePerEntryPct: MAX_ENTRY_EQUITY_FRACTION,
   maxStakePerWindowPct: MAX_WINDOW_EQUITY_FRACTION,
   minimumSecondsRemaining: MIN_SECONDS_REMAINING,
-  entryRule: 'Recalculate both sides on each fresh Binance BTC tick and Polymarket CLOB update. Enter only when the conservative settlement estimate exceeds the executable ask plus taker fee by at least 5¢ per share. Rearm a side after its edge falls below 2.5¢. There is no fixed token-price band or fixed trigger count.',
+  entryRule: 'Recalculate both sides on each fresh Binance BTC tick and Polymarket CLOB update. Enter only when the conservative settlement estimate exceeds the executable ask plus taker fee by at least 5¢ per share. Rearm a side after its edge falls below 2.5¢, then wait at least 15 seconds between entries on that side. There is no fixed token-price band or fixed trigger count.',
   sizing: 'Use 10% Kelly based on the estimated probability and all-in share cost, capped at 2% of settled equity per entry and 5% cumulative spend per five-minute window. Size compounds from settled equity. Never increase size to recover a loss.',
   execution: 'Paper-only taker simulation against fresh visible asks and current Polymarket fees. Use only ask levels that individually retain at least the minimum net edge. There is no wallet signing or live order submission.',
   exitRule: 'Paper-sell into visible bids when the model edge has disappeared, when the token loses 35% of entry value, or when an 18% gain activates a 12% trailing giveback (minimum 4¢). Unsold shares settle normally.',
@@ -186,6 +188,26 @@ class FairValueEdgeBot extends ClobDipStrategyBot {
     this.log(`Archived ${this.ledgerReset.archivedClosed} closed trades and ${this.ledgerReset.archivedOpen} open positions; reset to $${STARTING_CAPITAL.toFixed(2)}.`);
   }
 
+  recordDecision(record, action, reason, details = {}) {
+    // Decisions are historical snapshots. Never retain references to the
+    // mutable schedule edge map or indicator data that changes on later ticks.
+    super.recordDecision(record, action, reason, structuredClone(details));
+  }
+
+  cooldownState(schedule, now) {
+    return Object.fromEntries(SIDES.map(side => {
+      const lastTriggeredAt = Number(schedule.triggerStates[side]?.lastTriggeredAt);
+      const elapsedMs = Number.isFinite(lastTriggeredAt) && lastTriggeredAt > 0
+        ? Math.max(0, now - lastTriggeredAt)
+        : SIDE_REENTRY_COOLDOWN_MS;
+      const remainingMs = Math.max(0, SIDE_REENTRY_COOLDOWN_MS - elapsedMs);
+      return [side, {
+        remainingMs: Math.ceil(remainingMs),
+        until: remainingMs > 0 ? lastTriggeredAt + SIDE_REENTRY_COOLDOWN_MS : null,
+      }];
+    }));
+  }
+
   scheduleFor(market) {
     const schedule = super.scheduleFor(market);
     if (!Number.isFinite(Number(schedule.windowEquity))) {
@@ -194,6 +216,9 @@ class FairValueEdgeBot extends ClobDipStrategyBot {
       schedule.windowSpentUsd = 0;
     }
     schedule.edgeBySide = schedule.edgeBySide || { UP: null, DOWN: null };
+    schedule.edgeBySideUpdatedAt = Number.isFinite(Number(schedule.edgeBySideUpdatedAt))
+      ? Number(schedule.edgeBySideUpdatedAt) : null;
+    schedule.edgeIndicator = schedule.edgeIndicator || null;
     return schedule;
   }
 
@@ -219,7 +244,15 @@ class FairValueEdgeBot extends ClobDipStrategyBot {
     const account = this.accounts['5m'];
     const equity = settledEquity(account);
     const state = schedule.triggerStates[side];
+    const cooldown = this.cooldownState(schedule, now)[side];
     if (!edge || edge.netEdge + EPS < MIN_NET_EDGE) return false;
+    if (cooldown.remainingMs > 0) {
+      this.recordTriggerAttempt(schedule, {
+        triggerId, status: 'SIDE_COOLDOWN', at: now, side, ask,
+        netEdge: edge.netEdge, cooldownRemainingMs: cooldown.remainingMs,
+      });
+      return false;
+    }
 
     const allInCost = ask + edge.feePerShare;
     const entryFraction = kellyStakeFraction(edge.probability, allInCost);
@@ -306,6 +339,8 @@ class FairValueEdgeBot extends ClobDipStrategyBot {
     schedule.lastTriggerAt = now;
     schedule.signals[side] = { ...signal, side, at: now, netEdge: edge.netEdge };
     schedule.edgeBySide[side] = edge.netEdge;
+    schedule.edgeBySideUpdatedAt = now;
+    schedule.edgeIndicator = structuredClone(signal);
     this.dirty = true;
 
     this.recordTriggerAttempt(schedule, {
@@ -319,7 +354,10 @@ class FairValueEdgeBot extends ClobDipStrategyBot {
       side, ask, shares: plan.shares, averageEntryPrice: plan.entryPrice,
       totalCost: plan.totalCost, riskBudget: plan.totalCost,
       estimatedWinProbability: edge.probability, netEdge: edge.netEdge,
-      positionId: position.id, triggerId,
+      positionId: position.id, triggerId, evaluationAt: now,
+      indicator: signal, edgeBySide: schedule.edgeBySide,
+      cooldownBySide: this.cooldownState(schedule, now),
+      sideReentryCooldownMs: SIDE_REENTRY_COOLDOWN_MS,
     });
     this.log(`${side}: bought ${plan.shares.toFixed(4)} paper shares for $${plan.totalCost.toFixed(2)}; fee-adjusted model edge ${(edge.netEdge * 100).toFixed(1)} points.`);
     return true;
@@ -451,6 +489,9 @@ class FairValueEdgeBot extends ClobDipStrategyBot {
     const secondsRemaining = Math.max(0, (Number(market.end) - now) / 1000);
     this.managePositions(record, market, schedule, indicator, now);
     const candidates = [];
+    const cooldownBySide = this.cooldownState(schedule, now);
+    const cooldownBlocked = [];
+    const rearmBlocked = [];
     for (const side of SIDES) {
       const state = schedule.triggerStates[side];
       const fresh = this.freshQuote(record, market, side, now);
@@ -459,13 +500,22 @@ class FairValueEdgeBot extends ClobDipStrategyBot {
       schedule.edgeBySide[side] = edge?.netEdge ?? null;
       if (!edge || edge.netEdge < REARM_NET_EDGE) state.armed = true;
       if (edge && edge.netEdge >= MIN_NET_EDGE && state.armed && fresh) {
-        candidates.push({ side, ask, edge });
+        if (cooldownBySide[side].remainingMs > 0) {
+          cooldownBlocked.push({ side, ask, edge, remainingMs: cooldownBySide[side].remainingMs });
+        } else {
+          candidates.push({ side, ask, edge });
+        }
+      } else if (edge && edge.netEdge >= MIN_NET_EDGE && !state.armed && fresh) {
+        rearmBlocked.push({ side, edge });
       }
     }
+    schedule.edgeBySideUpdatedAt = now;
+    schedule.edgeIndicator = structuredClone(indicator);
 
     if (secondsRemaining <= MIN_SECONDS_REMAINING) {
       this.recordDecision(record, 'WAIT', `No new entries with ${MIN_SECONDS_REMAINING}s or less remaining; open positions may still exit or settle.`, {
         indicator, secondsRemaining, edgeBySide: schedule.edgeBySide,
+        cooldownBySide, sideReentryCooldownMs: SIDE_REENTRY_COOLDOWN_MS, evaluationAt: now,
       });
       return;
     }
@@ -473,12 +523,19 @@ class FairValueEdgeBot extends ClobDipStrategyBot {
       const best = Object.entries(schedule.edgeBySide)
         .filter(([, edge]) => Number.isFinite(edge))
         .sort((a, b) => b[1] - a[1])[0];
-      const reason = !best
-        ? indicator?.reason || 'Waiting for fresh market quotes and a usable conservative probability estimate.'
-        : `${best[0]} fee-adjusted edge is ${(best[1] * 100).toFixed(1)}¢; needs at least ${(MIN_NET_EDGE * 100).toFixed(0)}¢.`;
+      const cooldown = cooldownBlocked.sort((a, b) => b.edge.netEdge - a.edge.netEdge)[0];
+      const waitingForRearm = rearmBlocked.sort((a, b) => b.edge.netEdge - a.edge.netEdge)[0];
+      const reason = cooldown
+        ? `${cooldown.side} same-side cooldown; eligible in ${(cooldown.remainingMs / 1000).toFixed(1)}s.`
+        : waitingForRearm
+          ? `${waitingForRearm.side} trigger already used; its edge must fall below ${(REARM_NET_EDGE * 100).toFixed(1)}¢ before rearming.`
+          : !best
+            ? indicator?.reason || 'Waiting for fresh market quotes and a usable conservative probability estimate.'
+            : `${best[0]} fee-adjusted edge is ${(best[1] * 100).toFixed(1)}¢; needs at least ${(MIN_NET_EDGE * 100).toFixed(0)}¢.`;
       this.recordDecision(record, 'WAIT', reason, {
         indicator, secondsRemaining, edgeBySide: schedule.edgeBySide,
         minimumNetEdge: MIN_NET_EDGE, rearmNetEdge: REARM_NET_EDGE,
+        cooldownBySide, sideReentryCooldownMs: SIDE_REENTRY_COOLDOWN_MS, evaluationAt: now,
       });
       return;
     }
@@ -546,6 +603,9 @@ class FairValueEdgeBot extends ClobDipStrategyBot {
         edgeBySide: prior.edgeBySide
           ? { UP: Number(prior.edgeBySide.UP) || null, DOWN: Number(prior.edgeBySide.DOWN) || null }
           : { UP: null, DOWN: null },
+        edgeBySideUpdatedAt: Number.isFinite(Number(prior.edgeBySideUpdatedAt))
+          ? Number(prior.edgeBySideUpdatedAt) : null,
+        edgeIndicator: prior.edgeIndicator ? structuredClone(prior.edgeIndicator) : null,
         exitPolicy: prior.exitPolicy || null,
       };
     }
@@ -588,6 +648,11 @@ class FairValueEdgeBot extends ClobDipStrategyBot {
     const market = this.records['5m'].market;
     const schedule = market ? this.windowSchedules[String(market.start)] : null;
     const currentWindow = state.currentWindow || {};
+    const edgeSnapshot = schedule ? {
+      at: schedule.edgeBySideUpdatedAt,
+      indicator: schedule.edgeIndicator ? structuredClone(schedule.edgeIndicator) : null,
+      edgeBySide: { ...schedule.edgeBySide },
+    } : null;
     return {
       ...state,
       strategy: STRATEGY,
@@ -599,6 +664,7 @@ class FairValueEdgeBot extends ClobDipStrategyBot {
       },
       currentWindow: {
         ...currentWindow,
+        decision: currentWindow.decision ? structuredClone(currentWindow.decision) : null,
         evaluationMode: 'Each fresh Binance tick and Polymarket CLOB WebSocket update',
         secondsElapsed: market ? Math.max(0, Math.floor((now - Number(market.start)) / 1000)) : null,
         secondsRemaining: market ? Math.max(0, Math.ceil((Number(market.end) - now) / 1000)) : null,
@@ -608,9 +674,13 @@ class FairValueEdgeBot extends ClobDipStrategyBot {
         maxStakePerEntryPct: MAX_ENTRY_EQUITY_FRACTION,
         maxStakePerWindowPct: MAX_WINDOW_EQUITY_FRACTION,
         minimumSecondsRemaining: MIN_SECONDS_REMAINING,
+        sideReentryCooldownMs: SIDE_REENTRY_COOLDOWN_MS,
         windowBudgetUsd: schedule?.windowBudgetUsd ?? null,
         windowSpentUsd: schedule?.windowSpentUsd ?? 0,
-        edgeBySide: schedule?.edgeBySide || { UP: null, DOWN: null },
+        edgeBySide: schedule ? { ...schedule.edgeBySide } : { UP: null, DOWN: null },
+        edgeBySideUpdatedAt: schedule?.edgeBySideUpdatedAt ?? null,
+        edgeSnapshot,
+        cooldownBySide: schedule ? this.cooldownState(schedule, now) : null,
         exitPolicy: schedule?.exitPolicy || STRATEGY.exitRule,
         triggerStates: schedule?.triggerStates || currentWindow.triggerStates,
         triggerCount: schedule?.totalTriggerCount || 0,
@@ -637,5 +707,6 @@ FairValueEdgeBot.buildEdgeBuyPlan = buildEdgeBuyPlan;
 FairValueEdgeBot.buildSellPlan = buildSellPlan;
 FairValueEdgeBot.kellyStakeFraction = kellyStakeFraction;
 FairValueEdgeBot.MINIMUM_SIDE_PROBABILITY = MINIMUM_SIDE_PROBABILITY;
+FairValueEdgeBot.SIDE_REENTRY_COOLDOWN_MS = SIDE_REENTRY_COOLDOWN_MS;
 
 module.exports = FairValueEdgeBot;

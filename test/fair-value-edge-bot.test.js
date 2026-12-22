@@ -3,7 +3,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const FairValueEdgeBot = require('../fair-value-edge-bot');
-const PreviousBot = require('../clob-dip-strategy-bot');
 const { quote } = require('../calibrated-bot');
 const { restoreOrResetLedger } = require('../index');
 
@@ -133,6 +132,35 @@ test('a side rearms only after its edge resets, then cumulative window spend rem
   assert.ok(schedule.windowBudgetUsd <= 1_000);
 });
 
+test('same-side re-entry waits 15 seconds after rearming and edge snapshots stay immutable', () => {
+  const f = makeFixture({ probability: 0.8, upAsk: 0.45, upBid: 0.44 });
+  f.tick(30);
+  assert.equal(f.bot.accounts['5m'].positions.length, 1);
+
+  f.setProbability(0.47, 0.53);
+  f.tick(31);
+  assert.equal(f.bot.windowSchedules[String(START)].triggerStates.UP.armed, true);
+
+  f.setProbability(0.8, 0.2);
+  f.tick(35);
+  assert.equal(f.bot.accounts['5m'].positions.length, 1);
+  const decision = f.bot.records['5m'].decision;
+  assert.match(decision.reason, /UP same-side cooldown/);
+  assert.ok(Math.abs(decision.edgeBySide.UP - 0.35) < 1e-9);
+  assert.equal(decision.indicator.conservativeUpProbability, 0.8);
+  assert.equal(decision.evaluationAt, START + 35_000);
+
+  f.bot.windowSchedules[String(START)].edgeBySide.UP = -1;
+  assert.ok(Math.abs(decision.edgeBySide.UP - 0.35) < 1e-9);
+
+  f.tick(46);
+  assert.equal(f.bot.accounts['5m'].positions.length, 2);
+  const snapshot = f.bot.snapshot().currentWindow.edgeSnapshot;
+  assert.equal(snapshot.at, START + 46_000);
+  assert.ok(Math.abs(snapshot.edgeBySide.UP - 0.35) < 1e-9);
+  assert.equal(snapshot.indicator.conservativeUpProbability, 0.8);
+});
+
 test('position exits through visible bids after a trailing giveback and realizes net P&L', () => {
   const f = makeFixture({ probability: 0.9, upAsk: 0.45, upBid: 0.44 });
   f.tick(30);
@@ -158,11 +186,11 @@ test('requested reset archives old history and starts clean at $20,000 exactly o
     },
     async save(ledger) { this.saved = structuredClone(ledger); },
   };
-  const previousId = PreviousBot.STRATEGY.id;
+  const previousId = FairValueEdgeBot.STRATEGY.id;
   const prior = {
     strategyId: previousId,
-    strategyVersion: PreviousBot.STRATEGY.version,
-    historyResetRequestId: PreviousBot.RESET_REQUEST_ID,
+    strategyVersion: 1,
+    historyResetRequestId: 'invented-btc5m-fair-value-edge-reset-20261222-v1',
     accounts: { '5m': {
       initialCapital: 20_000,
       cash: 19_500,
@@ -209,6 +237,7 @@ test('restart preserves the current window spend limit and trigger state', () =>
   original.windowSpentUsd = 650;
   original.triggerStates.UP.armed = false;
   original.triggerStates.UP.triggerCount = 3;
+  original.triggerStates.UP.lastTriggeredAt = START + 30_000;
   const payload = {
     strategyId: FairValueEdgeBot.STRATEGY.id,
     historyResetRequestId: FairValueEdgeBot.RESET_REQUEST_ID,
@@ -225,4 +254,5 @@ test('restart preserves the current window spend limit and trigger state', () =>
   assert.equal(restored.windowSpentUsd, 650);
   assert.equal(restored.triggerStates.UP.armed, false);
   assert.equal(restored.triggerStates.UP.triggerCount, 3);
+  assert.equal(restored.triggerStates.UP.lastTriggeredAt, START + 30_000);
 });

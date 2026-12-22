@@ -49,7 +49,10 @@ test('compact dashboard state includes opposite-side market buys, phase and exit
     now: 1000,
     mode: 'PAPER',
     status: 'RUNNING',
-    strategy: { id: 'price-rung-test', name: 'Price rungs', liveTradingEnabled: false },
+    strategy: {
+      id: 'price-rung-test', name: 'Price rungs', liveTradingEnabled: false,
+      sideReentryCooldownMs: 15_000,
+    },
     accounts: { '5m': {
       initialCapital: 5000, cash: 4900, settledBalance: 5000, realizedPnl: 0,
       equity: 5000, reservedCash: 40, availableCash: 4860, activeOrders: 1,
@@ -61,6 +64,18 @@ test('compact dashboard state includes opposite-side market buys, phase and exit
       title: 'BTC Up or Down', secondsElapsed: 65, secondsRemaining: 235,
       phase: 'POSITIONS_OPEN', crossedAboveNinety: true, exitTriggered: false,
       exitReason: null,
+      sideReentryCooldownMs: 15_000,
+      cooldownBySide: { UP: { remainingMs: 0, until: null }, DOWN: { remainingMs: 6500, until: 9000 } },
+      edgeSnapshot: {
+        at: 2500,
+        edgeBySide: { UP: 0.12, DOWN: null },
+        indicator: {
+          status: 'SIGNAL', at: 2500, reason: 'test estimate',
+          conservativeUpProbability: 0.62, conservativeDownProbability: 0.38,
+          privateDetail: 'not for dashboard',
+        },
+      },
+      edgeBySideUpdatedAt: 2500,
       quotes: { UP: { bestAsk: 0.55, bestBid: 0.54 }, DOWN: { bestAsk: 0.45, bestBid: 0.44 } },
       marketOrders: [{ id: 'order-1', type: 'MARKET', signalSide: 'UP', side: 'DOWN',
         rungId: 'R1', triggerPrice: 0.5, triggerSidePrice: 0.5, marketPrice: 0.3,
@@ -80,6 +95,12 @@ test('compact dashboard state includes opposite-side market buys, phase and exit
   assert.equal(state.currentWindow.marketOrders[0].triggerPrice, 0.5);
   assert.equal(state.currentWindow.marketOrders[0].averageFillPrice, 0.3);
   assert.equal(state.currentWindow.crossedAboveNinety, true);
+  assert.equal(state.currentWindow.edgeSnapshot.at, 2500);
+  assert.equal(state.currentWindow.edgeSnapshot.edgeBySide.UP, 0.12);
+  assert.equal(state.currentWindow.edgeSnapshot.indicator.conservativeUpProbability, 0.62);
+  assert.equal(state.currentWindow.edgeSnapshot.indicator.privateDetail, undefined);
+  assert.equal(state.currentWindow.cooldownBySide.DOWN.remainingMs, 6500);
+  assert.equal(state.strategy.sideReentryCooldownMs, 15_000);
   assert.equal(state.accounts['5m'].reservedCash, 40);
   assert.equal(state.accounts['5m'].positions[0].rungId, 'R1');
 });

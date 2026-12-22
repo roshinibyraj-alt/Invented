@@ -88,9 +88,9 @@
   <section class="card">
     <details><summary>Strategy rules</summary>
       <div class="list" style="margin-top:9px">
-        <div class="row"><div class="rowMain"><b>Value entry</b><small>Compare the conservative settlement estimate with each executable ask plus its taker fee. Enter only when the estimated advantage is at least 5¢ per share; there is no fixed token-price band.</small></div></div>
+        <div class="row"><div class="rowMain"><b>Value entry</b><small>Compare the conservative settlement estimate with each executable ask plus its taker fee. Enter only when the estimated advantage is at least 5¢ per share; rearm below 2.5¢ and wait 15 seconds before the next entry on that side.</small></div></div>
         <div class="row"><div class="rowMain"><b>Variable sizing</b><small>Use 10% Kelly sizing, capped at 2% of settled equity per entry and 5% cumulative spend per window. A losing trade never increases the next stake.</small></div></div>
-        <div class="row"><div class="rowMain"><b>Repeated entries</b><small>Re-evaluate both sides on each fresh BTC tick or CLOB update. A side can re-enter after its edge falls below 2.5¢ and later recovers to 5¢; total spend remains capped.</small></div></div>
+        <div class="row"><div class="rowMain"><b>Repeated entries</b><small>Re-evaluate both sides on each fresh BTC tick or CLOB update. A side can re-enter after its edge falls below 2.5¢ and later recovers to 5¢, with at least 15 seconds between same-side entries; total spend remains capped.</small></div></div>
         <div class="row"><div class="rowMain"><b>Exit management</b><small>Sell into visible bids if the market price reaches the estimated hold value, a position loses 35% of entry value, or a trailing stop activates after an 18% gain. Remaining shares settle normally.</small></div></div>
         <div class="row"><div class="rowMain"><b>Risk and data limits</b><small>This remains an uncalibrated paper model, not a profitability claim. Binance spot is a proxy for Chainlink settlement. Existing positions from the prior strategy remain open to settlement.</small></div></div>
       </div>
@@ -121,19 +121,28 @@
   }
   function renderSide(side,window){
     const prefix=side.toLowerCase(),state=window.triggerStates?.[side]||{};
-    const edge=num(window.edgeBySide?.[side]);
+    const edges=window.edgeSnapshot?.edgeBySide||window.edgeBySide||{};
+    const edge=num(edges[side]);
     const armed=state.armed!==false;
+    const cooldownMs=num(window.cooldownBySide?.[side]?.remainingMs)||0;
+    const stateText=!armed
+      ?'waiting for edge to reset'
+      :cooldownMs>0
+      ?`same-side cooldown · ${(cooldownMs/1000).toFixed(1)}s`
+      :'armed';
     $(prefix+'Signal').textContent=window.strategyActiveForWindow===false
       ?'Waiting for next full window'
       :edge==null
       ?'Waiting for a fresh probability and quote'
-      :`${(edge*100).toFixed(1)}¢ net edge · ${armed?'armed':'waiting for edge to reset'}`;
-    $(prefix+'Signal').className='detail '+(edge!=null&&edge>=0.05&&armed?'green':'');
+      :`${(edge*100).toFixed(1)}¢ net edge · ${stateText}`;
+    $(prefix+'Signal').className='detail '+(edge!=null&&edge>=0.05&&armed&&cooldownMs===0?'green':'');
     $(prefix+'Count').textContent=`${window.buysBySide?.[side]||0} buys this window`;
   }
   function render(s){
     const a=s.accounts?.['5m']||{},w=s.currentWindow||{},d=w.decision||{};
-    const indicator=w.indicator||{},feed=s.feed?.indicator||{};
+    const edgeSnapshot=w.edgeSnapshot||null;
+    const indicator=edgeSnapshot?.indicator||w.indicator||{},feed=s.feed?.indicator||{};
+    const edges=edgeSnapshot?.edgeBySide||w.edgeBySide||{};
     $('status').textContent=s.status||'UNKNOWN';$('status').className='badge '+(s.status==='RUNNING'?'good':'warn');
     $('balance').textContent=money(a.settledBalance);$('realized').textContent=money(a.realizedPnl);
     $('realized').className=(num(a.realizedPnl)||0)>=0?'green':'red';
@@ -146,14 +155,16 @@
     const action=d.action||w.phase||'WAIT';
     $('phase').textContent=String(action).replaceAll('_',' ');
     $('phase').className='badge '+(action==='TRADED'?'good':action==='SKIPPED'?'warn':'');
-    $('decision').textContent=d.reason||w.status||'Waiting for Polymarket CLOB books.';
+    $('decision').textContent=d.reason
+      ?`${d.reason} · decision at ${when(d.at)}`
+      :w.status||'Waiting for Polymarket CLOB books.';
     $('decision').className='notice '+(action==='TRADED'?'good':'warn');
     const projection=w.momentumProjection||indicator.momentumProjection||{};
     const velocity=num(projection.velocityUsdPerSecond);
     const upWin=num(indicator.conservativeUpProbability),downWin=num(indicator.conservativeDownProbability);
-    const upEdge=num(w.edgeBySide?.UP),downEdge=num(w.edgeBySide?.DOWN);
+    const upEdge=num(edges.UP),downEdge=num(edges.DOWN);
     const bestEdge=Math.max(upEdge??-1,downEdge??-1);
-    $('indicatorSummary').textContent=`UP ${upWin==null?'—':`${(upWin*100).toFixed(1)}%`} / DOWN ${downWin==null?'—':`${(downWin*100).toFixed(1)}%`} conservative probability · ${velocity==null?(feed.status||'BTC feed warming up'):`BTC 5s movement ${velocity>0?'+':''}$${velocity.toFixed(2)}/s`}`;
+    $('indicatorSummary').textContent=`UP ${upWin==null?'—':`${(upWin*100).toFixed(1)}%`} / DOWN ${downWin==null?'—':`${(downWin*100).toFixed(1)}%`} conservative probability · ${velocity==null?(feed.status||'BTC feed warming up'):`BTC 5s movement ${velocity>0?'+':''}$${velocity.toFixed(2)}/s`} · snapshot ${when(edgeSnapshot?.at)}`;
     $('indicatorSummary').className='notice '+(bestEdge>=0.05?'good':'warn');
     $('indicatorScore').textContent=bestEdge<0?'—':`${bestEdge>=0?'+':''}${(bestEdge*100).toFixed(1)}¢`;
     $('modelProbability').textContent=`UP ${upWin==null?'—':`${(upWin*100).toFixed(1)}%`} · DOWN ${downWin==null?'—':`${(downWin*100).toFixed(1)}%`}`;
