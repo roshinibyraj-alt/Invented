@@ -81,12 +81,15 @@ function makeFixture({ probability = 0.8, upAsk = 0.45, upBid = 0.44 } = {}) {
 test('new strategy uses fair value, variable fractional-Kelly sizing, and explicit exposure caps', () => {
   const strategy = FairValueEdgeBot.STRATEGY;
   assert.equal(strategy.liveTradingEnabled, false);
+  assert.equal(strategy.version, 3);
   assert.equal(strategy.minimumNetEdge, 0.05);
   assert.equal(strategy.kellyFraction, 0.1);
   assert.equal(strategy.maxStakePerEntryPct, 0.02);
   assert.equal(strategy.maxStakePerWindowPct, 0.05);
   assert.match(strategy.sizing, /Never increase size to recover a loss/);
   assert.match(strategy.entryRule, /no fixed token-price band/);
+  assert.match(strategy.exitRule, /25% gain/);
+  assert.match(strategy.exitRule, /fee-adjusted entry cost/);
 });
 
 test('Kelly size rises with edge but never exceeds entry cap', () => {
@@ -168,12 +171,42 @@ test('position exits through visible bids after a trailing giveback and realizes
   assert.ok(position);
   f.tick(40, { ask: 0.72, bid: 0.70 });
   assert.equal(position.trailingActive, true);
-  f.tick(50, { ask: 0.62, bid: 0.60 });
+  assert.ok(Math.abs(position.trailingStopBid - 0.56) < 1e-9);
+  f.tick(50, { ask: 0.57, bid: 0.55 });
   assert.equal(f.bot.accounts['5m'].positions.length, 0);
   assert.equal(f.bot.accounts['5m'].history.length, 1);
   assert.equal(f.bot.accounts['5m'].history[0].status, 'CLOSED_BY_STRATEGY');
   assert.equal(f.bot.accounts['5m'].history[0].exitReason, 'trailing profit protection');
   assert.ok(f.bot.accounts['5m'].history[0].pnl > 0);
+});
+
+test('wider trailing stop waits for 25% gain and floors its trigger at fee-adjusted breakeven', () => {
+  const f = makeFixture({ probability: 0.95, upAsk: 0.45, upBid: 0.44 });
+  f.market.feesEnabled = true;
+  f.market.feeSchedule = { rate: 0.25, exponent: 1 };
+  f.tick(30);
+  const position = f.bot.accounts['5m'].positions[0];
+  assert.ok(position);
+  const entryCostPerShare = position.totalCost / position.initialShares;
+
+  // A persisted active flag from the old 18% rule must not bypass the new 25% threshold.
+  position.trailingActive = true;
+  f.tick(40, { ask: 0.58, bid: 0.55 });
+  assert.equal(position.trailingActive, false);
+  assert.equal(position.trailingStopBid, null);
+
+  f.tick(45, { ask: 0.72, bid: 0.70 });
+  assert.equal(position.trailingActive, true);
+  assert.ok(position.trailingStopBid > 0.56);
+  const netAtStop = position.trailingStopBid
+    - 0.25 * position.trailingStopBid * (1 - position.trailingStopBid);
+  assert.ok(netAtStop >= entryCostPerShare - 1e-9);
+
+  const stopBid = position.trailingStopBid;
+  f.tick(50, { ask: stopBid + 0.01, bid: stopBid });
+  assert.equal(f.bot.accounts['5m'].positions.length, 0);
+  assert.equal(f.bot.accounts['5m'].history[0].exitReason, 'trailing profit protection');
+  assert.ok(f.bot.accounts['5m'].history[0].pnl >= -1e-6);
 });
 
 test('requested reset archives old history and starts clean at $20,000 exactly once', async () => {

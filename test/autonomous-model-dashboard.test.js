@@ -210,7 +210,8 @@ test('dashboard explains fair-value entries, bounded sizing, exits, and data lim
   assert.match(html, /capped at 2% of settled equity per entry and 5% cumulative spend per window/i);
   assert.match(html, /A losing trade never increases the next stake/i);
   assert.match(html, /35% of entry value/i);
-  assert.match(html, /trailing stop activates after an 18% gain/i);
+  assert.match(html, /After a 25% gain, trail with a 20% peak pullback/i);
+  assert.match(html, /fee-adjusted entry cost/i);
   assert.doesNotMatch(html, /Shadow test · signals 2 and 3/);
   assert.match(html, /id="nextShares"/);
   assert.match(html, /Binance spot is a proxy for Chainlink settlement/i);

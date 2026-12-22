@@ -12,9 +12,9 @@ const KELLY_FRACTION = 0.10;
 const MAX_ENTRY_EQUITY_FRACTION = 0.02;
 const MAX_WINDOW_EQUITY_FRACTION = 0.05;
 const MIN_SECONDS_REMAINING = 20;
-const TRAIL_ACTIVATION_RETURN = 0.18;
-const TRAIL_GIVEBACK_FRACTION = 0.12;
-const TRAIL_MIN_GIVEBACK = 0.04;
+const TRAIL_ACTIVATION_RETURN = 0.25;
+const TRAIL_GIVEBACK_FRACTION = 0.20;
+const TRAIL_MIN_GIVEBACK = 0.06;
 const HARD_STOP_RETURN = -0.35;
 const PREVIOUS_STRATEGY_ID = ClobDipStrategyBot.STRATEGY.id;
 const PREVIOUS_STRATEGY_IDS = Object.freeze([
@@ -28,7 +28,7 @@ const STRATEGY = Object.freeze({
   name: 'BTC 5m · adaptive fair-value edge',
   mode: 'PAPER',
   liveTradingEnabled: false,
-  version: 2,
+  version: 3,
   timeframes: Object.freeze(['5m']),
   windowDurationMs: 5 * 60_000,
   startingCapital: STARTING_CAPITAL,
@@ -42,7 +42,7 @@ const STRATEGY = Object.freeze({
   entryRule: 'Recalculate both sides on each fresh Binance BTC tick and Polymarket CLOB update. Enter only when the conservative settlement estimate exceeds the executable ask plus taker fee by at least 5¢ per share. Rearm a side after its edge falls below 2.5¢, then wait at least 15 seconds between entries on that side. There is no fixed token-price band or fixed trigger count.',
   sizing: 'Use 10% Kelly based on the estimated probability and all-in share cost, capped at 2% of settled equity per entry and 5% cumulative spend per five-minute window. Size compounds from settled equity. Never increase size to recover a loss.',
   execution: 'Paper-only taker simulation against fresh visible asks and current Polymarket fees. Use only ask levels that individually retain at least the minimum net edge. There is no wallet signing or live order submission.',
-  exitRule: 'Paper-sell into visible bids when the model edge has disappeared, when the token loses 35% of entry value, or when an 18% gain activates a 12% trailing giveback (minimum 4¢). Unsold shares settle normally.',
+  exitRule: 'Paper-sell into visible bids when the model edge has disappeared, when the token loses 35% of entry value, or after a 25% gain when price gives back 20% of its peak (minimum 6¢). Once active, the trailing stop threshold is floored at the gross bid needed to cover fee-adjusted entry cost. Unsold shares settle normally.',
   warning: 'This is an uncalibrated paper model, not a profitability claim. Binance is a spot proxy rather than Chainlink settlement data. Kelly sizing can still lose money when probability estimates are wrong; exposure is capped and loss-chasing is disabled.',
 });
 
@@ -56,6 +56,18 @@ function feeSchedule(market) {
 
 function unitFee(price, fees) {
   return fees.rate * Math.pow(price * (1 - price), fees.exponent);
+}
+
+function grossBidForNetProceeds(netTarget, fees) {
+  if (!Number.isFinite(netTarget) || netTarget <= 0 || !fees || netTarget > 1) return null;
+  let low = 0;
+  let high = 1;
+  for (let iteration = 0; iteration < 48; iteration += 1) {
+    const bid = (low + high) / 2;
+    if (bid - unitFee(bid, fees) < netTarget) low = bid;
+    else high = bid;
+  }
+  return high;
 }
 
 function buildEdgeBuyPlan(book, market, cash, budgetUsd, probability, minEdge = MIN_NET_EDGE) {
@@ -453,14 +465,19 @@ class FairValueEdgeBot extends ClobDipStrategyBot {
       const returnOnEntry = entryCostPerShare > 0
         ? netBid / entryCostPerShare - 1
         : null;
-      const trailActivationBid = Number(position.entryPrice) * (1 + TRAIL_ACTIVATION_RETURN);
-      if (position.peakBid >= trailActivationBid) position.trailingActive = true;
+      const trailActivationBid = entryCostPerShare * (1 + TRAIL_ACTIVATION_RETURN);
+      position.trailingActive = position.peakBid >= trailActivationBid;
       const giveback = Math.max(TRAIL_MIN_GIVEBACK, Number(position.peakBid) * TRAIL_GIVEBACK_FRACTION);
-      const trailingStopBid = Number(position.peakBid) - giveback;
+      const rawTrailingStopBid = Number(position.peakBid) - giveback;
+      const breakEvenBid = grossBidForNetProceeds(entryCostPerShare, fees);
+      const trailingStopBid = breakEvenBid == null
+        ? rawTrailingStopBid
+        : Math.max(rawTrailingStopBid, breakEvenBid);
+      position.trailingStopBid = position.trailingActive ? trailingStopBid : null;
       let reason = null;
       if (returnOnEntry != null && returnOnEntry <= HARD_STOP_RETURN) {
         reason = 'hard-loss limit';
-      } else if (position.trailingActive && bid <= trailingStopBid) {
+      } else if (position.trailingActive && bid <= position.trailingStopBid) {
         reason = 'trailing profit protection';
       } else if (Number.isFinite(estimated) && netBid >= estimated - 0.01) {
         reason = 'market bid reached or exceeded estimated hold value';
@@ -468,7 +485,7 @@ class FairValueEdgeBot extends ClobDipStrategyBot {
       if (reason) this.closePosition(position, record, market, now, reason);
       position.lastExitEvaluationAt = now;
     }
-    schedule.exitPolicy = 'Edge fade, 35% hard stop, or trailing stop after 18% peak gain';
+    schedule.exitPolicy = 'Model-value exit, 35% hard stop, or trailing stop after 25% net gain with 20% peak giveback (minimum 6¢, fee-adjusted break-even floor)';
   }
 
   consider(timeframe, now) {
