@@ -52,6 +52,7 @@ test('compact dashboard state includes opposite-side market buys, phase and exit
     strategy: {
       id: 'price-rung-test', name: 'Price rungs', liveTradingEnabled: false,
       sideReentryCooldownMs: 15_000,
+      trailingCooldownMs: 15_000,
     },
     accounts: { '5m': {
       initialCapital: 5000, cash: 4900, settledBalance: 5000, realizedPnl: 0,
@@ -59,7 +60,9 @@ test('compact dashboard state includes opposite-side market buys, phase and exit
       positions: [{ id: 'position-1', side: 'UP', rungId: 'R1', shares: 100,
         initialShares: 100, entryPrice: 0.39, mark: { bid: 0.38 }, unrealizedPnl: -1,
         stopLossBid: 0.29, takeProfitActivationBid: 0.49, activeStopBid: 0.29,
-        bestBidForExit: 0.38, stopDistance: 0.09, takeProfitDistance: 0.11, secondsToCutoff: 75 }],
+         bestBidForExit: 0.38, stopDistance: 0.09, takeProfitDistance: 0.11,
+         trailingEligibleAt: 2000, trailingCooldownRemainingMs: 1000,
+         trailingCooldownActive: true, secondsToCutoff: 75 }],
       history: [], equityCurve: [],
     } },
     currentWindow: {
@@ -106,10 +109,14 @@ test('compact dashboard state includes opposite-side market buys, phase and exit
   assert.equal(state.strategy.sideReentryCooldownMs, 15_000);
   assert.equal(state.currentWindow.windowCutoffSeconds, 180);
   assert.equal(state.currentWindow.windowCutoffReached, false);
+  assert.equal(state.strategy.trailingCooldownMs, 15_000);
   assert.equal(state.accounts['5m'].reservedCash, 40);
   assert.equal(state.accounts['5m'].positions[0].rungId, 'R1');
   assert.equal(state.accounts['5m'].positions[0].stopLossBid, 0.29);
   assert.equal(state.accounts['5m'].positions[0].takeProfitActivationBid, 0.49);
+  assert.equal(state.accounts['5m'].positions[0].trailingEligibleAt, 2000);
+  assert.equal(state.accounts['5m'].positions[0].trailingCooldownRemainingMs, 1000);
+  assert.equal(state.accounts['5m'].positions[0].trailingCooldownActive, true);
   assert.equal(state.accounts['5m'].positions[0].stopDistance, 0.09);
   assert.equal(state.accounts['5m'].positions[0].secondsToCutoff, 75);
 });

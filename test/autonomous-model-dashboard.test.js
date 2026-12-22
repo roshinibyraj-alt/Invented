@@ -55,6 +55,7 @@ test('mobile dashboard renders fair-value edges, adaptive sizing, exits and pape
         entryFees: 0, openedAt: 1000, slotSecond: 20, riskBudget: 50, unrealizedPnl: 1,
         bestBidForExit: 0.44, stopLossBid: 0.30, activeStopBid: 0.30,
         takeProfitActivationBid: 0.50, trailingActive: false,
+        trailingCooldownRemainingMs: 10_000,
         stopDistance: 0.14, takeProfitDistance: 0.06, secondsToCutoff: 120,
         triggerId: '100-UP-1', triggerThreshold: 0.3, totalCost: 4,
         projectedSecondsToBeat: 9.6, beatBufferUsd: 10, adjustedBeatPrice: 100060,
@@ -150,7 +151,7 @@ test('mobile dashboard renders fair-value edges, adaptive sizing, exits and pape
   assert.equal(elements.get('openCount').textContent, '1');
   assert.match(elements.get('positions').innerHTML, /UP · 10\.00 remaining \/ 10\.00 shares · entry \$0\.400/);
   assert.match(elements.get('positions').innerHTML, /bid \$0\.440 · fixed SL \$0\.300 · 14\.0¢ above active SL/);
-  assert.match(elements.get('positions').innerHTML, /TP trail starts \$0\.500 · 6\.0¢ to trigger/);
+  assert.match(elements.get('positions').innerHTML, /TP trail in 10s · target \$0\.500 · 6\.0¢ to trigger/);
   assert.match(elements.get('positions').innerHTML, /cutoff in 2:00/);
   assert.match(elements.get('positions').innerHTML, /model edge 11\.0¢/i);
   assert.match(elements.get('positions').innerHTML, /\$1\.00/);

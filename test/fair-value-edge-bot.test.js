@@ -81,11 +81,12 @@ function makeFixture({ probability = 0.8, upAsk = 0.45, upBid = 0.44 } = {}) {
 test('new strategy uses fair value, variable fractional-Kelly sizing, and explicit exposure caps', () => {
   const strategy = FairValueEdgeBot.STRATEGY;
   assert.equal(strategy.liveTradingEnabled, false);
-  assert.equal(strategy.version, 4);
+  assert.equal(strategy.version, 5);
   assert.equal(strategy.minimumNetEdge, 0.05);
   assert.equal(strategy.stopLossMove, 0.10);
   assert.equal(strategy.takeProfitActivationMove, 0.10);
   assert.equal(strategy.trailingDistance, 0.10);
+  assert.equal(strategy.trailingCooldownMs, 15_000);
   assert.equal(strategy.windowCutoffSeconds, 180);
   assert.equal(strategy.kellyFraction, 0.1);
   assert.equal(strategy.maxStakePerEntryPct, 0.02);
@@ -93,6 +94,8 @@ test('new strategy uses fair value, variable fractional-Kelly sizing, and explic
   assert.match(strategy.sizing, /Never increase size to recover a loss/);
   assert.match(strategy.entryRule, /no fixed token-price band/);
   assert.match(strategy.exitRule, /fixed \$0\.10/);
+  assert.match(strategy.exitRule, /15-second cooldown from entry/i);
+  assert.match(strategy.exitRule, /remains active immediately/i);
   assert.match(strategy.exitRule, /three minutes/);
 });
 
@@ -178,19 +181,31 @@ test('same-side re-entry waits 15 seconds after rearming and edge snapshots stay
   assert.equal(snapshot.indicator.conservativeUpProbability, 0.8);
 });
 
-test('10¢ profit move activates a 10¢ trailing stop that exits against visible bids', () => {
+test('trailing stop waits 15 seconds, then tracks post-cooldown peaks and exits against visible bids', () => {
   const f = makeFixture({ probability: 0.9, upAsk: 0.45, upBid: 0.44 });
   f.tick(30);
   const position = f.bot.accounts['5m'].positions[0];
   assert.ok(position);
   assert.ok(Math.abs(position.stopLossBid - 0.35) < 1e-9);
   assert.ok(Math.abs(position.takeProfitActivationBid - 0.55) < 1e-9);
+  assert.equal(position.trailingCooldownRemainingMs, 15_000);
+  // Simulate an open position restored from the prior release, which has no
+  // cooldown metadata and may have an old pre-cooldown peak.
+  delete position.trailingEligibleAt;
+  position.peakBid = 0.80;
   f.tick(40, { ask: 0.56, bid: 0.55 });
+  assert.equal(position.trailingActive, false);
+  assert.equal(position.peakBid, null);
+  f.tick(45, { ask: 0.51, bid: 0.50 });
+  assert.equal(position.trailingActive, false);
+  assert.equal(position.trailingCooldownRemainingMs, 0);
+  assert.equal(position.peakBid, 0.50);
+  f.tick(46, { ask: 0.56, bid: 0.55 });
   assert.equal(position.trailingActive, true);
   assert.ok(Math.abs(position.trailingStopBid - 0.45) < 1e-9);
-  f.tick(45, { ask: 0.66, bid: 0.65 });
+  f.tick(50, { ask: 0.66, bid: 0.65 });
   assert.ok(Math.abs(position.trailingStopBid - 0.55) < 1e-9);
-  f.tick(50, { ask: 0.55, bid: 0.54 });
+  f.tick(55, { ask: 0.55, bid: 0.54 });
   assert.equal(f.bot.accounts['5m'].positions.length, 0);
   assert.equal(f.bot.accounts['5m'].history.length, 1);
   assert.equal(f.bot.accounts['5m'].history[0].status, 'CLOSED_BY_STRATEGY');
@@ -215,6 +230,9 @@ test('live snapshot shows current stop and target distances for each open positi
   const snapshot = f.bot.snapshot();
   const position = snapshot.accounts['5m'].positions[0];
   assert.equal(position.bestBidForExit, 0.44);
+  assert.equal(position.trailingCooldownRemainingMs, 15_000);
+  assert.equal(position.trailingCooldownActive, true);
+  assert.equal(position.trailingActive, false);
   assert.ok(Math.abs(position.stopLossBid - 0.35) < 1e-9);
   assert.ok(Math.abs(position.takeProfitActivationBid - 0.55) < 1e-9);
   assert.ok(Math.abs(position.stopDistance - 0.09) < 1e-9);

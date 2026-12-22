@@ -198,7 +198,9 @@
       const targetText=p.trailingActive
         ?`TP trail active · ${price(p.trailingStopBid)} stop · ${trailDistance==null?'gap unavailable':`${gap(trailDistance)} above trail`}`
         :p.takeProfitActivationBid==null?'TP trail unavailable above $1.00'
-          :`TP trail starts ${price(p.takeProfitActivationBid)} · ${targetDistance==null?'gap unavailable':`${gap(targetDistance)} to trigger`}`;
+          :Number(p.trailingCooldownRemainingMs)>0
+            ?`TP trail in ${Math.ceil(Number(p.trailingCooldownRemainingMs)/1000)}s · target ${price(p.takeProfitActivationBid)} · ${targetDistance==null?'gap unavailable':`${gap(targetDistance)} to trigger`}`
+            :`TP trail starts ${price(p.takeProfitActivationBid)} · ${targetDistance==null?'gap unavailable':`${gap(targetDistance)} to trigger`}`;
       const cutoffText=Number(p.secondsToCutoff)>0
         ?`cutoff in ${Math.floor(p.secondsToCutoff/60)}:${String(p.secondsToCutoff%60).padStart(2,'0')}`
         :'cutoff reached · closing';
