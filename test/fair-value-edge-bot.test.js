@@ -92,6 +92,16 @@ test('new strategy uses fair value, variable fractional-Kelly sizing, and explic
   assert.match(strategy.exitRule, /fee-adjusted entry cost/);
 });
 
+test('restored windows and snapshots replace the previous exit-policy label', () => {
+  const f = makeFixture();
+  const schedule = f.bot.scheduleFor(f.market);
+  schedule.exitPolicy = 'trailing stop after 18% peak gain';
+
+  const snapshot = f.bot.snapshot().currentWindow;
+  assert.equal(snapshot.exitPolicy, FairValueEdgeBot.STRATEGY.exitRule);
+  assert.equal(f.bot.scheduleFor(f.market).exitPolicy, FairValueEdgeBot.STRATEGY.exitRule);
+});
+
 test('Kelly size rises with edge but never exceeds entry cap', () => {
   const smallEdge = FairValueEdgeBot.kellyStakeFraction(0.65, 0.60);
   const largerEdge = FairValueEdgeBot.kellyStakeFraction(0.75, 0.60);

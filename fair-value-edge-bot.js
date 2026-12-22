@@ -231,6 +231,7 @@ class FairValueEdgeBot extends ClobDipStrategyBot {
     schedule.edgeBySideUpdatedAt = Number.isFinite(Number(schedule.edgeBySideUpdatedAt))
       ? Number(schedule.edgeBySideUpdatedAt) : null;
     schedule.edgeIndicator = schedule.edgeIndicator || null;
+    schedule.exitPolicy = STRATEGY.exitRule;
     return schedule;
   }
 
@@ -485,7 +486,7 @@ class FairValueEdgeBot extends ClobDipStrategyBot {
       if (reason) this.closePosition(position, record, market, now, reason);
       position.lastExitEvaluationAt = now;
     }
-    schedule.exitPolicy = 'Model-value exit, 35% hard stop, or trailing stop after 25% net gain with 20% peak giveback (minimum 6¢, fee-adjusted break-even floor)';
+    schedule.exitPolicy = STRATEGY.exitRule;
   }
 
   consider(timeframe, now) {
@@ -698,7 +699,7 @@ class FairValueEdgeBot extends ClobDipStrategyBot {
         edgeBySideUpdatedAt: schedule?.edgeBySideUpdatedAt ?? null,
         edgeSnapshot,
         cooldownBySide: schedule ? this.cooldownState(schedule, now) : null,
-        exitPolicy: schedule?.exitPolicy || STRATEGY.exitRule,
+        exitPolicy: STRATEGY.exitRule,
         triggerStates: schedule?.triggerStates || currentWindow.triggerStates,
         triggerCount: schedule?.totalTriggerCount || 0,
         entryAttempts: schedule?.attempts || [],
