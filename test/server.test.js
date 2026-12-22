@@ -52,10 +52,10 @@ test('compact dashboard state includes opposite-side market buys, phase and exit
     strategy: {
       id: 'price-rung-test', name: 'Price rungs', liveTradingEnabled: false,
       sideReentryCooldownMs: 15_000,
-      trailingCooldownMs: 15_000,
       minimumEntryPrice: 0.25,
       sharesPerTrigger: 300,
-       maxOpenPositions: 1,
+       allowOverlappingPositions: true,
+       takeProfitPrice: 0.99,
        sellOnlyAtNonLoss: true,
     },
     accounts: { '5m': {
@@ -63,12 +63,11 @@ test('compact dashboard state includes opposite-side market buys, phase and exit
       equity: 5000, reservedCash: 40, availableCash: 4860, activeOrders: 1,
       positions: [{ id: 'position-1', side: 'UP', rungId: 'R1', shares: 100,
         initialShares: 100, entryPrice: 0.39, mark: { bid: 0.38 }, unrealizedPnl: -1,
-          minimumProfitableBid: 0.41, trailingExitPending: true,
-          stopLossBid: null, takeProfitActivationBid: 0.54, activeStopBid: null,
-          bestBidForExit: 0.38, stopDistance: null, takeProfitDistance: 0.16,
-       trailingEligibleAt: 2000, stopLossActive: false, stopLossCooldownRemainingMs: 1000,
-         trailingCooldownRemainingMs: 1000,
-         trailingCooldownActive: true, secondsToCutoff: 75 }],
+          minimumProfitableBid: 0.41, takeProfitOrderActive: true,
+          takeProfitPending: false, takeProfitPrice: 0.99,
+          stopLossBid: null, activeStopBid: null,
+          bestBidForExit: 0.38, stopDistance: null, takeProfitDistance: 0.61,
+          stopLossActive: false, stopLossCooldownRemainingMs: 0, secondsToCutoff: 75 }],
       history: [], equityCurve: [],
     } },
     currentWindow: {
@@ -115,24 +114,22 @@ test('compact dashboard state includes opposite-side market buys, phase and exit
   assert.equal(state.strategy.sideReentryCooldownMs, 15_000);
   assert.equal(state.strategy.minimumEntryPrice, 0.25);
   assert.equal(state.strategy.sharesPerTrigger, 300);
-  assert.equal(state.strategy.maxOpenPositions, 1);
+  assert.equal(state.strategy.allowOverlappingPositions, true);
   assert.equal(state.strategy.sellOnlyAtNonLoss, true);
+  assert.equal(state.strategy.takeProfitPrice, 0.99);
   assert.equal(state.currentWindow.windowCutoffSeconds, 180);
   assert.equal(state.currentWindow.windowCutoffReached, false);
-  assert.equal(state.strategy.trailingCooldownMs, 15_000);
   assert.equal(state.accounts['5m'].reservedCash, 40);
   assert.equal(state.accounts['5m'].positions[0].rungId, 'R1');
   assert.equal(state.accounts['5m'].positions[0].minimumProfitableBid, 0.41);
-  assert.equal(state.accounts['5m'].positions[0].trailingExitPending, true);
-  assert.equal(state.accounts['5m'].positions[0].takeProfitActivationBid, 0.54);
+  assert.equal(state.accounts['5m'].positions[0].takeProfitOrderActive, true);
+  assert.equal(state.accounts['5m'].positions[0].takeProfitPending, false);
+  assert.equal(state.accounts['5m'].positions[0].takeProfitPrice, 0.99);
   assert.equal(state.accounts['5m'].positions[0].stopLossActive, false);
-  assert.equal(state.accounts['5m'].positions[0].stopLossCooldownRemainingMs, 1000);
+  assert.equal(state.accounts['5m'].positions[0].stopLossCooldownRemainingMs, 0);
   assert.equal(state.accounts['5m'].positions[0].activeStopBid, null);
   assert.equal(state.accounts['5m'].positions[0].stopDistance, null);
-  assert.equal(state.accounts['5m'].positions[0].trailingEligibleAt, 2000);
-  assert.equal(state.accounts['5m'].positions[0].trailingCooldownRemainingMs, 1000);
-  assert.equal(state.accounts['5m'].positions[0].trailingCooldownActive, true);
-  assert.equal(state.accounts['5m'].positions[0].takeProfitDistance, 0.16);
+  assert.equal(state.accounts['5m'].positions[0].takeProfitDistance, 0.61);
   assert.equal(state.accounts['5m'].positions[0].secondsToCutoff, 75);
 });
 
@@ -424,15 +421,16 @@ test('root and paired routes serve the BTC fair-value edge paper dashboard', asy
   assert.equal(response.status, 200);
   assert.equal(html, paired);
   assert.match(html, /BTC fair-value edge bot/i);
-  assert.match(html, /300-share paper entries · one open position/i);
+  assert.match(html, /overlapping 300-share entries · \$0\.99 TP/i);
   assert.match(html, /id="upAsk"/);
   assert.match(html, /id="downAsk"/);
   assert.match(html, /Skip any side below a \$0\.25 best ask/i);
   assert.match(html, /id="tradeCount"/);
   assert.match(html, /Request exactly 300 shares per qualifying trigger/i);
-  assert.match(html, /Keep at most one open position across all windows/i);
-  assert.match(html, /Never sell below the per-share break-even floor after entry and exit fees/i);
-  assert.match(html, /At 3:00 after the window opens, stop new entries but keep monitoring/i);
+  assert.match(html, /Multiple positions can overlap/i);
+  assert.match(html, /take-profit order at \$0\.99/i);
+  assert.match(html, /only when net proceeds cover entry cost and fees/i);
+  assert.match(html, /At 3:00 after the window opens, stop new entries for that window/i);
   assert.match(html, /Binance spot is a proxy for Chainlink settlement/i);
   assert.match(html, /PAPER ONLY/i);
   assert.match(html, /color-scheme:\s*dark/i);

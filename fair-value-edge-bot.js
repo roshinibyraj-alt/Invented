@@ -12,9 +12,7 @@ const FIXED_SHARES_PER_TRIGGER = 300;
 const MAX_ENTRY_EQUITY_FRACTION = 0.02;
 const MAX_WINDOW_EQUITY_FRACTION = 0.05;
 const MIN_ENTRY_PRICE = 0.25;
-const EXIT_MOVE = 0.15;
-const MAX_OPEN_POSITIONS = 1;
-const TRAILING_COOLDOWN_MS = 15_000;
+const TAKE_PROFIT_PRICE = 0.99;
 const WINDOW_CUTOFF_SECONDS = 180;
 const PREVIOUS_STRATEGY_ID = ClobDipStrategyBot.STRATEGY.id;
 const PREVIOUS_STRATEGY_IDS = Object.freeze([
@@ -28,7 +26,7 @@ const STRATEGY = Object.freeze({
   name: 'BTC 5m · adaptive fair-value edge',
   mode: 'PAPER',
   liveTradingEnabled: false,
-  version: 8,
+  version: 9,
   timeframes: Object.freeze(['5m']),
   windowDurationMs: 5 * 60_000,
   startingCapital: STARTING_CAPITAL,
@@ -36,20 +34,18 @@ const STRATEGY = Object.freeze({
   rearmNetEdge: REARM_NET_EDGE,
   sideReentryCooldownMs: SIDE_REENTRY_COOLDOWN_MS,
   sharesPerTrigger: FIXED_SHARES_PER_TRIGGER,
-  maxOpenPositions: MAX_OPEN_POSITIONS,
+  allowOverlappingPositions: true,
   sellOnlyAtNonLoss: true,
   maxStakePerEntryPct: MAX_ENTRY_EQUITY_FRACTION,
   maxStakePerWindowPct: MAX_WINDOW_EQUITY_FRACTION,
   minimumEntryPrice: MIN_ENTRY_PRICE,
-  takeProfitActivationMove: EXIT_MOVE,
-  trailingDistance: EXIT_MOVE,
-  trailingCooldownMs: TRAILING_COOLDOWN_MS,
+  takeProfitPrice: TAKE_PROFIT_PRICE,
   windowCutoffSeconds: WINDOW_CUTOFF_SECONDS,
-  entryRule: 'Recalculate both sides on each fresh Binance BTC tick and Polymarket CLOB update. Never enter below a $0.25 best ask. Enter only when the conservative settlement estimate exceeds the executable ask plus taker fee by at least 5¢ per share. Keep at most one open position across all windows; do not open another until the current position is profitably closed or settled. Rearm a side after its edge falls below 2.5¢, then wait at least 15 seconds before another entry on that side.',
+  entryRule: 'Recalculate UP and DOWN independently on each fresh Binance BTC tick and Polymarket CLOB update. Never enter below a $0.25 best ask. Enter only when the conservative settlement estimate exceeds the executable ask plus taker fee by at least 5¢ per share. Allow multiple overlapping positions; each side rearms after its edge falls below 2.5¢ and can trigger again after the 15-second same-side cooldown.',
   sizing: 'Request a flat 300 shares for every qualifying trigger. Keep the existing maximum spend of 2% of settled equity per entry and 5% cumulative spend per five-minute window; skip rather than reduce size if 300 shares cannot fit the caps, available cash, fees, or visible edge-qualified ask depth. No Kelly sizing, compounding, or loss-chasing.',
   execution: 'Paper-only taker simulation against fresh visible asks and current Polymarket fees. Use only ask levels that individually retain at least the minimum net edge. There is no wallet signing or live order submission.',
-  exitRule: 'Never sell below the per-share break-even price after entry and exit fees. The profit trail activates after a 15-second cooldown and a $0.15 rise from entry, then follows $0.15 below the post-cooldown peak; if triggered below break-even, wait until a profitable sale is available. Model-value exits also require net proceeds at or above break-even. At three minutes after window open, stop new entries but hold any unsold position for a profitable exit or official settlement. A resolved position can still lose at settlement.',
-  warning: 'This is an uncalibrated paper model, not a profitability claim. No-loss selling does not prevent losses at official settlement, and a position awaiting settlement blocks all new entries. Binance is a spot proxy rather than Chainlink settlement data.',
+  exitRule: 'Place a paper take-profit order at $0.99 for every position and simulate fills only from visible bids at $0.99 or higher. Never sell below the per-share break-even price after entry and exit fees. Retry any unfilled quantity while the position remains open; at three minutes after window open, stop new entries and hold unsold positions for a profitable take-profit fill or official settlement. A resolved position can still lose at settlement.',
+  warning: 'This is an uncalibrated paper model, not a profitability claim. Overlapping entries can accumulate exposure up to the existing per-entry and per-window limits; settlement can still produce losses. Binance is a spot proxy rather than Chainlink settlement data.',
 });
 
 function feeSchedule(market) {
@@ -146,7 +142,9 @@ function minimumProfitableBid(position, market) {
   return tickPrice <= 1 + EPS ? Number(Math.min(1, tickPrice).toFixed(2)) : null;
 }
 
-function buildSellPlan(book, market, quantity, minimumNetPerShare = -Infinity) {
+function buildSellPlan(
+  book, market, quantity, minimumNetPerShare = -Infinity, minimumPrice = -Infinity,
+) {
   const fees = feeSchedule(market);
   if (!book || !fees || !(quantity > EPS)) return null;
   let remaining = quantity;
@@ -159,6 +157,7 @@ function buildSellPlan(book, market, quantity, minimumNetPerShare = -Infinity) {
     const price = Number(level.price);
     const depth = Number(level.size);
     if (!(price > 0 && price < 1) || !(depth > 0)) continue;
+    if (price + EPS < minimumPrice) continue;
     const shares = Math.min(remaining, depth);
     if (shares <= EPS) continue;
     const fee = Number((shares * unitFee(price, fees)).toFixed(5));
@@ -280,24 +279,6 @@ class FairValueEdgeBot extends ClobDipStrategyBot {
     const side = signal.side;
     const account = this.accounts['5m'];
     const state = schedule.triggerStates[side];
-    if (account.positions.length >= MAX_OPEN_POSITIONS) {
-      const held = account.positions[0];
-      const reason = `Holding the existing ${held.side} position; this signal is skipped until it is profitably closed or settled.`;
-      state.armed = false;
-      state.lastTriggerId = triggerId;
-      this.dirty = true;
-      this.recordTriggerAttempt(schedule, {
-        triggerId, status: 'ONE_POSITION_LIMIT', at: now, side,
-        heldPositionId: held.id, heldSide: held.side,
-        requestedShares: FIXED_SHARES_PER_TRIGGER, reason,
-      });
-      this.recordDecision(record, 'ONE_POSITION_LIMIT', reason, {
-        side, heldPositionId: held.id, heldSide: held.side,
-        openPositions: account.positions.length, maxOpenPositions: MAX_OPEN_POSITIONS,
-        triggerId, indicator: signal, evaluationAt: now,
-      });
-      return false;
-    }
     if (!this.freshQuote(record, market, side, now)) return false;
     const quoteNow = record.quotes[side];
     const ask = Number(quoteNow.bestAsk);
@@ -389,13 +370,10 @@ class FairValueEdgeBot extends ClobDipStrategyBot {
       stakePercent: equity > 0 ? plan.totalCost / equity : null,
       entryReason: `${side}: estimated settlement probability ${(edge.probability * 100).toFixed(1)}% exceeds average fee-inclusive entry cost ${(plan.averageNetCostPerShare * 100).toFixed(1)}% by ${(edge.netEdge * 100).toFixed(1)} points.`,
       peakBid: null,
-      trailingActive: false,
-      trailingEligibleAt: now + TRAILING_COOLDOWN_MS,
-      trailingCooldownRemainingMs: TRAILING_COOLDOWN_MS,
       stopLossBid: null,
-      takeProfitActivationBid: plan.entryPrice + EXIT_MOVE <= 1
-        ? plan.entryPrice + EXIT_MOVE : null,
-      trailingStopBid: null,
+      takeProfitPrice: TAKE_PROFIT_PRICE,
+      takeProfitOrderActive: true,
+      takeProfitPending: false,
       lastExitEvaluationAt: null,
       slotSecond: Math.floor((now - Number(market.start)) / 1000),
     };
@@ -471,7 +449,9 @@ class FairValueEdgeBot extends ClobDipStrategyBot {
     const account = this.accounts['5m'];
     const sellBook = this.exitBook(record, market, position.side);
     const minNetPerShare = minimumNetProceedsPerShare(position);
-    const plan = buildSellPlan(sellBook, market, position.shares, minNetPerShare);
+    const plan = buildSellPlan(
+      sellBook, market, position.shares, minNetPerShare, TAKE_PROFIT_PRICE,
+    );
     if (!plan) return false;
 
     let sold = plan.sold;
@@ -493,6 +473,7 @@ class FairValueEdgeBot extends ClobDipStrategyBot {
     if (position.shares <= EPS) {
       position.closedAt = now;
       position.status = 'CLOSED_BY_STRATEGY';
+      position.takeProfitOrderActive = false;
       position.pnl = Number((position.proceeds - position.cost - position.entryFees).toFixed(5));
       position.payout = position.proceeds;
       position.exitPrice = (position.proceeds + position.exitFees) / position.initialShares;
@@ -507,7 +488,7 @@ class FairValueEdgeBot extends ClobDipStrategyBot {
     return true;
   }
 
-  managePositions(record, market, schedule, indicator, now) {
+  managePositions(record, market, schedule, _indicator, now) {
     const account = this.accounts['5m'];
     const fees = feeSchedule(market);
     if (!fees) return;
@@ -518,48 +499,19 @@ class FairValueEdgeBot extends ClobDipStrategyBot {
       const quoteNow = record.quotes[position.side];
       const bid = Number(quoteNow.bestBid);
       if (!Number.isFinite(bid)) continue;
-      let trailingEligibleAt = Number(position.trailingEligibleAt);
-      if (!Number.isFinite(trailingEligibleAt)) {
-        const openedAt = Number(position.filledAt ?? position.openedAt ?? now);
-        trailingEligibleAt = openedAt + TRAILING_COOLDOWN_MS;
-        position.trailingEligibleAt = trailingEligibleAt;
-        // Older open positions may have accumulated a peak before the cooldown
-        // existed. Start their trail from a fresh post-cooldown observation.
-        position.peakBid = null;
-      }
-      position.trailingCooldownRemainingMs = Math.max(0, Math.ceil(trailingEligibleAt - now));
-      if (now >= trailingEligibleAt) {
-        position.peakBid = Math.max(Number(position.peakBid) || 0, bid);
-      }
       const netBid = bid - unitFee(bid, fees);
-      const estimated = Number(position.side === 'UP'
-        ? indicator?.conservativeUpProbability
-        : indicator?.conservativeDownProbability);
       position.stopLossBid = null;
       position.stopLossActive = false;
       position.stopLossCooldownRemainingMs = 0;
-      position.takeProfitActivationBid = Number(position.entryPrice) + EXIT_MOVE <= 1
-        ? Number(position.entryPrice) + EXIT_MOVE : null;
-      position.trailingActive = now >= trailingEligibleAt
-        && position.takeProfitActivationBid != null
-        && position.peakBid >= position.takeProfitActivationBid;
-      position.trailingStopBid = position.trailingActive
-        ? Math.max(0, Number(position.peakBid) - EXIT_MOVE)
-        : null;
       const minimumNetPerShare = minimumNetProceedsPerShare(position);
-      const minimumBid = minimumProfitableBid(position, market);
-      position.minimumProfitableBid = minimumBid;
-      if (position.trailingActive && bid <= position.trailingStopBid) {
-        position.trailingExitPending = true;
+      position.minimumProfitableBid = minimumProfitableBid(position, market);
+      position.takeProfitPrice = TAKE_PROFIT_PRICE;
+      position.takeProfitOrderActive = true;
+      if (bid + EPS >= TAKE_PROFIT_PRICE) position.takeProfitPending = true;
+      if (position.takeProfitPending && bid + EPS >= TAKE_PROFIT_PRICE
+        && netBid + EPS >= minimumNetPerShare) {
+        this.closePosition(position, record, market, now, '$0.99 take-profit');
       }
-      const canSellWithoutLoss = netBid + EPS >= minimumNetPerShare;
-      let reason = null;
-      if (position.trailingExitPending && canSellWithoutLoss) {
-        reason = 'profitable trailing exit';
-      } else if (canSellWithoutLoss && Number.isFinite(estimated) && netBid >= estimated - 0.01) {
-        reason = 'profitable model-value exit';
-      }
-      if (reason) this.closePosition(position, record, market, now, reason);
       position.lastExitEvaluationAt = now;
     }
     schedule.exitPolicy = STRATEGY.exitRule;
@@ -584,16 +536,15 @@ class FairValueEdgeBot extends ClobDipStrategyBot {
     this.managePositions(record, market, schedule, indicator, now);
     const secondsElapsed = Math.max(0, (now - Number(market.start)) / 1000);
     if (secondsElapsed >= WINDOW_CUTOFF_SECONDS) {
-      const remaining = this.accounts['5m'].positions;
-      const reason = remaining.length
-        ? `Three-minute entry cutoff reached; holding the open position until a profitable exit or official settlement.`
-        : 'Three-minute entry cutoff reached; no new positions will open this window.';
+      const remaining = this.accounts['5m'].positions.filter(
+        position => Number(position.windowStart) === Number(market.start),
+      );
+      const reason = `Three-minute entry cutoff reached; no new entries this window. The $0.99 take-profit remains active for ${remaining.length} open position${remaining.length === 1 ? '' : 's'}.`;
       this.recordDecision(record, 'WINDOW_CUTOFF', reason, {
         indicator,
         secondsElapsed,
         cutoffSeconds: WINDOW_CUTOFF_SECONDS,
         openPositions: remaining.length,
-        maxOpenPositions: MAX_OPEN_POSITIONS,
         evaluationAt: now,
       });
       return;
@@ -632,10 +583,7 @@ class FairValueEdgeBot extends ClobDipStrategyBot {
       const priceFloor = priceBlocked.sort((a, b) => b.edge.netEdge - a.edge.netEdge)[0];
       const cooldown = cooldownBlocked.sort((a, b) => b.edge.netEdge - a.edge.netEdge)[0];
       const waitingForRearm = rearmBlocked.sort((a, b) => b.edge.netEdge - a.edge.netEdge)[0];
-      const heldPosition = this.accounts['5m'].positions[0];
-      const reason = heldPosition
-        ? `Holding the existing ${heldPosition.side} position; no new position until it is profitably closed or settled.`
-        : priceFloor
+      const reason = priceFloor
         ? `${priceFloor.side} best ask is below the $${MIN_ENTRY_PRICE.toFixed(2)} minimum entry price.`
         : cooldown
         ? `${cooldown.side} same-side cooldown; eligible in ${(cooldown.remainingMs / 1000).toFixed(1)}s.`
@@ -665,7 +613,7 @@ class FairValueEdgeBot extends ClobDipStrategyBot {
         netEdge: candidate.edge.netEdge,
         reason: `${candidate.side} estimated net edge ${(candidate.edge.netEdge * 100).toFixed(1)}¢ after fees.`,
       };
-      if (this.attemptEntry(record, market, schedule, signal, now, null, triggerId)) break;
+      this.attemptEntry(record, market, schedule, signal, now, null, triggerId);
     }
   }
 
@@ -825,43 +773,22 @@ class FairValueEdgeBot extends ClobDipStrategyBot {
               ? record.quotes[position.side] : null;
             const bestBid = quoteNow?.bestBid != null && Number.isFinite(Number(quoteNow.bestBid))
               ? Number(quoteNow.bestBid) : null;
-            const takeProfitActivationBid = Number(position.entryPrice) + EXIT_MOVE <= 1
-              ? Number(position.entryPrice) + EXIT_MOVE : null;
-            const storedEligibleAt = Number(position.trailingEligibleAt);
-            const trailingEligibleAt = Number.isFinite(storedEligibleAt)
-              ? storedEligibleAt
-              : Number(position.filledAt ?? position.openedAt ?? now) + TRAILING_COOLDOWN_MS;
-            const trailingCooldownRemainingMs = Math.max(0, Math.ceil(trailingEligibleAt - now));
-            const peakBid = Number.isFinite(storedEligibleAt)
-              ? Number(position.peakBid)
-              : (trailingCooldownRemainingMs === 0 ? bestBid : null);
-            const trailingActive = now >= trailingEligibleAt
-              && takeProfitActivationBid != null
-              && peakBid != null
-              && peakBid >= takeProfitActivationBid;
-            const trailingStopBid = trailingActive
-              ? Math.max(0, peakBid - EXIT_MOVE) : null;
             const minimumProfitablePrice = minimumProfitableBid(position, marketNow);
             return {
               ...position,
               bestBidForExit: bestBid,
-              trailingEligibleAt,
-              trailingCooldownRemainingMs,
-              trailingCooldownActive: trailingCooldownRemainingMs > 0,
               stopLossActive: false,
               stopLossCooldownRemainingMs: 0,
               stopLossBid: null,
               minimumProfitableBid: minimumProfitablePrice,
-              takeProfitActivationBid,
-              trailingActive,
-              trailingExitPending: Boolean(position.trailingExitPending),
-              trailingStopBid,
+              takeProfitPrice: TAKE_PROFIT_PRICE,
+              takeProfitOrderActive: position.takeProfitOrderActive !== false,
+              takeProfitPending: Boolean(position.takeProfitPending)
+                || bestBid != null && bestBid + EPS >= TAKE_PROFIT_PRICE,
               activeStopBid: null,
               stopDistance: null,
-              takeProfitDistance: bestBid == null || takeProfitActivationBid == null
-                ? null : Number((takeProfitActivationBid - bestBid).toFixed(5)),
-              trailingDistance: bestBid == null || trailingStopBid == null
-                ? null : Number((bestBid - trailingStopBid).toFixed(5)),
+              takeProfitDistance: bestBid == null
+                ? null : Number(Math.max(0, TAKE_PROFIT_PRICE - bestBid).toFixed(5)),
               secondsToCutoff: Math.max(0, Math.ceil(
                 (Number(position.windowStart) + WINDOW_CUTOFF_SECONDS * 1000 - now) / 1000,
               )),
@@ -884,11 +811,9 @@ FairValueEdgeBot.minimumNetProceedsPerShare = minimumNetProceedsPerShare;
 FairValueEdgeBot.minimumProfitableBid = minimumProfitableBid;
 FairValueEdgeBot.MINIMUM_SIDE_PROBABILITY = MINIMUM_SIDE_PROBABILITY;
 FairValueEdgeBot.SIDE_REENTRY_COOLDOWN_MS = SIDE_REENTRY_COOLDOWN_MS;
-FairValueEdgeBot.EXIT_MOVE = EXIT_MOVE;
 FairValueEdgeBot.MIN_ENTRY_PRICE = MIN_ENTRY_PRICE;
 FairValueEdgeBot.FIXED_SHARES_PER_TRIGGER = FIXED_SHARES_PER_TRIGGER;
-FairValueEdgeBot.TRAILING_COOLDOWN_MS = TRAILING_COOLDOWN_MS;
+FairValueEdgeBot.TAKE_PROFIT_PRICE = TAKE_PROFIT_PRICE;
 FairValueEdgeBot.WINDOW_CUTOFF_SECONDS = WINDOW_CUTOFF_SECONDS;
-FairValueEdgeBot.MAX_OPEN_POSITIONS = MAX_OPEN_POSITIONS;
 
 module.exports = FairValueEdgeBot;

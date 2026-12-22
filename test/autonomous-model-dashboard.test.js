@@ -38,7 +38,7 @@ function render(state) {
   return new Promise(resolve => setImmediate(() => resolve(elements)));
 }
 
-test('mobile dashboard renders fair-value edges, adaptive sizing, exits and paper positions', async () => {
+test('mobile dashboard renders fair-value edges, fixed sizing, exits and paper positions', async () => {
   const elements = await render({
     status: 'RUNNING',
     mode: 'PAPER',
@@ -54,10 +54,9 @@ test('mobile dashboard renders fair-value edges, adaptive sizing, exits and pape
         side: 'UP', shares: 10, initialShares: 10, entryPrice: 0.4, cost: 4,
         entryFees: 0, openedAt: 1000, slotSecond: 20, riskBudget: 50, unrealizedPnl: 1,
         bestBidForExit: 0.44, minimumProfitableBid: 0.40,
-        takeProfitActivationBid: 0.50, trailingActive: false,
-        trailingExitPending: false,
-        trailingCooldownRemainingMs: 10_000,
-        stopDistance: null, takeProfitDistance: 0.06, secondsToCutoff: 120,
+        takeProfitPrice: 0.99, takeProfitOrderActive: true,
+        takeProfitPending: false,
+        stopDistance: null, takeProfitDistance: 0.55, secondsToCutoff: 120,
         triggerId: '100-UP-1', triggerThreshold: 0.3, totalCost: 4,
         projectedSecondsToBeat: 9.6, beatBufferUsd: 10, adjustedBeatPrice: 100060,
         conservativeWinProbability: 0.72, expectedEdge: 0.11,
@@ -152,11 +151,11 @@ test('mobile dashboard renders fair-value edges, adaptive sizing, exits and pape
   assert.equal(elements.get('openCount').textContent, '1');
   assert.match(elements.get('positions').innerHTML, /UP · 10\.00 remaining \/ 10\.00 shares · entry \$0\.400/);
   assert.match(elements.get('positions').innerHTML, /bid \$0\.440 · profit-only sale floor \$0\.400/);
-  assert.match(elements.get('positions').innerHTML, /TP trail in 10s · target \$0\.500 · 6\.0¢ to trigger/);
+  assert.match(elements.get('positions').innerHTML, /TP limit \$0\.990 · 55\.0¢ to target/);
   assert.match(elements.get('positions').innerHTML, /entry cutoff in 2:00/);
   assert.match(elements.get('positions').innerHTML, /no loss sales/);
   assert.match(elements.get('positions').innerHTML, /model edge 11\.0¢/i);
-  assert.match(elements.get('positions').innerHTML, /\$1\.00/);
+  assert.match(elements.get('positions').innerHTML, /\$0\.990/);
   assert.match(elements.get('history').innerHTML, /DOWN · WIN/);
 });
 
@@ -213,20 +212,20 @@ test('dashboard state refresh matches the quote cadence without overlapping requ
 
 test('dashboard explains fair-value entries, bounded sizing, exits, and data limitations', () => {
   assert.match(html, /name="viewport"/);
-  assert.match(html, /300-share paper entries · one open position/i);
+  assert.match(html, /overlapping 300-share entries · \$0\.99 TP/i);
   assert.match(html, /BTC 5s movement/i);
-  assert.match(html, /estimated advantage is at least 5¢ per share/i);
+  assert.match(html, /exceeds each executable ask plus its taker fee by at least 5¢ per share/i);
   assert.match(html, /Request exactly 300 shares per qualifying trigger/i);
   assert.match(html, /2% per-entry and 5% per-window exposure caps/i);
   assert.match(html, /skip instead of reducing size/i);
   assert.match(html, /No Kelly sizing or compounding/i);
-  assert.match(html, /Keep at most one open position across all windows/i);
+  assert.match(html, /Multiple positions can overlap/i);
   assert.match(html, /Skip any side below a \$0\.25 best ask/i);
-  assert.match(html, /Never sell below the per-share break-even floor after entry and exit fees/i);
-  assert.match(html, /15-second cooldown and 15¢ rise activate the trailing exit/i);
-  assert.match(html, /At 3:00 after the window opens, stop new entries but keep monitoring/i);
+  assert.match(html, /only when net proceeds cover entry cost and fees/i);
+  assert.match(html, /take-profit order at \$0\.99/i);
+  assert.match(html, /At 3:00 after the window opens, stop new entries for that window/i);
   assert.match(html, /Entry cutoff/);
-  assert.match(html, /Settlement can still produce a loss/i);
+  assert.match(html, /settlement and may lose/i);
   assert.doesNotMatch(html, /Shadow test · signals 2 and 3/);
   assert.match(html, /id="nextShares"/);
   assert.match(html, /Binance spot is a proxy for Chainlink settlement/i);
