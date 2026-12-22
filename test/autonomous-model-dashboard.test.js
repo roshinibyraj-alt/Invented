@@ -38,11 +38,11 @@ function render(state) {
   return new Promise(resolve => setImmediate(() => resolve(elements)));
 }
 
-test('mobile dashboard renders momentum projections, trigger state, buys and paper positions', async () => {
+test('mobile dashboard renders fair-value edges, adaptive sizing, exits and paper positions', async () => {
   const elements = await render({
     status: 'RUNNING',
     mode: 'PAPER',
-    strategy: { name: 'BTC 5m momentum-to-beat fresh-trigger' },
+    strategy: { name: 'BTC 5m · adaptive fair-value edge' },
     accounts: { '5m': {
       settledBalance: 5010,
       realizedPnl: 10,
@@ -51,11 +51,11 @@ test('mobile dashboard renders momentum projections, trigger state, buys and pap
       totalClosed: 3,
       equity: 5008,
       positions: [{
-        side: 'UP', initialShares: 10, entryPrice: 0.4, cost: 4,
+        side: 'UP', shares: 10, initialShares: 10, entryPrice: 0.4, cost: 4,
         entryFees: 0, openedAt: 1000, slotSecond: 20, riskBudget: 50, unrealizedPnl: 1,
         triggerId: '100-UP-1', triggerThreshold: 0.3, totalCost: 4,
         projectedSecondsToBeat: 9.6, beatBufferUsd: 10, adjustedBeatPrice: 100060,
-        conservativeWinProbability: 0.72,
+        conservativeWinProbability: 0.72, expectedEdge: 0.11,
       }],
       history: [{
         side: 'DOWN', winner: 'DOWN', pnl: 10, initialShares: 10,
@@ -63,7 +63,7 @@ test('mobile dashboard renders momentum projections, trigger state, buys and pap
       }],
       equityCurve: [{ at: 1, equity: 5000 }, { at: 2, equity: 5008 }],
     } },
-    model: { status: 'WARMUP', type: 'Unvalidated BTC tick-momentum projection against Polymarket price-to-beat' },
+    model: { status: 'WARMUP', type: 'Conservative settlement probability versus fee-adjusted executable price' },
     feed: {
       source: 'Polymarket CLOB books + Binance BTCUSDT',
       btcPriceFeed: 'BINANCE_SPOT_PROXY',
@@ -104,6 +104,9 @@ test('mobile dashboard renders momentum projections, trigger state, buys and pap
         UP: { armed: false, triggerCount: 2 },
         DOWN: { armed: true, triggerCount: 1 },
       },
+      edgeBySide: { UP: 0.22, DOWN: -0.21 },
+      windowSpentUsd: 50,
+      windowBudgetUsd: 250,
       indicator: {
         status: 'WARMUP',
         reason: 'Legacy diagnostics warming up.',
@@ -130,22 +133,20 @@ test('mobile dashboard renders momentum projections, trigger state, buys and pap
   });
   assert.equal(elements.get('status').textContent, 'RUNNING');
   assert.equal(elements.get('balance').textContent, '$5,010.00');
-  assert.equal(elements.get('nextShares').textContent, '$100.00 including fees');
-  assert.equal(elements.get('indicatorScore').textContent, '+$5.20/s');
-  assert.equal(elements.get('indicatorSummary').textContent, 'BTC 5s velocity +$5.20/s · 15s buffer ±$10.00 · UP 72.0% / DOWN 28.0% conservative win estimate · -$50.00 from beat');
-  assert.equal(elements.get('modelProbability').textContent, 'UP 72.0% · needs 55%');
-   assert.equal(elements.get('netEdge').textContent, '≥ $0.050 · ≤ $0.500');
-  assert.equal(elements.get('triggerPolicy').textContent, 'UP 2/10 · DOWN 1/10 · 3/20 total · 5s minimum gap');
-  assert.equal(elements.get('btcSpot').textContent, '$100,000 / $100,050');
+  assert.equal(elements.get('nextShares').textContent, '10% Kelly · ≤2% entry');
+  assert.equal(elements.get('indicatorScore').textContent, '+22.0¢');
+  assert.match(elements.get('indicatorSummary').textContent, /UP 72\.0% \/ DOWN 28\.0% conservative probability/);
+  assert.equal(elements.get('modelProbability').textContent, 'UP 72.0% · DOWN 28.0%');
+  assert.equal(elements.get('netEdge').textContent, 'UP 22.0¢ · DOWN -21.0¢ · needs 5¢');
+  assert.equal(elements.get('btcSpot').textContent, '$50.00 / $250.00');
   assert.equal(elements.get('upAsk').textContent, '$0.500');
   assert.match(elements.get('upQuoteMeta').textContent, /CLOB WS CONNECTED · quote/);
-  assert.match(elements.get('upSignal').textContent, /Setup consumed · waiting to rearm/);
+  assert.match(elements.get('upSignal').textContent, /22\.0¢ net edge · waiting for edge to reset/);
   assert.equal(elements.get('upCount').textContent, '2 buys this window');
-  assert.match(elements.get('downSignal').textContent, /No projected beat crossing yet/);
+  assert.match(elements.get('downSignal').textContent, /-21\.0¢ net edge/);
   assert.equal(elements.get('openCount').textContent, '1');
-  assert.match(elements.get('positions').innerHTML, /UP · 10\.00 shares · entry \$0\.400/);
-  assert.match(elements.get('positions').innerHTML, /trigger 100-UP-1/);
-  assert.match(elements.get('positions').innerHTML, /buffer ±\$10\.00 · ETA 9\.6s/);
+  assert.match(elements.get('positions').innerHTML, /UP · 10\.00 remaining \/ 10\.00 shares · entry \$0\.400/);
+  assert.match(elements.get('positions').innerHTML, /model edge 11\.0¢/);
   assert.match(elements.get('positions').innerHTML, /\$1\.00/);
   assert.match(elements.get('history').innerHTML, /DOWN · WIN/);
 });
@@ -201,22 +202,19 @@ test('dashboard state refresh matches the quote cadence without overlapping requ
   assert.equal(requests.filter(url => url.includes('/api/dashboard-state')).length, 1);
 });
 
-test('dashboard explains momentum crossings, the uniform ask gate, fresh triggers, and paper execution', () => {
+test('dashboard explains fair-value entries, bounded sizing, exits, and data limitations', () => {
   assert.match(html, /name="viewport"/);
-  assert.match(html, /momentum projection against Polymarket’s price-to-beat/i);
-  assert.match(html, /five-second BTCUSDT velocity/i);
-  assert.match(html, /trailing 15-second movement buffer/i);
-  assert.match(html, /55% conservative model estimate/i);
-  assert.match(html, /from the moment the window opens/i);
-  assert.match(html, /best ask must be at least \$0\.05/i);
-  assert.match(html, /at or below \$0\.50/i);
-  assert.match(html, /one per fresh setup/i);
-  assert.match(html, /up to \$100 total, including market fees/i);
-  assert.match(html, /up to \$0\.99 per share/i);
+  assert.match(html, /fee-adjusted value entries with bounded sizing and exits/i);
+  assert.match(html, /BTC 5s movement/i);
+  assert.match(html, /estimated advantage is at least 5¢ per share/i);
+  assert.match(html, /capped at 2% of settled equity per entry and 5% cumulative spend per window/i);
+  assert.match(html, /A losing trade never increases the next stake/i);
+  assert.match(html, /35% of entry value/i);
+  assert.match(html, /trailing stop activates after an 18% gain/i);
   assert.doesNotMatch(html, /Shadow test · signals 2 and 3/);
   assert.match(html, /id="nextShares"/);
-  assert.match(html, /Binance proxy · not Chainlink/i);
-  assert.match(html, /not an empirically calibrated/i);
+  assert.match(html, /Binance spot is a proxy for Chainlink settlement/i);
+  assert.match(html, /uncalibrated paper model/i);
   assert.match(html, /PAPER ONLY/i);
   assert.ok(html.indexOf('id="positions"') < html.indexOf('id="chart"'));
   assert.ok(html.indexOf('id="history"') < html.indexOf('id="chart"'));

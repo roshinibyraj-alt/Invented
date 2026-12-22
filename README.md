@@ -1,17 +1,16 @@
-# BTC 5-minute momentum-to-beat paper bot
+# BTC 5-minute fair-value edge paper bot
 
-The service paper-trades Polymarket BTC five-minute UP/DOWN markets. It compares recent Binance BTCUSDT tick momentum with Polymarket’s official price-to-beat opening reference, then uses fresh Polymarket CLOB books for paper execution prices and depth. Binance is a movement proxy, not Chainlink settlement data. The service never connects to a wallet, signs, or submits live orders.
+The service paper-trades Polymarket BTC five-minute UP/DOWN markets. It estimates settlement probability from recent Binance BTCUSDT movement relative to Polymarket’s official price-to-beat reference, then compares that estimate with fresh CLOB asks, bids, depth, and market fees. Binance is a movement proxy, not Chainlink settlement data. The service never connects to a wallet, signs, or submits live orders.
 
 ## Active strategy
 
-- From the moment each five-minute window opens, calculate BTCUSDT velocity from the latest five seconds only. On each fresh tick, calculate a dynamic symmetric buffer from the mean absolute one-second BTCUSDT movement sampled over the trailing 15 seconds. Estimate settlement probability using that velocity, a bounded five-second momentum extension, remaining time, one-minute realized volatility, and the dynamic buffer. A projected side must reach a conservative estimated win probability of at least 55% before it can enter.
-- From 0:00 elapsed until the window closes, either projected side may trigger when its fresh best ask is at least $0.05 and at or below $0.50. The $0.50 value is an activation threshold; the taker sweep may pay up to $0.99.
-- Fire once on each newly qualifying setup, independently by side, with at least five seconds between fires. A side rearms only after its full setup becomes false. Each side has a 10-fire limit, for up to 20 total fires per window.
-- Each trigger spends up to $100 total including the market’s fees, using visible ask depth and a maximum sweep ask of $0.99. The eligible ask band controls activation; it does not cap later levels in the sweep. If visible depth is limited, the paper fill is partial.
-- Positions remain open through official market resolution. There is no early take-profit or stop-loss.
-- The requested paper-ledger reset archives the previous ledger and starts at $20,000. Future rule-version updates preserve paper history and open positions; reset only when explicitly requested.
+- Recalculate UP and DOWN independently on every fresh Binance tick and CLOB update. Enter only when the conservative settlement estimate exceeds the executable ask plus taker fee by at least $0.05 per share. There is no fixed ask-price band or fixed trade-count limit.
+- Size each buy using 10% Kelly from the estimated probability and all-in cost. Cap a single entry at 2% of settled equity and cumulative spend per five-minute window at 5%. Sizing compounds with settled equity, but never increases to recover a loss.
+- Rearm each side after its estimated edge drops below $0.025. A later return to at least $0.05 can trigger another entry, subject to the exposure limits and visible depth.
+- Sell into visible bids if the estimated advantage disappears, the position loses 35% of entry value, or a trailing stop activates after an 18% gain and gives back 12% from its peak (at least $0.04). Remaining shares settle normally.
+- The requested deployment archives the full previous ledger and starts a clean $20,000 paper account. The active dashboard and ledger begin with no previous trades or open positions; the archive keeps the previous record.
 
-The mobile dashboard shows five-second BTC momentum, the adaptive 15-second movement buffer, adjusted UP/DOWN beat levels, conservative estimated win probabilities, the 55% entry floor, active ask thresholds, each side’s CLOB best ask, trigger counts, open-position floating P&L, recent settled trades, and paper equity. The Gaussian estimate is not empirically calibrated or guaranteed; Binance spot is not Chainlink settlement data.
+The mobile dashboard shows current UP/DOWN probabilities and net edges, the window exposure budget, adaptive sizing limits, open-position risk, exits, recent closed trades, and paper equity. The probability estimate is not empirically calibrated or guaranteed; Binance spot is not Chainlink settlement data.
 
 ## Run
 
@@ -24,7 +23,7 @@ npm start
 
 Set `PAPER_LEDGER_PATH` to persistent storage (Railway volume mounted at `/data`). `PORT` defaults to 3000. Setting `LIVE_TRADING=true` refuses startup. Dashboard `/`; state `/api/state`; health `/api/healthz`.
 
-The app uses Polymarket market discovery and public CLOB books. It does not require a BTC feed or Chainlink/Binance credentials. Market fees and visible ask depth are used for paper fills.
+The app uses Polymarket market discovery, public CLOB books, and public Binance BTCUSDT data. Market fees and visible ask depth are used for simulated fills.
 
 ## Protected full-history export
 

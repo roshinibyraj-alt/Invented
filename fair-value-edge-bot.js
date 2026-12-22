@@ -1,0 +1,641 @@
+'use strict';
+
+const ClobDipStrategyBot = require('./clob-dip-strategy-bot');
+const { MINIMUM_SIDE_PROBABILITY } = require('./clob-btc-directional-indicator');
+
+const STARTING_CAPITAL = 20_000;
+const RESET_REQUEST_ID = 'invented-btc5m-fair-value-edge-reset-20261222-v1';
+const MIN_NET_EDGE = 0.05;
+const REARM_NET_EDGE = 0.025;
+const KELLY_FRACTION = 0.10;
+const MAX_ENTRY_EQUITY_FRACTION = 0.02;
+const MAX_WINDOW_EQUITY_FRACTION = 0.05;
+const MIN_SECONDS_REMAINING = 20;
+const TRAIL_ACTIVATION_RETURN = 0.18;
+const TRAIL_GIVEBACK_FRACTION = 0.12;
+const TRAIL_MIN_GIVEBACK = 0.04;
+const HARD_STOP_RETURN = -0.35;
+const PREVIOUS_STRATEGY_ID = ClobDipStrategyBot.STRATEGY.id;
+const PREVIOUS_STRATEGY_IDS = Object.freeze([
+  PREVIOUS_STRATEGY_ID,
+  ...ClobDipStrategyBot.PREVIOUS_STRATEGY_IDS,
+]);
+const EPS = 1e-7;
+const SIDES = ['UP', 'DOWN'];
+const STRATEGY = Object.freeze({
+  id: 'invented-btc5m-fair-value-edge-v2',
+  name: 'BTC 5m · adaptive fair-value edge',
+  mode: 'PAPER',
+  liveTradingEnabled: false,
+  version: 1,
+  timeframes: Object.freeze(['5m']),
+  windowDurationMs: 5 * 60_000,
+  startingCapital: STARTING_CAPITAL,
+  minimumNetEdge: MIN_NET_EDGE,
+  rearmNetEdge: REARM_NET_EDGE,
+  kellyFraction: KELLY_FRACTION,
+  maxStakePerEntryPct: MAX_ENTRY_EQUITY_FRACTION,
+  maxStakePerWindowPct: MAX_WINDOW_EQUITY_FRACTION,
+  minimumSecondsRemaining: MIN_SECONDS_REMAINING,
+  entryRule: 'Recalculate both sides on each fresh Binance BTC tick and Polymarket CLOB update. Enter only when the conservative settlement estimate exceeds the executable ask plus taker fee by at least 5¢ per share. Rearm a side after its edge falls below 2.5¢. There is no fixed token-price band or fixed trigger count.',
+  sizing: 'Use 10% Kelly based on the estimated probability and all-in share cost, capped at 2% of settled equity per entry and 5% cumulative spend per five-minute window. Size compounds from settled equity. Never increase size to recover a loss.',
+  execution: 'Paper-only taker simulation against fresh visible asks and current Polymarket fees. Use only ask levels that individually retain at least the minimum net edge. There is no wallet signing or live order submission.',
+  exitRule: 'Paper-sell into visible bids when the model edge has disappeared, when the token loses 35% of entry value, or when an 18% gain activates a 12% trailing giveback (minimum 4¢). Unsold shares settle normally.',
+  warning: 'This is an uncalibrated paper model, not a profitability claim. Binance is a spot proxy rather than Chainlink settlement data. Kelly sizing can still lose money when probability estimates are wrong; exposure is capped and loss-chasing is disabled.',
+});
+
+function feeSchedule(market) {
+  if (market?.feesEnabled === false) return { rate: 0, exponent: 1 };
+  const rate = Number(market?.feeSchedule?.rate);
+  const exponent = Number(market?.feeSchedule?.exponent);
+  return Number.isFinite(rate) && rate >= 0 && rate <= 1
+    && Number.isFinite(exponent) && exponent >= 0 ? { rate, exponent } : null;
+}
+
+function unitFee(price, fees) {
+  return fees.rate * Math.pow(price * (1 - price), fees.exponent);
+}
+
+function buildEdgeBuyPlan(book, market, cash, budgetUsd, probability, minEdge = MIN_NET_EDGE) {
+  const fees = feeSchedule(market);
+  if (!book || !fees || !(cash > 0) || !(budgetUsd > 0)
+    || !Number.isFinite(probability) || probability < 0 || probability > 1) return null;
+  const spendingLimit = Math.min(cash, budgetUsd);
+  let shares = 0;
+  let cost = 0;
+  let totalFees = 0;
+  const fills = [];
+  const asks = [...(book.asks || [])].sort((a, b) => Number(a.price) - Number(b.price));
+  for (const level of asks) {
+    const price = Number(level.price);
+    const depth = Number(level.size);
+    if (!(price > 0 && price < 1) || !(depth > 0)) continue;
+    const perShareFee = unitFee(price, fees);
+    if (probability - price - perShareFee + EPS < minEdge) break;
+    const roundingBuffer = fees.rate > 0 ? 0.00001 : 0;
+    const affordable = Math.max(0, spendingLimit - cost - totalFees - roundingBuffer)
+      / (price + perShareFee);
+    const quantity = Math.floor(Math.min(affordable, depth) * 1_000_000) / 1_000_000;
+    if (quantity <= EPS) continue;
+    const fee = Number((quantity * perShareFee).toFixed(5));
+    fills.push({ price, shares: quantity, fee });
+    shares += quantity;
+    cost += price * quantity;
+    totalFees += fee;
+  }
+  if (shares <= EPS || cost + totalFees > spendingLimit + EPS) return null;
+  return {
+    shares,
+    cost: Number(cost.toFixed(6)),
+    fees: Number(totalFees.toFixed(5)),
+    totalCost: Number((cost + totalFees).toFixed(5)),
+    entryPrice: cost / shares,
+    fills,
+    feeRate: fees.rate,
+    feeExponent: fees.exponent,
+    probability,
+    minimumNetEdge: minEdge,
+    averageNetCostPerShare: (cost + totalFees) / shares,
+  };
+}
+
+function buildSellPlan(book, market, quantity) {
+  const fees = feeSchedule(market);
+  if (!book || !fees || !(quantity > EPS)) return null;
+  let remaining = quantity;
+  let sold = 0;
+  let grossProceeds = 0;
+  let totalFees = 0;
+  const fills = [];
+  const bids = [...(book.bids || [])].sort((a, b) => Number(b.price) - Number(a.price));
+  for (const level of bids) {
+    const price = Number(level.price);
+    const depth = Number(level.size);
+    if (!(price > 0 && price < 1) || !(depth > 0)) continue;
+    const shares = Math.min(remaining, depth);
+    if (shares <= EPS) continue;
+    const fee = Number((shares * unitFee(price, fees)).toFixed(5));
+    fills.push({ price, shares, fee });
+    sold += shares;
+    grossProceeds += shares * price;
+    totalFees += fee;
+    remaining -= shares;
+    if (remaining <= EPS) break;
+  }
+  if (sold <= EPS) return null;
+  return {
+    sold,
+    grossProceeds: Number(grossProceeds.toFixed(6)),
+    fees: Number(totalFees.toFixed(5)),
+    netProceeds: Number((grossProceeds - totalFees).toFixed(5)),
+    fills,
+    remaining,
+  };
+}
+
+function settledEquity(account) {
+  const realized = (account.history || []).reduce((sum, trade) => sum + (Number(trade.pnl) || 0), 0);
+  return Math.max(0, Number(account.initialCapital) + realized);
+}
+
+function kellyStakeFraction(probability, allInCostPerShare) {
+  if (!(probability > allInCostPerShare) || !(allInCostPerShare < 1)) return 0;
+  const fullKelly = (probability - allInCostPerShare) / (1 - allInCostPerShare);
+  return Math.min(MAX_ENTRY_EQUITY_FRACTION, Math.max(0, fullKelly * KELLY_FRACTION));
+}
+
+class FairValueEdgeBot extends ClobDipStrategyBot {
+  constructor(options = {}) {
+    super(options);
+    this.strategyActivatedAt = this.now();
+    this.records['5m'].exitDepths = {};
+    this.historyResetRequestId = RESET_REQUEST_ID;
+  }
+
+  resetPaperHistory(savedLedger, archiveFile, requestId = RESET_REQUEST_ID) {
+    this.accounts = { '5m': {
+      initialCapital: STARTING_CAPITAL,
+      cash: STARTING_CAPITAL,
+      positions: [],
+      history: [],
+      equityCurve: [],
+    } };
+    this.events = [];
+    this.windowSchedules = {};
+    this.tradeSequence = 0;
+    this.strategyMigration = null;
+    this.records['5m'].entryDepths = {};
+    this.records['5m'].exitDepths = {};
+    this.openingReferences.clear();
+    this.openingReferenceRequests.clear();
+    this.openingReferenceRetryAt.clear();
+    this.openingReferenceErrors.clear();
+    this.ledgerReset = {
+      requestId,
+      at: this.now(),
+      fromStrategyId: savedLedger?.strategyId || savedLedger?.snapshot?.strategy?.id || null,
+      toStrategyId: STRATEGY.id,
+      initialCapital: STARTING_CAPITAL,
+      archiveFile: archiveFile ? require('node:path').basename(archiveFile) : null,
+      archivedClosed: savedLedger?.accounts?.['5m']?.history?.length || 0,
+      archivedOpen: savedLedger?.accounts?.['5m']?.positions?.length || 0,
+      reason: 'User-requested paper-history reset for the fair-value edge strategy.',
+    };
+    this.historyResetRequestId = requestId;
+    this.dirty = true;
+    this.log(`Archived ${this.ledgerReset.archivedClosed} closed trades and ${this.ledgerReset.archivedOpen} open positions; reset to $${STARTING_CAPITAL.toFixed(2)}.`);
+  }
+
+  scheduleFor(market) {
+    const schedule = super.scheduleFor(market);
+    if (!Number.isFinite(Number(schedule.windowEquity))) {
+      schedule.windowEquity = settledEquity(this.accounts['5m']);
+      schedule.windowBudgetUsd = schedule.windowEquity * MAX_WINDOW_EQUITY_FRACTION;
+      schedule.windowSpentUsd = 0;
+    }
+    schedule.edgeBySide = schedule.edgeBySide || { UP: null, DOWN: null };
+    return schedule;
+  }
+
+  currentEdge(indicator, side, ask, market) {
+    const probability = Number(side === 'UP'
+      ? indicator?.conservativeUpProbability
+      : indicator?.conservativeDownProbability);
+    const fees = feeSchedule(market);
+    if (!Number.isFinite(probability) || !fees || !Number.isFinite(ask)) return null;
+    return {
+      probability,
+      feePerShare: unitFee(ask, fees),
+      netEdge: probability - ask - unitFee(ask, fees),
+    };
+  }
+
+  attemptEntry(record, market, schedule, signal, now, _triggerThreshold, triggerId) {
+    const side = signal.side;
+    if (!this.freshQuote(record, market, side, now)) return false;
+    const quoteNow = record.quotes[side];
+    const ask = Number(quoteNow.bestAsk);
+    const edge = this.currentEdge(signal, side, ask, market);
+    const account = this.accounts['5m'];
+    const equity = settledEquity(account);
+    const state = schedule.triggerStates[side];
+    if (!edge || edge.netEdge + EPS < MIN_NET_EDGE) return false;
+
+    const allInCost = ask + edge.feePerShare;
+    const entryFraction = kellyStakeFraction(edge.probability, allInCost);
+    const entryBudget = equity * entryFraction;
+    const windowRemaining = Math.max(0, schedule.windowBudgetUsd - schedule.windowSpentUsd);
+    const budget = Math.min(account.cash, entryBudget, windowRemaining);
+    if (!(budget > 0.01)) {
+      this.recordTriggerAttempt(schedule, {
+        triggerId, status: 'RISK_BUDGET_EXHAUSTED', at: now, side, ask,
+        netEdge: edge.netEdge, entryBudget, windowRemaining,
+      });
+      return false;
+    }
+
+    const plan = buildEdgeBuyPlan(
+      this.entryBook(record, market, side), market, account.cash, budget, edge.probability,
+    );
+    if (!plan) {
+      this.recordTriggerAttempt(schedule, {
+        triggerId, status: 'NO_EDGE_DEPTH', at: now, side, ask,
+        netEdge: edge.netEdge, riskBudget: budget,
+        reason: 'No visible ask depth retains the minimum edge after fees.',
+      });
+      return false;
+    }
+
+    const position = {
+      id: `fair-edge-${market.start}-${side}-${++this.tradeSequence}`,
+      strategyId: STRATEGY.id,
+      timeframe: '5m',
+      marketId: market.id,
+      marketSlug: market.slug,
+      title: market.title,
+      tokenId: market.tokens[side],
+      side,
+      windowStart: Number(market.start),
+      windowEnd: Number(market.end),
+      status: 'OPEN',
+      shares: plan.shares,
+      initialShares: plan.shares,
+      cost: plan.cost,
+      initialCost: plan.cost,
+      grossCost: plan.cost,
+      totalCost: plan.totalCost,
+      entryPrice: plan.entryPrice,
+      feeRate: plan.feeRate,
+      feeExponent: plan.feeExponent,
+      entryFees: plan.fees,
+      exitFees: 0,
+      fees: plan.fees,
+      proceeds: 0,
+      payout: 0,
+      sales: [],
+      fills: plan.fills,
+      openedAt: now,
+      mark: null,
+      triggerId,
+      signalAt: now,
+      signalPrice: ask,
+      estimatedWinProbability: edge.probability,
+      conservativeWinProbability: edge.probability,
+      entryProbability: edge.probability,
+      expectedEdge: edge.netEdge,
+      entryModel: 'conservative fair probability minus executable ask and market fee',
+      probabilityModel: 'Binance spot movement and Polymarket opening reference; not calibrated',
+      riskBudget: plan.totalCost,
+      stakePercent: equity > 0 ? plan.totalCost / equity : null,
+      entryReason: `${side}: estimated settlement probability ${(edge.probability * 100).toFixed(1)}% exceeds average fee-inclusive entry cost ${(plan.averageNetCostPerShare * 100).toFixed(1)}% by ${(edge.netEdge * 100).toFixed(1)} points.`,
+      peakBid: null,
+      trailingActive: false,
+      lastExitEvaluationAt: null,
+      slotSecond: Math.floor((now - Number(market.start)) / 1000),
+    };
+
+    account.cash -= plan.totalCost;
+    account.positions.unshift(position);
+    position.mark = this.mark(position, quoteNow, now);
+    schedule.windowSpentUsd += plan.totalCost;
+    state.armed = false;
+    state.triggerCount += 1;
+    state.lastTriggeredAt = now;
+    state.lastTriggerId = triggerId;
+    schedule.totalTriggerCount += 1;
+    schedule.lastTriggerAt = now;
+    schedule.signals[side] = { ...signal, side, at: now, netEdge: edge.netEdge };
+    schedule.edgeBySide[side] = edge.netEdge;
+    this.dirty = true;
+
+    this.recordTriggerAttempt(schedule, {
+      triggerId, status: 'TRADED', at: now, side, ask, shares: plan.shares,
+      averageEntryPrice: plan.entryPrice, totalCost: plan.totalCost,
+      riskBudget: plan.totalCost, stakePercent: position.stakePercent,
+      estimatedWinProbability: edge.probability, netEdge: edge.netEdge,
+      positionId: position.id,
+    });
+    this.recordDecision(record, 'TRADED', position.entryReason, {
+      side, ask, shares: plan.shares, averageEntryPrice: plan.entryPrice,
+      totalCost: plan.totalCost, riskBudget: plan.totalCost,
+      estimatedWinProbability: edge.probability, netEdge: edge.netEdge,
+      positionId: position.id, triggerId,
+    });
+    this.log(`${side}: bought ${plan.shares.toFixed(4)} paper shares for $${plan.totalCost.toFixed(2)}; fee-adjusted model edge ${(edge.netEdge * 100).toFixed(1)} points.`);
+    return true;
+  }
+
+  exitBook(record, market, side) {
+    const current = record.quotes[side];
+    record.exitDepths = record.exitDepths || {};
+    let depth = record.exitDepths[side];
+    if (!depth || depth.start !== market.start) {
+      depth = record.exitDepths[side] = { start: Number(market.start), at: 0, levels: {} };
+    }
+    if (current.exchangeAt > depth.at) {
+      const nextLevels = {};
+      for (const level of current.bids || []) {
+        const key = String(level.price);
+        const old = depth.levels[key];
+        nextLevels[key] = {
+          seen: level.size,
+          available: old
+            ? Math.min(level.size, old.available + Math.max(0, level.size - old.seen))
+            : level.size,
+        };
+      }
+      depth.at = current.exchangeAt;
+      depth.levels = nextLevels;
+    }
+    return {
+      ...current,
+      bids: (current.bids || []).map(level => ({
+        ...level,
+        size: depth.levels[String(level.price)]?.available || 0,
+      })),
+    };
+  }
+
+  closePosition(position, record, market, now, reason) {
+    const account = this.accounts['5m'];
+    const sellBook = this.exitBook(record, market, position.side);
+    const plan = buildSellPlan(sellBook, market, position.shares);
+    if (!plan) return false;
+
+    let sold = plan.sold;
+    for (const fill of plan.fills) {
+      const level = record.exitDepths?.[position.side]?.levels?.[String(fill.price)];
+      if (level) level.available = Math.max(0, level.available - fill.shares);
+    }
+    position.shares = Math.max(0, position.shares - sold);
+    position.proceeds = Number((Number(position.proceeds || 0) + plan.netProceeds).toFixed(5));
+    position.exitFees = Number((Number(position.exitFees || 0) + plan.fees).toFixed(5));
+    position.fees = Number((Number(position.fees || 0) + plan.fees).toFixed(5));
+    position.sales = [...(position.sales || []), ...plan.fills.map(fill => ({ ...fill, at: now, reason }))];
+    account.cash += plan.netProceeds;
+    position.exitReason = reason;
+    position.lastExitEvaluationAt = now;
+    position.mark = this.mark(position, record.quotes[position.side], now);
+    this.dirty = true;
+
+    if (position.shares <= EPS) {
+      position.closedAt = now;
+      position.status = 'CLOSED_BY_STRATEGY';
+      position.pnl = Number((position.proceeds - position.cost - position.entryFees).toFixed(5));
+      position.payout = position.proceeds;
+      position.exitPrice = (position.proceeds + position.exitFees) / position.initialShares;
+      position.shares = position.initialShares;
+      position.mark = null;
+      account.positions = account.positions.filter(item => item.id !== position.id);
+      account.history.unshift(position);
+      this.log(`${position.side}: sold position after ${reason}; realized ${position.pnl >= 0 ? '+' : ''}$${position.pnl.toFixed(2)} net.`);
+    } else {
+      this.log(`${position.side}: sold ${sold.toFixed(4)} of ${position.initialShares.toFixed(4)} shares after ${reason}; ${position.shares.toFixed(4)} remain.`);
+    }
+    return true;
+  }
+
+  managePositions(record, market, schedule, indicator, now) {
+    const account = this.accounts['5m'];
+    const fees = feeSchedule(market);
+    if (!fees) return;
+    for (const position of [...account.positions]) {
+      if (position.windowStart !== Number(market.start)
+        || position.strategyId !== STRATEGY.id
+        || !this.freshQuote(record, market, position.side, now)) continue;
+      const quoteNow = record.quotes[position.side];
+      const bid = Number(quoteNow.bestBid);
+      if (!Number.isFinite(bid)) continue;
+      position.peakBid = Math.max(Number(position.peakBid) || 0, bid);
+      const netBid = bid - unitFee(bid, fees);
+      const entryCostPerShare = Number(position.totalCost) / Number(position.initialShares);
+      const estimated = Number(position.side === 'UP'
+        ? indicator?.conservativeUpProbability
+        : indicator?.conservativeDownProbability);
+      const returnOnEntry = entryCostPerShare > 0
+        ? netBid / entryCostPerShare - 1
+        : null;
+      const trailActivationBid = Number(position.entryPrice) * (1 + TRAIL_ACTIVATION_RETURN);
+      if (position.peakBid >= trailActivationBid) position.trailingActive = true;
+      const giveback = Math.max(TRAIL_MIN_GIVEBACK, Number(position.peakBid) * TRAIL_GIVEBACK_FRACTION);
+      const trailingStopBid = Number(position.peakBid) - giveback;
+      let reason = null;
+      if (returnOnEntry != null && returnOnEntry <= HARD_STOP_RETURN) {
+        reason = 'hard-loss limit';
+      } else if (position.trailingActive && bid <= trailingStopBid) {
+        reason = 'trailing profit protection';
+      } else if (Number.isFinite(estimated) && netBid >= estimated - 0.01) {
+        reason = 'market bid reached or exceeded estimated hold value';
+      }
+      if (reason) this.closePosition(position, record, market, now, reason);
+      position.lastExitEvaluationAt = now;
+    }
+    schedule.exitPolicy = 'Edge fade, 35% hard stop, or trailing stop after 18% peak gain';
+  }
+
+  consider(timeframe, now) {
+    const record = this.records[timeframe];
+    const market = record?.market;
+    if (timeframe !== '5m' || !record || !market || now < Number(market.start)
+      || now >= Number(market.end) || market.raw?.closed || market.raw?.acceptingOrders === false) {
+      if (record) this.recordDecision(record, 'WAIT', 'Waiting for the active BTC five-minute market.');
+      return;
+    }
+    if (Number(market.start) < this.strategyActivatedAt) {
+      this.recordDecision(record, 'WAIT', 'This window opened before the new strategy; entries start next window.');
+      return;
+    }
+
+    const schedule = this.scheduleFor(market);
+    const indicator = this.captureIndicator(schedule, market, now);
+    const secondsRemaining = Math.max(0, (Number(market.end) - now) / 1000);
+    this.managePositions(record, market, schedule, indicator, now);
+    const candidates = [];
+    for (const side of SIDES) {
+      const state = schedule.triggerStates[side];
+      const fresh = this.freshQuote(record, market, side, now);
+      const ask = fresh ? Number(record.quotes[side].bestAsk) : NaN;
+      const edge = this.currentEdge(indicator, side, ask, market);
+      schedule.edgeBySide[side] = edge?.netEdge ?? null;
+      if (!edge || edge.netEdge < REARM_NET_EDGE) state.armed = true;
+      if (edge && edge.netEdge >= MIN_NET_EDGE && state.armed && fresh) {
+        candidates.push({ side, ask, edge });
+      }
+    }
+
+    if (secondsRemaining <= MIN_SECONDS_REMAINING) {
+      this.recordDecision(record, 'WAIT', `No new entries with ${MIN_SECONDS_REMAINING}s or less remaining; open positions may still exit or settle.`, {
+        indicator, secondsRemaining, edgeBySide: schedule.edgeBySide,
+      });
+      return;
+    }
+    if (!candidates.length) {
+      const best = Object.entries(schedule.edgeBySide)
+        .filter(([, edge]) => Number.isFinite(edge))
+        .sort((a, b) => b[1] - a[1])[0];
+      const reason = !best
+        ? indicator?.reason || 'Waiting for fresh market quotes and a usable conservative probability estimate.'
+        : `${best[0]} fee-adjusted edge is ${(best[1] * 100).toFixed(1)}¢; needs at least ${(MIN_NET_EDGE * 100).toFixed(0)}¢.`;
+      this.recordDecision(record, 'WAIT', reason, {
+        indicator, secondsRemaining, edgeBySide: schedule.edgeBySide,
+        minimumNetEdge: MIN_NET_EDGE, rearmNetEdge: REARM_NET_EDGE,
+      });
+      return;
+    }
+
+    for (const candidate of candidates) {
+      const state = schedule.triggerStates[candidate.side];
+      const triggerId = `${market.start}-${candidate.side}-edge-${state.triggerCount + 1}`;
+      const signal = {
+        ...indicator,
+        side: candidate.side,
+        netEdge: candidate.edge.netEdge,
+        reason: `${candidate.side} estimated net edge ${(candidate.edge.netEdge * 100).toFixed(1)}¢ after fees.`,
+      };
+      this.attemptEntry(record, market, schedule, signal, now, null, triggerId);
+    }
+  }
+
+  restoreLedger(saved) {
+    const account = saved?.accounts?.['5m'];
+    if (saved?.strategyId !== STRATEGY.id
+      || saved?.historyResetRequestId !== RESET_REQUEST_ID
+      || Number(account?.initialCapital) !== STARTING_CAPITAL
+      || !Number.isFinite(Number(account.cash)) || Number(account.cash) < -EPS
+      || !Array.isArray(account.positions) || !Array.isArray(account.history)
+      || !Array.isArray(account.equityCurve)) {
+      throw new Error('Invalid fair-value edge paper ledger.');
+    }
+    for (const trade of [...account.positions, ...account.history]) {
+      if (!trade || !SIDES.includes(trade.side)
+        || !(Number(trade.initialShares) > 0) || !Number.isFinite(Number(trade.cost))
+        || !Number.isFinite(Number(trade.entryFees)) || !Number.isFinite(Number(trade.proceeds || 0))) {
+        throw new Error('Invalid position or trade in the preserved paper ledger.');
+      }
+    }
+    this.accounts = saved.accounts;
+    this.events = Array.isArray(saved.events) ? saved.events : [];
+    this.tradeSequence = Number(saved.tradeSequence) || 0;
+    this.ledgerReset = saved.ledgerReset || null;
+    this.historyResetRequestId = RESET_REQUEST_ID;
+    this.strategyMigration = saved.strategyMigration || null;
+    this.windowSchedules = {};
+    for (const [key, prior] of Object.entries(saved.windowSchedules || {})) {
+      const priorStates = prior.triggerStates || {};
+      this.windowSchedules[key] = {
+        windowStart: Number(prior.windowStart),
+        signals: { UP: prior.signals?.UP || null, DOWN: prior.signals?.DOWN || null },
+        selectedSide: SIDES.includes(prior.selectedSide) ? prior.selectedSide : null,
+        signalFinalized: Boolean(prior.signalFinalized),
+        indicator: prior.indicator || null,
+        probabilitySamples: Array.isArray(prior.probabilitySamples) ? prior.probabilitySamples.slice(-20) : [],
+        totalTriggerCount: Math.max(0, Number(prior.totalTriggerCount) || 0),
+        lastTriggerAt: Number(prior.lastTriggerAt) || null,
+        triggerStates: Object.fromEntries(SIDES.map(side => [side, {
+          armed: priorStates[side]?.armed !== false,
+          triggerCount: Math.max(0, Number(priorStates[side]?.triggerCount) || 0),
+          lastTriggeredAt: Number(priorStates[side]?.lastTriggeredAt) || null,
+          lastTriggerId: priorStates[side]?.lastTriggerId || null,
+        }])),
+        attempts: Array.isArray(prior.attempts) ? prior.attempts.slice(0, 200) : [],
+        windowEquity: Number.isFinite(Number(prior.windowEquity))
+          ? Number(prior.windowEquity) : settledEquity(account),
+        windowBudgetUsd: Number.isFinite(Number(prior.windowBudgetUsd))
+          ? Number(prior.windowBudgetUsd) : settledEquity(account) * MAX_WINDOW_EQUITY_FRACTION,
+        windowSpentUsd: Math.max(0, Number(prior.windowSpentUsd) || 0),
+        edgeBySide: prior.edgeBySide
+          ? { UP: Number(prior.edgeBySide.UP) || null, DOWN: Number(prior.edgeBySide.DOWN) || null }
+          : { UP: null, DOWN: null },
+        exitPolicy: prior.exitPolicy || null,
+      };
+    }
+    this.records['5m'].entryDepths = saved.entryDepths || {};
+    this.records['5m'].exitDepths = saved.exitDepths || {};
+    this.dirty = true;
+  }
+
+  async flushLedger() {
+    if (!this.ledgerStore) return;
+    const payload = JSON.parse(JSON.stringify({
+      strategyId: STRATEGY.id,
+      strategyVersion: STRATEGY.version,
+      historyResetRequestId: RESET_REQUEST_ID,
+      accounts: this.accounts,
+      events: this.events,
+      tradeSequence: this.tradeSequence,
+      windowSchedules: this.windowSchedules,
+      entryDepths: this.records['5m'].entryDepths || {},
+      exitDepths: this.records['5m'].exitDepths || {},
+      ledgerReset: this.ledgerReset,
+      strategyMigration: this.strategyMigration || null,
+      savedAt: this.now(),
+    }));
+    const write = this.saveChain.catch(() => {}).then(() => this.ledgerStore.save(payload));
+    this.saveChain = write;
+    try {
+      await write;
+      this.lastSavedAt = this.now();
+      this.persistenceError = null;
+    } catch (error) {
+      this.persistenceError = error.message;
+      throw error;
+    }
+  }
+
+  snapshot() {
+    const state = super.snapshot();
+    const now = this.now();
+    const market = this.records['5m'].market;
+    const schedule = market ? this.windowSchedules[String(market.start)] : null;
+    const currentWindow = state.currentWindow || {};
+    return {
+      ...state,
+      strategy: STRATEGY,
+      model: {
+        ...state.model,
+        type: 'Conservative settlement probability versus fee-adjusted executable price',
+        source: 'Polymarket Chainlink opening reference + Binance BTCUSDT movement proxy',
+        reason: currentWindow.decision?.reason || 'Waiting for a fresh edge signal.',
+      },
+      currentWindow: {
+        ...currentWindow,
+        evaluationMode: 'Each fresh Binance tick and Polymarket CLOB WebSocket update',
+        secondsElapsed: market ? Math.max(0, Math.floor((now - Number(market.start)) / 1000)) : null,
+        secondsRemaining: market ? Math.max(0, Math.ceil((Number(market.end) - now) / 1000)) : null,
+        minimumNetEdge: MIN_NET_EDGE,
+        rearmNetEdge: REARM_NET_EDGE,
+        kellyFraction: KELLY_FRACTION,
+        maxStakePerEntryPct: MAX_ENTRY_EQUITY_FRACTION,
+        maxStakePerWindowPct: MAX_WINDOW_EQUITY_FRACTION,
+        minimumSecondsRemaining: MIN_SECONDS_REMAINING,
+        windowBudgetUsd: schedule?.windowBudgetUsd ?? null,
+        windowSpentUsd: schedule?.windowSpentUsd ?? 0,
+        edgeBySide: schedule?.edgeBySide || { UP: null, DOWN: null },
+        exitPolicy: schedule?.exitPolicy || STRATEGY.exitRule,
+        triggerStates: schedule?.triggerStates || currentWindow.triggerStates,
+        triggerCount: schedule?.totalTriggerCount || 0,
+        entryAttempts: schedule?.attempts || [],
+        entries: [...(this.accounts['5m'].positions || []), ...(this.accounts['5m'].history || [])]
+          .filter(position => Number(position.windowStart) === Number(market?.start))
+          .map(position => ({
+            positionId: position.id, side: position.side, shares: position.initialShares,
+            ask: position.entryPrice, openedAt: position.openedAt, status: position.status,
+            entrySecond: position.slotSecond, totalCost: position.totalCost,
+            netEdge: position.expectedEdge, exitReason: position.exitReason,
+          })),
+      },
+    };
+  }
+}
+
+FairValueEdgeBot.STRATEGY = STRATEGY;
+FairValueEdgeBot.STARTING_CAPITAL = STARTING_CAPITAL;
+FairValueEdgeBot.RESET_REQUEST_ID = RESET_REQUEST_ID;
+FairValueEdgeBot.PREVIOUS_STRATEGY_ID = PREVIOUS_STRATEGY_ID;
+FairValueEdgeBot.PREVIOUS_STRATEGY_IDS = PREVIOUS_STRATEGY_IDS;
+FairValueEdgeBot.buildEdgeBuyPlan = buildEdgeBuyPlan;
+FairValueEdgeBot.buildSellPlan = buildSellPlan;
+FairValueEdgeBot.kellyStakeFraction = kellyStakeFraction;
+FairValueEdgeBot.MINIMUM_SIDE_PROBABILITY = MINIMUM_SIDE_PROBABILITY;
+
+module.exports = FairValueEdgeBot;

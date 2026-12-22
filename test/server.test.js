@@ -361,7 +361,7 @@ test('history export requires a bearer token and returns paginated no-cache data
   assert.deepEqual(calls, [{ offset: 100, limit: 10 }]);
 });
 
-test('root and paired routes serve the BTC momentum paper dashboard', async t => {
+test('root and paired routes serve the BTC fair-value edge paper dashboard', async t => {
   const server = startServer({ snapshot: () => ({}) }, 0);
   await new Promise(resolve => server.once('listening', resolve));
   t.after(() => new Promise(resolve => server.close(resolve)));
@@ -371,17 +371,15 @@ test('root and paired routes serve the BTC momentum paper dashboard', async t =>
   const paired = await (await fetch(`${base}/paired`)).text();
   assert.equal(response.status, 200);
   assert.equal(html, paired);
-  assert.match(html, /BTC momentum paper bot/i);
-  assert.match(html, /momentum projection against Polymarket/i);
+  assert.match(html, /BTC fair-value edge bot/i);
+  assert.match(html, /fee-adjusted value entries with bounded sizing and exits/i);
   assert.match(html, /id="upAsk"/);
   assert.match(html, /id="downAsk"/);
-  assert.match(html, /five-second BTCUSDT velocity/i);
-  assert.match(html, /55% conservative model estimate/i);
+  assert.match(html, /estimated advantage is at least 5¢ per share/i);
   assert.match(html, /id="tradeCount"/);
-  assert.match(html, /from the moment the window opens/i);
-  assert.match(html, /up to \$100 total, including market fees/i);
-  assert.match(html, /up to \$0\.99 per share/i);
-  assert.match(html, /Binance proxy · not Chainlink/i);
+  assert.match(html, /10% Kelly sizing/i);
+  assert.match(html, /35% of entry value/i);
+  assert.match(html, /Binance spot is a proxy for Chainlink settlement/i);
   assert.match(html, /PAPER ONLY/i);
   assert.match(html, /color-scheme:\s*dark/i);
   assert.match(html, /viewport/);

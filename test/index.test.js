@@ -23,19 +23,18 @@ function makeStubBot() {
   };
 }
 
-test('paper startup banner describes the BTC momentum strategy and blocks live orders', () => {
+test('paper startup banner describes the fair-value edge strategy and blocks live orders', () => {
   const source = fs.readFileSync(require.resolve('../index'), 'utf8')
-    + fs.readFileSync(require.resolve('../clob-dip-strategy-bot'), 'utf8');
-  assert.match(source, /BTC momentum-to-beat strategy/i);
-  assert.match(source, /from the moment the five-minute window opens/i);
-  assert.match(source, /CLOB asks must be >= \$0\.05/i);
-  assert.match(source, /\$100 sweep including fees/i);
-  assert.match(source, /10 fires per side \(20 total\)/i);
+    + fs.readFileSync(require.resolve('../fair-value-edge-bot'), 'utf8');
+  assert.match(source, /adaptive fair-value edge strategy/i);
+  assert.match(source, /at least 5¢ per share/i);
+  assert.match(source, /10% Kelly/i);
+  assert.match(source, /2% of settled equity per entry/i);
+  assert.match(source, /5% cumulative spend per window/i);
+  assert.match(source, /35% hard stop/i);
   assert.match(source, /startingCapital: STARTING_CAPITAL/);
-  assert.match(source, /max ask \$0\.99/i);
-  assert.match(source, /five-second Binance BTCUSDT velocity, a symmetric dynamic 15-second movement buffer/i);
   assert.match(source, /no live orders are enabled/i);
-  assert.match(source, /const Bot = ClobDipStrategyBot/);
+  assert.match(source, /const Bot = FairValueEdgeBot/);
 });
 
 test('one-minute pattern archives the old ledger, resets to $5,000 once, then restores', async () => {

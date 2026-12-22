@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#0b1220">
-  <title>BTC Momentum-to-Beat Paper Bot</title>
+  <title>BTC Fair-Value Edge Paper Bot</title>
   <style>
     :root{color-scheme:dark;--bg:#0b1220;--panel:#121e2d;--panel2:#172638;--line:#2a3b50;--text:#f2f6fb;--muted:#9aacc0;--green:#56d5a3;--red:#ff7c89;--amber:#f5ca72;--blue:#8bbaff}
     *{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 18% 0,#182a40 0,var(--bg) 52%);color:var(--text);font:500 14px/1.45 system-ui,-apple-system,Segoe UI,sans-serif}
@@ -28,7 +28,7 @@
 <body>
 <main>
   <header class="top">
-    <div><h1>BTC momentum paper bot</h1><div class="sub">Five-minute UP/DOWN · momentum projection against Polymarket’s price-to-beat</div></div>
+    <div><h1>BTC fair-value edge bot</h1><div class="sub">Five-minute UP/DOWN · fee-adjusted value entries with bounded sizing and exits</div></div>
     <span id="status" class="badge warn">CONNECTING</span>
   </header>
 
@@ -42,27 +42,26 @@
   <section class="card">
     <div class="head"><div><h2 id="windowTitle">Finding current BTC window</h2><div id="clock" class="sub">—</div></div><span id="phase" class="badge">WAITING</span></div>
     <div id="decision" class="notice warn">Waiting for Polymarket CLOB books.</div>
-    <div id="indicatorSummary" class="notice warn" style="margin-top:8px">Waiting for fresh BTC momentum and price-to-beat data.</div>
+    <div id="indicatorSummary" class="notice warn" style="margin-top:8px">Waiting for probability estimates and fresh executable prices.</div>
     <div class="grid">
-      <div class="stat"><span>BTC momentum</span><b id="indicatorScore">—</b></div>
-      <div class="stat"><span>Conservative win estimate</span><b id="modelProbability">—</b></div>
-      <div class="stat"><span>Eligible ask range</span><b id="netEdge">—</b></div>
-      <div class="stat"><span>BTC spot / beat</span><b id="btcSpot">—</b></div>
+      <div class="stat"><span>Best estimated side</span><b id="indicatorScore">—</b></div>
+      <div class="stat"><span>Conservative probability</span><b id="modelProbability">—</b></div>
+      <div class="stat"><span>Net edge to enter</span><b id="netEdge">—</b></div>
+      <div class="stat"><span>Window risk used</span><b id="btcSpot">—</b></div>
     </div>
-    <details style="margin-top:8px"><summary>Momentum calculation</summary><div id="indicatorComponents" class="grid"></div></details>
+    <details style="margin-top:8px"><summary>BTC model inputs</summary><div id="indicatorComponents" class="grid"></div></details>
     <div class="quotes" style="margin-top:9px">
       <div class="side"><h3>UP</h3><div id="upAsk" class="price">—</div><div id="upQuoteMeta" class="detail">Waiting for CLOB WebSocket</div><div id="upSignal" class="detail">No qualifying setup</div><div id="upCount" class="count">0 buys this window</div></div>
       <div class="side"><h3>DOWN</h3><div id="downAsk" class="price">—</div><div id="downQuoteMeta" class="detail">Waiting for CLOB WebSocket</div><div id="downSignal" class="detail">No qualifying setup</div><div id="downCount" class="count">0 buys this window</div></div>
     </div>
     <div class="grid">
       <div class="stat"><span>Evaluation</span><b id="nextCheck">Fresh ticks + CLOB updates</b></div>
-      <div class="stat"><span>Per-trigger spend</span><b id="nextShares">$100 including fees</b></div>
-      <div class="stat"><span>Rearm rule</span><b>One per fresh setup</b></div>
-      <div class="stat"><span>Minimum win estimate</span><b>55%</b></div>
-      <div class="stat"><span>Entry window</span><b>0:00–5:00 elapsed</b></div>
-      <div class="stat"><span>Trigger ask</span><b>≥ $0.05 and ≤ $0.50</b></div>
-      <div class="stat"><span>Sweep cap</span><b>Asks through $0.99</b></div>
-      <div class="stat"><span>BTC data</span><b>Binance proxy · not Chainlink</b></div>
+      <div class="stat"><span>Position sizing</span><b id="nextShares">10% Kelly, risk-capped</b></div>
+      <div class="stat"><span>Rearm edge</span><b>Below 2.5¢</b></div>
+      <div class="stat"><span>Maximum entry risk</span><b>2% per entry</b></div>
+      <div class="stat"><span>Window exposure cap</span><b>5% of settled equity</b></div>
+      <div class="stat"><span>Minimum net edge</span><b>5¢ per share</b></div>
+      <div class="stat"><span>New entry cutoff</span><b>20 seconds remaining</b></div>
       <div class="stat"><span>Execution</span><b>Paper taker + fees</b></div>
     </div>
     <div id="reset" class="reset"></div>
@@ -74,7 +73,7 @@
   </section>
 
   <section class="card">
-    <div class="head"><h2>Recent settled buys</h2><span id="tradeCount" class="badge">0</span></div>
+    <div class="head"><h2>Recent closed trades</h2><span id="tradeCount" class="badge">0</span></div>
     <div id="history" class="list"><div class="empty">No settled trades yet</div></div>
   </section>
 
@@ -89,11 +88,11 @@
   <section class="card">
     <details><summary>Strategy rules</summary>
       <div class="list" style="margin-top:9px">
-        <div class="row"><div class="rowMain"><b>Momentum and win-probability gate</b><small>Estimate settlement probability from five-second BTCUSDT velocity, a five-second momentum extension, remaining time, realized one-minute volatility, and the trailing 15-second movement buffer. The projected side must show at least a 55% conservative model estimate before entry. This is not an empirically calibrated win rate or a guarantee.</small></div></div>
-        <div class="row"><div class="rowMain"><b>Entry price gates</b><small>Evaluate from the moment the window opens until it closes. Either projected side’s best ask must be at least $0.05 and at or below $0.50. This is the activation threshold; the taker sweep may continue through asks up to $0.99.</small></div></div>
-        <div class="row"><div class="rowMain"><b>Fresh triggers</b><small id="triggerPolicy">UP 0/10 · DOWN 0/10 · 0/20 total · 5s minimum gap</small><small>Each side can fire up to 10 times per window (20 total). A side rearms only after its setup becomes false; all fires remain at least five seconds apart.</small></div></div>
-        <div class="row"><div class="rowMain"><b>Paper fills and exits</b><small>Each trigger spends up to $100 total, including market fees, against visible ask depth. The sweep can pay up to $0.99 per share after the eligible ask band is met. Hold every position to official resolution. No live orders are used.</small></div></div>
-        <div class="row"><div class="rowMain"><b>Data limitation</b><small>Polymarket’s price-to-beat provides the opening reference. Binance BTCUSDT ticks approximate price movement, but they are not Chainlink settlement ticks. The strategy is paper-only and has no established profitability.</small></div></div>
+        <div class="row"><div class="rowMain"><b>Value entry</b><small>Compare the conservative settlement estimate with each executable ask plus its taker fee. Enter only when the estimated advantage is at least 5¢ per share; there is no fixed token-price band.</small></div></div>
+        <div class="row"><div class="rowMain"><b>Variable sizing</b><small>Use 10% Kelly sizing, capped at 2% of settled equity per entry and 5% cumulative spend per window. A losing trade never increases the next stake.</small></div></div>
+        <div class="row"><div class="rowMain"><b>Repeated entries</b><small>Re-evaluate both sides on each fresh BTC tick or CLOB update. A side can re-enter after its edge falls below 2.5¢ and later recovers to 5¢; total spend remains capped.</small></div></div>
+        <div class="row"><div class="rowMain"><b>Exit management</b><small>Sell into visible bids if the market price reaches the estimated hold value, a position loses 35% of entry value, or a trailing stop activates after an 18% gain. Remaining shares settle normally.</small></div></div>
+        <div class="row"><div class="rowMain"><b>Risk and data limits</b><small>This remains an uncalibrated paper model, not a profitability claim. Binance spot is a proxy for Chainlink settlement. Existing positions from the prior strategy remain open to settlement.</small></div></div>
       </div>
     </details>
   </section>
@@ -101,7 +100,7 @@
   <section class="card">
     <details><summary>Recent activity</summary><div id="events" class="list" style="margin-top:8px"><div class="empty">No activity yet</div></div></details>
   </section>
-  <div class="foot">PAPER ONLY · Binance momentum proxy · Polymarket beat reference and CLOB prices · no live orders</div>
+  <div class="foot">PAPER ONLY · Estimated probabilities are uncalibrated · Binance is not Chainlink settlement data · no live orders</div>
 </main>
 <script>
   const $=id=>document.getElementById(id);
@@ -121,25 +120,20 @@
     $('line').setAttribute('d',d);$('area').setAttribute('d',`${d} L ${xy.at(-1).x} ${y1} L ${xy[0].x} ${y1} Z`);
   }
   function renderSide(side,window){
-    const prefix=side.toLowerCase(),state=window.triggerStates?.[side]||{},projection=window.momentumProjection||{},indicator=window.indicator||{};
-    const canReach=side==='UP'?projection.upCanReachBeat:projection.downCanReachBeat;
-    const eta=side==='UP'?projection.upSecondsToBeat:projection.downSecondsToBeat;
-    const probability=num(side==='UP'?indicator.conservativeUpProbability:indicator.conservativeDownProbability);
-    const minimum=num(indicator.minimumWinProbability)??0.55;
+    const prefix=side.toLowerCase(),state=window.triggerStates?.[side]||{};
+    const edge=num(window.edgeBySide?.[side]);
     const armed=state.armed!==false;
     $(prefix+'Signal').textContent=window.strategyActiveForWindow===false
       ?'Waiting for next full window'
-      :canReach
-        ?armed
-          ?`${probability==null?'Probability warming up':`${(probability*100).toFixed(1)}% conservative estimate`} · ${Number(eta).toFixed(1)}s`
-          :'Setup consumed · waiting to rearm'
-        :'No projected beat crossing yet';
-    $(prefix+'Signal').className='detail '+(canReach&&armed&&probability!=null&&probability>=minimum?'green':'');
+      :edge==null
+      ?'Waiting for a fresh probability and quote'
+      :`${(edge*100).toFixed(1)}¢ net edge · ${armed?'armed':'waiting for edge to reset'}`;
+    $(prefix+'Signal').className='detail '+(edge!=null&&edge>=0.05&&armed?'green':'');
     $(prefix+'Count').textContent=`${window.buysBySide?.[side]||0} buys this window`;
   }
   function render(s){
     const a=s.accounts?.['5m']||{},w=s.currentWindow||{},d=w.decision||{};
-    const indicator=w.indicator||{},feed=s.feed?.indicator||{},minimum=num(indicator.minimumWinProbability)??0.55;
+    const indicator=w.indicator||{},feed=s.feed?.indicator||{};
     $('status').textContent=s.status||'UNKNOWN';$('status').className='badge '+(s.status==='RUNNING'?'good':'warn');
     $('balance').textContent=money(a.settledBalance);$('realized').textContent=money(a.realizedPnl);
     $('realized').className=(num(a.realizedPnl)||0)>=0?'green':'red';
@@ -147,13 +141,8 @@
     $('openCount').textContent=String(a.positions?.length||0);$('openLabel').textContent=String(a.positions?.length||0);
     $('windowTitle').textContent=w.title||'Finding current BTC window';
     $('clock').textContent=w.start?`${Math.floor(w.secondsElapsed/60)}:${String(w.secondsElapsed%60).padStart(2,'0')} elapsed · ${w.secondsRemaining}s left`:'—';
-    const triggerLimit=Number.isFinite(Number(w.maximumEntriesPerWindow))?Number(w.maximumEntriesPerWindow):20;
-    const triggerCount=Math.max(0,Number(w.triggerCount)||0);
-    const sideLimit=Number.isFinite(Number(w.maxTriggerFiresPerSidePerWindow))?Number(w.maxTriggerFiresPerSidePerWindow):10;
     const upCount=Math.max(0,Number(w.triggerStates?.UP?.triggerCount)||0);
     const downCount=Math.max(0,Number(w.triggerStates?.DOWN?.triggerCount)||0);
-    const cooldownSeconds=Math.max(0,Number(w.triggerCooldownMs??5000))/1000;
-    $('triggerPolicy').textContent=`UP ${upCount}/${sideLimit} · DOWN ${downCount}/${sideLimit} · ${triggerCount}/${triggerLimit} total · ${cooldownSeconds}s minimum gap`;
     const action=d.action||w.phase||'WAIT';
     $('phase').textContent=String(action).replaceAll('_',' ');
     $('phase').className='badge '+(action==='TRADED'?'good':action==='SKIPPED'?'warn':'');
@@ -161,42 +150,36 @@
     $('decision').className='notice '+(action==='TRADED'?'good':'warn');
     const projection=w.momentumProjection||indicator.momentumProjection||{};
     const velocity=num(projection.velocityUsdPerSecond);
-    const distance=num(projection.distanceFromBeatUsd);
-    const beatBuffer=num(projection.beatBufferUsd);
     const upWin=num(indicator.conservativeUpProbability),downWin=num(indicator.conservativeDownProbability);
-    const upEta=num(projection.upSecondsToBeat),downEta=num(projection.downSecondsToBeat);
-    const beatDistanceText=distance==null?'—':`${distance>0?'+':distance<0?'-':''}$${Math.abs(distance).toFixed(2)} from beat`;
-    $('indicatorSummary').textContent=velocity==null
-      ?(indicator.reason||`${feed.status||'WAITING'} · waiting for recent BTC ticks and the official price-to-beat`)
-      :`BTC 5s velocity ${velocity>0?'+':''}$${velocity.toFixed(2)}/s · 15s buffer ±$${(beatBuffer??0).toFixed(2)} · UP ${upWin==null?'—':`${(upWin*100).toFixed(1)}%`} / DOWN ${downWin==null?'—':`${(downWin*100).toFixed(1)}%`} conservative win estimate · ${beatDistanceText}`;
-    $('indicatorSummary').className='notice '+((projection.upCanReachBeat&&upWin>=minimum)||(projection.downCanReachBeat&&downWin>=minimum)?'good':'warn');
-    $('indicatorScore').textContent=velocity==null?'—':`${velocity>0?'+':''}$${velocity.toFixed(2)}/s`;
-    $('modelProbability').textContent=projection.upCanReachBeat
-      ?`UP ${upWin==null?'—':`${(upWin*100).toFixed(1)}%`} · needs ${(minimum*100).toFixed(0)}%`
-      :projection.downCanReachBeat?`DOWN ${downWin==null?'—':`${(downWin*100).toFixed(1)}%`} · needs ${(minimum*100).toFixed(0)}%`:'No projected side';
-    $('netEdge').textContent=num(w.activeEntryThreshold)==null?'Outside 0:00–5:00 entry window':`≥ ${price(w.minTriggerAsk??0.05)} · ≤ ${price(w.activeEntryThreshold)}`;
-    const spot=num(indicator.spot)??num(feed.latestPrice),beat=num(w.priceToBeat);
-    $('btcSpot').textContent=spot==null?'—':`$${Number(spot).toLocaleString()} / ${beat==null?'—':`$${Number(beat).toLocaleString()}`}`;
+    const upEdge=num(w.edgeBySide?.UP),downEdge=num(w.edgeBySide?.DOWN);
+    const bestEdge=Math.max(upEdge??-1,downEdge??-1);
+    $('indicatorSummary').textContent=`UP ${upWin==null?'—':`${(upWin*100).toFixed(1)}%`} / DOWN ${downWin==null?'—':`${(downWin*100).toFixed(1)}%`} conservative probability · ${velocity==null?(feed.status||'BTC feed warming up'):`BTC 5s movement ${velocity>0?'+':''}$${velocity.toFixed(2)}/s`}`;
+    $('indicatorSummary').className='notice '+(bestEdge>=0.05?'good':'warn');
+    $('indicatorScore').textContent=bestEdge<0?'—':`${bestEdge>=0?'+':''}${(bestEdge*100).toFixed(1)}¢`;
+    $('modelProbability').textContent=`UP ${upWin==null?'—':`${(upWin*100).toFixed(1)}%`} · DOWN ${downWin==null?'—':`${(downWin*100).toFixed(1)}%`}`;
+    $('netEdge').textContent=`UP ${upEdge==null?'—':`${(upEdge*100).toFixed(1)}¢`} · DOWN ${downEdge==null?'—':`${(downEdge*100).toFixed(1)}¢`} · needs 5¢`;
+    $('btcSpot').textContent=`${money(w.windowSpentUsd)} / ${money(w.windowBudgetUsd)}`;
     const horizons=projection.horizonVelocities||{};
     const momentumRows=Object.entries(horizons).map(([key,value])=>
       `<div class="stat"><span>${esc(key)} velocity</span><b>${Number(value)>0?'+':''}$${Number(value).toFixed(2)}/s</b></div>`
     );
+    const beatBuffer=num(projection.beatBufferUsd);
     if(beatBuffer!=null)momentumRows.push(`<div class="stat"><span>15s average move</span><b>±$${beatBuffer.toFixed(2)}</b></div>`);
     const upBeat=num(projection.adjustedUpBeatPrice),downBeat=num(projection.adjustedDownBeatPrice);
     if(upBeat!=null)momentumRows.push(`<div class="stat"><span>Adjusted UP beat</span><b>$${upBeat.toLocaleString()}</b></div>`);
     if(downBeat!=null)momentumRows.push(`<div class="stat"><span>Adjusted DOWN beat</span><b>$${downBeat.toLocaleString()}</b></div>`);
     $('indicatorComponents').innerHTML=momentumRows.join('')||'<div class="empty">Waiting for sufficient live tick history</div>';
     renderSide('UP',w);renderSide('DOWN',w);
-    $('nextCheck').textContent=w.strategyActiveForWindow===false?'Next full window':'Every Binance tick + CLOB quote update';
-    $('nextShares').textContent=w.nextStakeUsd==null?'Cash below $100':`${money(w.nextStakeUsd)} including fees`;
+    $('nextCheck').textContent=w.strategyActiveForWindow===false?'Next full window':'Every Binance tick + CLOB update';
+    $('nextShares').textContent='10% Kelly · ≤2% entry';
     $('positions').innerHTML=(a.positions||[]).length?(a.positions||[]).slice(0,10).map(p=>{
       const pnl=num(p.unrealizedPnl);
-      return `<div class="row"><div class="rowMain"><b>${esc(p.side)} · ${Number(p.initialShares||p.shares||0).toFixed(2)} shares · entry ${price(p.entryPrice)}</b><small>${when(p.openedAt)} · trigger ${esc(p.triggerId||'—')} · conservative win estimate ${num(p.conservativeWinProbability)==null?'—':`${(Number(p.conservativeWinProbability)*100).toFixed(1)}%`} · total ${money(p.totalCost)} · buffer ±${money(p.beatBufferUsd)} · ETA ${num(p.projectedSecondsToBeat)==null?'—':`${Number(p.projectedSecondsToBeat).toFixed(1)}s`}</small></div><span class="${pnl==null?'amber':pnl>=0?'green':'red'}">${pnl==null?'Unpriced':money(pnl)}</span></div>`;
+      return `<div class="row"><div class="rowMain"><b>${esc(p.side)} · ${Number(p.shares||0).toFixed(2)} remaining / ${Number(p.initialShares||p.shares||0).toFixed(2)} shares · entry ${price(p.entryPrice)}</b><small>${when(p.openedAt)} · model edge ${num(p.expectedEdge)==null?'—':`${(Number(p.expectedEdge)*100).toFixed(1)}¢`} · stake ${money(p.totalCost)} · ${esc(p.exitReason||'monitoring exits')}</small></div><span class="${pnl==null?'amber':pnl>=0?'green':'red'}">${pnl==null?'Unpriced':money(pnl)}</span></div>`;
     }).join(''):'<div class="empty">No open positions</div>';
     $('tradeCount').textContent=`${a.totalClosed||0} closed`;
     $('history').innerHTML=(a.history||[]).length?(a.history||[]).slice(0,8).map(p=>{
-      const outcome=p.winner===p.side?'WIN':'LOSS';
-      return `<div class="row"><div class="rowMain"><b>${esc(p.side)} · ${outcome} · ${money(p.pnl)}</b><small>${when(p.closedAt)} · ${Number(p.initialShares||p.shares||0).toFixed(2)} shares · entry ${price(p.entryPrice)} · win estimate ${num(p.conservativeWinProbability)==null?'—':`${(Number(p.conservativeWinProbability)*100).toFixed(1)}%`} · trigger spend ${money(p.totalCost)}</small></div><span class="${(num(p.pnl)||0)>=0?'green':'red'}">${money(p.pnl)}</span></div>`;
+      const outcome=(num(p.pnl)||0)>0?'WIN':(num(p.pnl)||0)<0?'LOSS':'BREAK-EVEN';
+      return `<div class="row"><div class="rowMain"><b>${esc(p.side)} · ${outcome} · ${money(p.pnl)}</b><small>${when(p.closedAt)} · ${Number(p.initialShares||p.shares||0).toFixed(2)} shares · entry ${price(p.entryPrice)} · ${esc(p.exitReason||p.status||'settlement')}</small></div><span class="${(num(p.pnl)||0)>=0?'green':'red'}">${money(p.pnl)}</span></div>`;
     }).join(''):'<div class="empty">No settled trades yet</div>';
     $('equityLabel').textContent=money(a.equity);draw(a.equityCurve||[]);
     $('reset').textContent=s.ledgerReset

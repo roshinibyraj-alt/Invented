@@ -2,13 +2,14 @@
 const test=require('node:test'),assert=require('node:assert/strict');
 const fs=require('node:fs'),os=require('node:os'),path=require('node:path'),net=require('node:net');
 const {spawn}=require('node:child_process');
-test('real process archives and resets the previous CLOB dip history for momentum strategy', async t => {
+test('real process archives and resets previous CLOB dip history for fair-value strategy', async t => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'prewindow-ladder-start-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const file = path.join(dir, 'ledger.json');
   const now = Date.now(), start = Math.floor(now / 300000) * 300000 - 300000;
-  const Bot = require('../clob-dip-strategy-bot');
-  const PreviousStrategyId = Bot.MIGRATABLE_STRATEGY_IDS[0];
+   const PreviousBot = require('../clob-dip-strategy-bot');
+   const Bot = require('../fair-value-edge-bot');
+   const PreviousStrategyId = PreviousBot.MIGRATABLE_STRATEGY_IDS[0];
   const oldTrade = {
     id: 'legacy-trade-archived', strategyId: PreviousStrategyId,
     side: 'UP', windowStart: start, windowEnd: start + 300000, timeframe: '5m',
@@ -31,7 +32,7 @@ test('real process archives and resets the previous CLOB dip history for momentu
   };
   fs.writeFileSync(file, JSON.stringify({
     strategyId: oldTrade.strategyId,
-    historyResetRequestId: Bot.RESET_REQUEST_ID,
+     historyResetRequestId: PreviousBot.RESET_REQUEST_ID,
     ledgerReset: { at: 1234, initialCapital: 5000 },
     accounts: { '5m': { initialCapital: 5000, cash: 5044.75,
       positions: [openPosition], history: [oldTrade], equityCurve: [] } },
@@ -64,17 +65,13 @@ test('real process archives and resets the previous CLOB dip history for momentu
     }
     assert.ok(state, `HTTP startup timed out: ${output}`);
     assert.equal(state.strategy.id, Bot.STRATEGY.id);
-    assert.match(state.strategy.name, /momentum-to-beat fresh-trigger/i);
-    assert.match(state.strategy.entryRule, /from the moment the five-minute window opens/i);
-    assert.match(state.strategy.entryRule, /five-second BTCUSDT velocity only for momentum/i);
-    assert.match(state.strategy.entryRule, /trailing 15-second average-movement buffer/i);
-    assert.match(state.strategy.entryRule, /at least 55% conservative estimated chance/i);
-    assert.match(state.strategy.execution, /visible asks through \$0\.99/i);
+    assert.match(state.strategy.name, /adaptive fair-value edge/i);
+    assert.match(state.strategy.entryRule, /at least 5¢ per share/i);
+    assert.match(state.strategy.sizing, /5% cumulative spend per five-minute window/i);
     assert.equal(state.strategy.liveTradingEnabled, false);
     assert.equal(state.strategy.startingCapital, 20_000);
-    assert.equal(state.strategy.maxEntriesPerWindow, 20);
-    assert.equal(state.strategy.maxTriggerFiresPerSidePerWindow, 10);
-    assert.equal(state.model.type, 'Unvalidated BTC tick-momentum projection against Polymarket price-to-beat');
+    assert.equal(state.strategy.maxStakePerWindowPct, 0.05);
+    assert.equal(state.model.type, 'Conservative settlement probability versus fee-adjusted executable price');
     assert.equal(state.feed.btcPriceFeed, 'BINANCE_SPOT_MOVEMENT_PROXY');
     assert.equal(state.accounts['5m'].cash, 20_000);
     assert.equal(state.accounts['5m'].initialCapital, 20_000);

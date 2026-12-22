@@ -13,6 +13,7 @@ const PriceRungLadderBot = require('./price-rung-ladder-bot');
 const BtcPrewindowLadderBot = require('./btc-prewindow-ladder-bot');
 const AutonomousProbabilityBot = require('./autonomous-probability-bot');
 const ClobDipStrategyBot = require('./clob-dip-strategy-bot');
+const FairValueEdgeBot = require('./fair-value-edge-bot');
 const WICK_STRATEGY_ID = WickReclaimBot.STRATEGY.id;
 const WICK_HISTORY_RESET_REQUEST_ID = WickReclaimBot.RESET_REQUEST_ID;
 const PRICE_RECOVERY_STRATEGY_ID = PostOpenThresholdBot.STRATEGY.id;
@@ -20,6 +21,31 @@ const PRICE_RECOVERY_RESET_REQUEST_ID = PostOpenThresholdBot.RESET_REQUEST_ID;
 const PREVIOUS_PRICE_RECOVERY_STRATEGY_ID = PostOpenThresholdBot.PREVIOUS_STRATEGY_ID;
 async function restoreOrResetLedger(bot, savedLedger, strategyId) {
   const savedStrategyId = savedLedger?.snapshot?.strategy?.id || savedLedger?.strategyId;
+  if (strategyId === FairValueEdgeBot.STRATEGY.id) {
+    if (savedLedger && savedStrategyId === strategyId) {
+      if (savedLedger.historyResetRequestId === FairValueEdgeBot.RESET_REQUEST_ID) {
+        bot.restoreLedger(savedLedger);
+        await bot.flushLedger();
+        return 'restored';
+      }
+    }
+    if (savedLedger && ![
+      strategyId,
+      ...FairValueEdgeBot.PREVIOUS_STRATEGY_IDS,
+    ].includes(savedStrategyId)) {
+      throw new Error(`Cannot replace the unexpected paper ledger (${savedStrategyId || 'unknown strategy'}); the ledger was left untouched.`);
+    }
+    let archive = null;
+    if (savedLedger) {
+      if (!bot.ledgerStore?.archive) {
+        throw new Error('Cannot reset paper history without first archiving the complete ledger.');
+      }
+      archive = await bot.ledgerStore.archive(savedLedger);
+    }
+    bot.resetPaperHistory(savedLedger, archive, FairValueEdgeBot.RESET_REQUEST_ID);
+    await bot.flushLedger();
+    return savedLedger ? 'reset' : 'fresh';
+  }
   if (strategyId === ClobDipStrategyBot.STRATEGY.id) {
     if (savedLedger && savedStrategyId === strategyId
       && savedLedger.historyResetRequestId === ClobDipStrategyBot.RESET_REQUEST_ID) {
@@ -401,7 +427,7 @@ async function main() {
     return;
   }
 
-  const Bot = ClobDipStrategyBot;
+  const Bot = FairValueEdgeBot;
   const startServer = require('./server');
   const fs = require('node:fs');
   const path = require('node:path');
@@ -421,7 +447,7 @@ async function main() {
   bot.start();
   const server = startServer(bot, process.env.PORT || 3000);
 
-  console.log('MODE: PAPER ONLY -- The BTC momentum-to-beat strategy requires at least a 55% conservative Gaussian settlement-probability estimate using five-second Binance BTCUSDT velocity, a symmetric dynamic 15-second movement buffer, remaining time, and one-minute realized volatility. Fresh CLOB asks must be >= $0.05 and <= $0.50 to activate a $100 sweep including fees (max ask $0.99); up to 10 fires per side (20 total), five-second global gap. Binance is a spot proxy, not Chainlink; no live orders are enabled.');
+  console.log('MODE: PAPER ONLY -- The adaptive fair-value edge strategy enters when conservative settlement probability exceeds fee-inclusive visible asks by at least 5¢ per share. It uses 10% Kelly, capped at 2% of settled equity per entry and 5% cumulative spend per window. It can re-enter after a fresh edge re-arms; exits use edge fade, hard-loss, and trailing-profit rules. Binance remains a spot proxy for Chainlink settlement; no live orders are enabled.');
 
   let stopping = false;
   const shutdown = async () => {
