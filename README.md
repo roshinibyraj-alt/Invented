@@ -5,7 +5,7 @@ The service paper-trades Polymarket BTC five-minute UP/DOWN markets. It compares
 ## Active strategy
 
 - From the moment each five-minute window opens, calculate BTCUSDT velocity from the latest five seconds only. On each fresh tick, calculate a dynamic symmetric buffer from the mean absolute one-second BTCUSDT movement sampled over the trailing 15 seconds. Estimate settlement probability using that velocity, a bounded five-second momentum extension, remaining time, one-minute realized volatility, and the dynamic buffer. A projected side must reach a conservative estimated win probability of at least 55% before it can enter.
-- From 0:00 elapsed until the window closes, either projected side may trigger when its fresh best ask is at least $0.05 and strictly below $0.40. The $0.40 value is an activation threshold; the taker sweep may pay up to $0.99.
+- From 0:00 elapsed until the window closes, either projected side may trigger when its fresh best ask is at least $0.05 and at or below $0.70. The $0.70 value is an activation threshold; the taker sweep may pay up to $0.99.
 - Fire once on each newly qualifying setup, independently by side, with at least five seconds between fires. A side rearms only after its full setup becomes false. Each side has a 10-fire limit, for up to 20 total fires per window.
 - Each trigger spends up to $100 total including the market’s fees, using visible ask depth and a maximum sweep ask of $0.99. The eligible ask band controls activation; it does not cap later levels in the sweep. If visible depth is limited, the paper fill is partial.
 - Positions remain open through official market resolution. There is no early take-profit or stop-loss.

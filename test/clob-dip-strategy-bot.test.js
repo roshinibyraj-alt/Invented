@@ -154,12 +154,12 @@ test('strategy is paper-only with fixed fresh-trigger budgets and one uniform as
   assert.equal(strategy.maxSweepAsk, 0.99);
   assert.equal(strategy.entryWindowStartsAfterSecondsElapsed, 0);
   assert.equal(strategy.minimumWinProbability, 0.55);
-  assert.equal(strategy.entryThresholds['0sElapsedToWindowClose'], 0.4);
+  assert.equal(strategy.entryThresholds['0sElapsedToWindowClose'], 0.7);
   assert.equal(Object.hasOwn(strategy, 'shadowEntriesPerWindow'), false);
   assert.match(strategy.entryRule, /five-second BTCUSDT velocity only for momentum/i);
   assert.match(strategy.entryRule, /trailing 15-second average-movement buffer/i);
   assert.match(strategy.entryRule, /from the moment the five-minute window opens/i);
-  assert.match(strategy.entryRule, /strictly below \$0\.40/i);
+  assert.match(strategy.entryRule, /at or below \$0\.70/i);
   assert.match(strategy.entryRule, /up to 10 UP and 10 DOWN fires per window/i);
   assert.match(strategy.entryRule, /at least five seconds between all fires/i);
   assert.match(strategy.entryRule, /at least 55% conservative estimated chance/i);
@@ -267,7 +267,7 @@ test('a fast DOWN projection cannot bypass a low DOWN probability when UP probab
   assert.match(f.bot.records['5m'].decision.reason, /DOWN momentum projection estimates only 12\.0%/i);
 });
 
-test('buys $100 including fees when a projected UP cross has an ask below $0.40', () => {
+test('buys $100 including fees when a projected UP cross has an ask below the $0.70 ceiling', () => {
   const f = fixture();
   f.at(180, { upAsk: 0.25, downAsk: 0.6 });
   const position = f.bot.accounts['5m'].positions[0];
@@ -275,7 +275,7 @@ test('buys $100 including fees when a projected UP cross has an ask below $0.40'
   assert.equal(position.initialShares, 400);
   assert.equal(position.riskBudget, 100);
   assert.equal(position.triggerBudgetUsd, 100);
-  assert.equal(position.triggerThreshold, 0.4);
+  assert.equal(position.triggerThreshold, 0.7);
   assert.equal(position.maxSweepAsk, 0.99);
   assert.equal(position.totalCost, 100);
   assert.equal(f.bot.accounts['5m'].cash, 4900);
@@ -287,7 +287,7 @@ test('a continuing qualifying setup fires once and rearms only after becoming fa
   f.at(180, { upAsk: 0.25, downAsk: 0.6 });
   f.at(181, { upAsk: 0.25, downAsk: 0.6 });
   assert.equal(f.bot.accounts['5m'].positions.length, 1);
-  f.at(182, { upAsk: 0.40, downAsk: 0.6 });
+  f.at(182, { upAsk: 0.701, downAsk: 0.6 });
   f.at(185, { upAsk: 0.25, downAsk: 0.6 });
   assert.equal(f.bot.accounts['5m'].positions.length, 2);
   assert.equal(f.bot.accounts['5m'].positions[0].triggerId, `${START}-UP-2`);
@@ -428,14 +428,14 @@ test('a trigger latch survives restart and only rearms after the setup becomes f
   assert.equal(restarted.bot.windowSchedules[String(START)].lastTriggerAt, START + 180_000);
   restarted.at(181, { upAsk: 0.25, downAsk: 0.6 });
   assert.equal(restarted.bot.accounts['5m'].positions.length, 1);
-  restarted.at(182, { upAsk: 0.40, downAsk: 0.6 });
+  restarted.at(182, { upAsk: 0.701, downAsk: 0.6 });
   restarted.at(184, { upAsk: 0.25, downAsk: 0.6 });
   assert.equal(restarted.bot.accounts['5m'].positions.length, 1);
   restarted.at(185, { upAsk: 0.25, downAsk: 0.6 });
   assert.equal(restarted.bot.accounts['5m'].positions.length, 2);
 });
 
-test('the same below-$0.40 trigger applies to DOWN late in the window', () => {
+test('the at-or-below-$0.70 trigger applies to DOWN late in the window', () => {
   const f = fixture({
     indicatorResult: at => signal(at, {
       side: null,
@@ -456,28 +456,28 @@ test('the same below-$0.40 trigger applies to DOWN late in the window', () => {
       },
     }),
   });
-  f.at(240, { upAsk: 0.7, downAsk: 0.40 });
+  f.at(240, { upAsk: 0.7, downAsk: 0.701 });
   assert.equal(f.bot.accounts['5m'].positions.length, 0);
-  f.at(241, { upAsk: 0.7, downAsk: 0.399 });
+  f.at(241, { upAsk: 0.7, downAsk: 0.70 });
   assert.equal(f.bot.accounts['5m'].positions.length, 1);
   assert.equal(f.bot.accounts['5m'].positions[0].side, 'DOWN');
-  assert.equal(f.bot.accounts['5m'].positions[0].triggerThreshold, 0.4);
+  assert.equal(f.bot.accounts['5m'].positions[0].triggerThreshold, 0.7);
 });
 
-test('entry is eligible immediately at window open and requires a best ask strictly below $0.40', () => {
+test('entry is eligible immediately at window open with a best ask at the $0.70 ceiling', () => {
   const f = fixture();
-  f.at(0, { upAsk: 0.399, downAsk: 0.7 });
+  f.at(0, { upAsk: 0.70, downAsk: 0.7 });
   assert.equal(f.bot.accounts['5m'].positions.length, 1);
-  assert.equal(f.bot.accounts['5m'].positions[0].triggerThreshold, 0.4);
+  assert.equal(f.bot.accounts['5m'].positions[0].triggerThreshold, 0.7);
 });
 
-test('the $0.40 activation threshold remains in force from window open through close', () => {
+test('the $0.70 activation threshold remains in force from window open through close', () => {
   const f = fixture();
-  f.at(0, { upAsk: 0.40, downAsk: 0.6 });
+  f.at(0, { upAsk: 0.701, downAsk: 0.7 });
   assert.equal(f.bot.accounts['5m'].positions.length, 0);
-  f.at(299, { upAsk: 0.25, downAsk: 0.6 });
+  f.at(299, { upAsk: 0.70, downAsk: 0.7 });
   assert.equal(f.bot.accounts['5m'].positions.length, 1);
-  assert.equal(f.bot.accounts['5m'].positions[0].triggerThreshold, 0.4);
+  assert.equal(f.bot.accounts['5m'].positions[0].triggerThreshold, 0.7);
 });
 
 test('a best ask below $0.05 is blocked, while exactly $0.05 remains eligible', () => {

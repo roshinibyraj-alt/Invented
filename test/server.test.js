@@ -101,7 +101,7 @@ test('compact dashboard state keeps chart extrema and avoids returning the full 
       entryRule: 'Median BTC momentum projection', maxBuysPerWindow: null,
       maxEntriesPerWindow: null, triggerBudgetUsd: 100, minTriggerAsk: 0.05, maxSweepAsk: 0.99,
       entryWindowStartsAfterSecondsElapsed: 0,
-      entryThresholds: { '0sElapsedToWindowClose': 0.4 },
+      entryThresholds: { '0sElapsedToWindowClose': 0.7 },
       version: 7,
       evaluationMode: 'Every fresh Binance trade tick and CLOB book refresh',
       maxSharesPerWindow: 800, privateDetail: 'not for dashboard',
@@ -135,7 +135,7 @@ test('compact dashboard state keeps chart extrema and avoids returning the full 
         lastTriggerAt: 1900,
         entryBudgetUsd: 100,
         minTriggerAsk: 0.05,
-        activeEntryThreshold: 0.4,
+        activeEntryThreshold: 0.7,
         maxSweepAsk: 0.99,
         priceToBeat: 100050,
         momentumProjection: {
@@ -230,7 +230,7 @@ test('compact dashboard state keeps chart extrema and avoids returning the full 
     assert.equal(result.currentWindow.nextEntryShares, 100);
     assert.equal(result.currentWindow.entryBudgetUsd, 100);
     assert.equal(result.currentWindow.minTriggerAsk, 0.05);
-    assert.equal(result.currentWindow.activeEntryThreshold, 0.4);
+    assert.equal(result.currentWindow.activeEntryThreshold, 0.7);
     assert.equal(result.currentWindow.maxSweepAsk, 0.99);
     assert.equal(result.currentWindow.maximumEntriesPerWindow, 20);
     assert.equal(result.currentWindow.maxTriggerFiresPerSidePerWindow, 10);
@@ -256,7 +256,7 @@ test('compact dashboard state keeps chart extrema and avoids returning the full 
     assert.equal(result.strategy.minTriggerAsk, 0.05);
     assert.equal(result.strategy.maxSweepAsk, 0.99);
     assert.deepEqual(result.strategy.entryThresholds, {
-      '0sElapsedToWindowClose': 0.4,
+      '0sElapsedToWindowClose': 0.7,
     });
    assert.equal(result.feed.source, 'Polymarket CLOB + Binance');
    assert.equal(result.feed.btcPriceFeed, 'BINANCE_SPOT_PROXY');

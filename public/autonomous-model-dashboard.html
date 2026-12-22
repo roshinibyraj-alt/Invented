@@ -60,7 +60,7 @@
       <div class="stat"><span>Rearm rule</span><b>One per fresh setup</b></div>
       <div class="stat"><span>Minimum win estimate</span><b>55%</b></div>
       <div class="stat"><span>Entry window</span><b>0:00–5:00 elapsed</b></div>
-      <div class="stat"><span>Trigger ask</span><b>≥ $0.05 and &lt; $0.40</b></div>
+      <div class="stat"><span>Trigger ask</span><b>≥ $0.05 and ≤ $0.70</b></div>
       <div class="stat"><span>Sweep cap</span><b>Asks through $0.99</b></div>
       <div class="stat"><span>BTC data</span><b>Binance proxy · not Chainlink</b></div>
       <div class="stat"><span>Execution</span><b>Paper taker + fees</b></div>
@@ -90,7 +90,7 @@
     <details><summary>Strategy rules</summary>
       <div class="list" style="margin-top:9px">
         <div class="row"><div class="rowMain"><b>Momentum and win-probability gate</b><small>Estimate settlement probability from five-second BTCUSDT velocity, a five-second momentum extension, remaining time, realized one-minute volatility, and the trailing 15-second movement buffer. The projected side must show at least a 55% conservative model estimate before entry. This is not an empirically calibrated win rate or a guarantee.</small></div></div>
-        <div class="row"><div class="rowMain"><b>Entry price gates</b><small>Evaluate from the moment the window opens until it closes. Either projected side’s best ask must be at least $0.05 and strictly below $0.40. This is the activation threshold; the taker sweep may continue through asks up to $0.99.</small></div></div>
+        <div class="row"><div class="rowMain"><b>Entry price gates</b><small>Evaluate from the moment the window opens until it closes. Either projected side’s best ask must be at least $0.05 and at or below $0.70. This is the activation threshold; the taker sweep may continue through asks up to $0.99.</small></div></div>
         <div class="row"><div class="rowMain"><b>Fresh triggers</b><small id="triggerPolicy">UP 0/10 · DOWN 0/10 · 0/20 total · 5s minimum gap</small><small>Each side can fire up to 10 times per window (20 total). A side rearms only after its setup becomes false; all fires remain at least five seconds apart.</small></div></div>
         <div class="row"><div class="rowMain"><b>Paper fills and exits</b><small>Each trigger spends up to $100 total, including market fees, against visible ask depth. The sweep can pay up to $0.99 per share after the eligible ask band is met. Hold every position to official resolution. No live orders are used.</small></div></div>
         <div class="row"><div class="rowMain"><b>Data limitation</b><small>Polymarket’s price-to-beat provides the opening reference. Binance BTCUSDT ticks approximate price movement, but they are not Chainlink settlement ticks. The strategy is paper-only and has no established profitability.</small></div></div>
@@ -174,7 +174,7 @@
     $('modelProbability').textContent=projection.upCanReachBeat
       ?`UP ${upWin==null?'—':`${(upWin*100).toFixed(1)}%`} · needs ${(minimum*100).toFixed(0)}%`
       :projection.downCanReachBeat?`DOWN ${downWin==null?'—':`${(downWin*100).toFixed(1)}%`} · needs ${(minimum*100).toFixed(0)}%`:'No projected side';
-    $('netEdge').textContent=num(w.activeEntryThreshold)==null?'Outside 0:00–5:00 entry window':`≥ ${price(w.minTriggerAsk??0.05)} · < ${price(w.activeEntryThreshold)}`;
+    $('netEdge').textContent=num(w.activeEntryThreshold)==null?'Outside 0:00–5:00 entry window':`≥ ${price(w.minTriggerAsk??0.05)} · ≤ ${price(w.activeEntryThreshold)}`;
     const spot=num(indicator.spot)??num(feed.latestPrice),beat=num(w.priceToBeat);
     $('btcSpot').textContent=spot==null?'—':`$${Number(spot).toLocaleString()} / ${beat==null?'—':`$${Number(beat).toLocaleString()}`}`;
     const horizons=projection.horizonVelocities||{};
