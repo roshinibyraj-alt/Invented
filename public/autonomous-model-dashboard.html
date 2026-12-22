@@ -61,7 +61,7 @@
       <div class="stat"><span>Maximum entry risk</span><b>2% per entry</b></div>
       <div class="stat"><span>Window exposure cap</span><b>5% of settled equity</b></div>
       <div class="stat"><span>Minimum net edge</span><b>5¢ per share</b></div>
-      <div class="stat"><span>New entry cutoff</span><b>20 seconds remaining</b></div>
+      <div class="stat"><span>Entry and position cutoff</span><b id="windowCutoff">3:00 after open</b></div>
       <div class="stat"><span>Execution</span><b>Paper taker + fees</b></div>
     </div>
     <div id="reset" class="reset"></div>
@@ -91,8 +91,8 @@
         <div class="row"><div class="rowMain"><b>Value entry</b><small>Compare the conservative settlement estimate with each executable ask plus its taker fee. Enter only when the estimated advantage is at least 5¢ per share; rearm below 2.5¢ and wait 15 seconds before the next entry on that side.</small></div></div>
         <div class="row"><div class="rowMain"><b>Variable sizing</b><small>Use 10% Kelly sizing, capped at 2% of settled equity per entry and 5% cumulative spend per window. A losing trade never increases the next stake.</small></div></div>
         <div class="row"><div class="rowMain"><b>Repeated entries</b><small>Re-evaluate both sides on each fresh BTC tick or CLOB update. A side can re-enter after its edge falls below 2.5¢ and later recovers to 5¢, with at least 15 seconds between same-side entries; total spend remains capped.</small></div></div>
-        <div class="row"><div class="rowMain"><b>Exit management</b><small>Sell into visible bids if the market price reaches the estimated hold value or a position loses 35% of entry value. After a 25% gain, trail with a 20% peak pullback (minimum 6¢); the stop threshold cannot fall below the bid needed to cover fee-adjusted entry cost. Remaining shares settle normally.</small></div></div>
-        <div class="row"><div class="rowMain"><b>Risk and data limits</b><small>This remains an uncalibrated paper model, not a profitability claim. Binance spot is a proxy for Chainlink settlement. Existing positions from the prior strategy remain open to settlement.</small></div></div>
+        <div class="row"><div class="rowMain"><b>Exit management</b><small>Set a fixed stop 10¢ below average entry. After a 10¢ rise, trail the exit stop 10¢ below the peak bid. Keep the existing model-value exit. At 3:00 after the window opens, stop entries and sell remaining shares against visible bids; retry shares that lack book depth.</small></div></div>
+        <div class="row"><div class="rowMain"><b>Risk and data limits</b><small>This remains an uncalibrated paper model, not a profitability claim. Binance spot is a proxy for Chainlink settlement. Shares that cannot be exited by the three-minute cutoff remain subject to official resolution.</small></div></div>
       </div>
     </details>
   </section>
@@ -108,6 +108,7 @@
   const money=v=>num(v)==null?'—':'$'+num(v).toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2});
   const price=v=>num(v)==null?'—':'$'+num(v).toFixed(3);
   const signed=v=>num(v)==null?'—':(num(v)>0?'+':'')+num(v).toFixed(2);
+  const gap=v=>num(v)==null?'—':Math.abs(Number(v)*100).toFixed(1)+'¢';
   const when=v=>v?new Date(Number(v)).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit',second:'2-digit'}):'—';
   const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   function draw(points){
@@ -150,6 +151,9 @@
     $('openCount').textContent=String(a.positions?.length||0);$('openLabel').textContent=String(a.positions?.length||0);
     $('windowTitle').textContent=w.title||'Finding current BTC window';
     $('clock').textContent=w.start?`${Math.floor(w.secondsElapsed/60)}:${String(w.secondsElapsed%60).padStart(2,'0')} elapsed · ${w.secondsRemaining}s left`:'—';
+    $('windowCutoff').textContent=w.windowCutoffReached
+      ?'Reached · entries stopped · closing positions'
+      :'3:00 after open · stop entries and close positions';
     const upCount=Math.max(0,Number(w.triggerStates?.UP?.triggerCount)||0);
     const downCount=Math.max(0,Number(w.triggerStates?.DOWN?.triggerCount)||0);
     const action=d.action||w.phase||'WAIT';
@@ -185,7 +189,20 @@
     $('nextShares').textContent='10% Kelly · ≤2% entry';
     $('positions').innerHTML=(a.positions||[]).length?(a.positions||[]).slice(0,10).map(p=>{
       const pnl=num(p.unrealizedPnl);
-      return `<div class="row"><div class="rowMain"><b>${esc(p.side)} · ${Number(p.shares||0).toFixed(2)} remaining / ${Number(p.initialShares||p.shares||0).toFixed(2)} shares · entry ${price(p.entryPrice)}</b><small>${when(p.openedAt)} · model edge ${num(p.expectedEdge)==null?'—':`${(Number(p.expectedEdge)*100).toFixed(1)}¢`} · stake ${money(p.totalCost)} · ${esc(p.exitReason||'monitoring exits')}</small></div><span class="${pnl==null?'amber':pnl>=0?'green':'red'}">${pnl==null?'Unpriced':money(pnl)}</span></div>`;
+      const stopDistance=num(p.stopDistance);
+      const targetDistance=num(p.takeProfitDistance);
+      const trailDistance=num(p.trailingDistance);
+      const stopText=stopDistance==null?'SL distance unavailable'
+        :stopDistance>=0?`${gap(stopDistance)} above active SL`
+          :`${gap(stopDistance)} below active SL`;
+      const targetText=p.trailingActive
+        ?`TP trail active · ${price(p.trailingStopBid)} stop · ${trailDistance==null?'gap unavailable':`${gap(trailDistance)} above trail`}`
+        :p.takeProfitActivationBid==null?'TP trail unavailable above $1.00'
+          :`TP trail starts ${price(p.takeProfitActivationBid)} · ${targetDistance==null?'gap unavailable':`${gap(targetDistance)} to trigger`}`;
+      const cutoffText=Number(p.secondsToCutoff)>0
+        ?`cutoff in ${Math.floor(p.secondsToCutoff/60)}:${String(p.secondsToCutoff%60).padStart(2,'0')}`
+        :'cutoff reached · closing';
+      return `<div class="row"><div class="rowMain"><b>${esc(p.side)} · ${Number(p.shares||0).toFixed(2)} remaining / ${Number(p.initialShares||p.shares||0).toFixed(2)} shares · entry ${price(p.entryPrice)}</b><small>${when(p.openedAt)} · bid ${price(p.bestBidForExit)} · fixed SL ${price(p.stopLossBid)} · ${stopText}</small><small>${targetText} · ${cutoffText}</small><small>Model edge ${num(p.expectedEdge)==null?'—':`${(Number(p.expectedEdge)*100).toFixed(1)}¢`} · stake ${money(p.totalCost)} · ${esc(p.exitReason||'monitoring exits')}</small></div><span class="${pnl==null?'amber':pnl>=0?'green':'red'}">${pnl==null?'Unpriced':money(pnl)}</span></div>`;
     }).join(''):'<div class="empty">No open positions</div>';
     $('tradeCount').textContent=`${a.totalClosed||0} closed`;
     $('history').innerHTML=(a.history||[]).length?(a.history||[]).slice(0,8).map(p=>{

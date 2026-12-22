@@ -57,11 +57,14 @@ test('compact dashboard state includes opposite-side market buys, phase and exit
       initialCapital: 5000, cash: 4900, settledBalance: 5000, realizedPnl: 0,
       equity: 5000, reservedCash: 40, availableCash: 4860, activeOrders: 1,
       positions: [{ id: 'position-1', side: 'UP', rungId: 'R1', shares: 100,
-        initialShares: 100, entryPrice: 0.39, mark: { bid: 0.38 }, unrealizedPnl: -1 }],
+        initialShares: 100, entryPrice: 0.39, mark: { bid: 0.38 }, unrealizedPnl: -1,
+        stopLossBid: 0.29, takeProfitActivationBid: 0.49, activeStopBid: 0.29,
+        bestBidForExit: 0.38, stopDistance: 0.09, takeProfitDistance: 0.11, secondsToCutoff: 75 }],
       history: [], equityCurve: [],
     } },
     currentWindow: {
       title: 'BTC Up or Down', secondsElapsed: 65, secondsRemaining: 235,
+      windowCutoffSeconds: 180, windowCutoffReached: false,
       phase: 'POSITIONS_OPEN', crossedAboveNinety: true, exitTriggered: false,
       exitReason: null,
       sideReentryCooldownMs: 15_000,
@@ -101,8 +104,14 @@ test('compact dashboard state includes opposite-side market buys, phase and exit
   assert.equal(state.currentWindow.edgeSnapshot.indicator.privateDetail, undefined);
   assert.equal(state.currentWindow.cooldownBySide.DOWN.remainingMs, 6500);
   assert.equal(state.strategy.sideReentryCooldownMs, 15_000);
+  assert.equal(state.currentWindow.windowCutoffSeconds, 180);
+  assert.equal(state.currentWindow.windowCutoffReached, false);
   assert.equal(state.accounts['5m'].reservedCash, 40);
   assert.equal(state.accounts['5m'].positions[0].rungId, 'R1');
+  assert.equal(state.accounts['5m'].positions[0].stopLossBid, 0.29);
+  assert.equal(state.accounts['5m'].positions[0].takeProfitActivationBid, 0.49);
+  assert.equal(state.accounts['5m'].positions[0].stopDistance, 0.09);
+  assert.equal(state.accounts['5m'].positions[0].secondsToCutoff, 75);
 });
 
 test('compact dashboard state keeps chart extrema and avoids returning the full paper ledger', async t => {
@@ -399,7 +408,8 @@ test('root and paired routes serve the BTC fair-value edge paper dashboard', asy
   assert.match(html, /estimated advantage is at least 5¢ per share/i);
   assert.match(html, /id="tradeCount"/);
   assert.match(html, /10% Kelly sizing/i);
-  assert.match(html, /35% of entry value/i);
+  assert.match(html, /fixed stop 10¢ below average entry/i);
+  assert.match(html, /At 3:00 after the window opens, stop entries and sell remaining shares/i);
   assert.match(html, /Binance spot is a proxy for Chainlink settlement/i);
   assert.match(html, /PAPER ONLY/i);
   assert.match(html, /color-scheme:\s*dark/i);

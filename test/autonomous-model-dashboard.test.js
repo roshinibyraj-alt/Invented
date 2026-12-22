@@ -53,6 +53,9 @@ test('mobile dashboard renders fair-value edges, adaptive sizing, exits and pape
       positions: [{
         side: 'UP', shares: 10, initialShares: 10, entryPrice: 0.4, cost: 4,
         entryFees: 0, openedAt: 1000, slotSecond: 20, riskBudget: 50, unrealizedPnl: 1,
+        bestBidForExit: 0.44, stopLossBid: 0.30, activeStopBid: 0.30,
+        takeProfitActivationBid: 0.50, trailingActive: false,
+        stopDistance: 0.14, takeProfitDistance: 0.06, secondsToCutoff: 120,
         triggerId: '100-UP-1', triggerThreshold: 0.3, totalCost: 4,
         projectedSecondsToBeat: 9.6, beatBufferUsd: 10, adjustedBeatPrice: 100060,
         conservativeWinProbability: 0.72, expectedEdge: 0.11,
@@ -146,7 +149,10 @@ test('mobile dashboard renders fair-value edges, adaptive sizing, exits and pape
   assert.match(elements.get('downSignal').textContent, /-21\.0¢ net edge/);
   assert.equal(elements.get('openCount').textContent, '1');
   assert.match(elements.get('positions').innerHTML, /UP · 10\.00 remaining \/ 10\.00 shares · entry \$0\.400/);
-  assert.match(elements.get('positions').innerHTML, /model edge 11\.0¢/);
+  assert.match(elements.get('positions').innerHTML, /bid \$0\.440 · fixed SL \$0\.300 · 14\.0¢ above active SL/);
+  assert.match(elements.get('positions').innerHTML, /TP trail starts \$0\.500 · 6\.0¢ to trigger/);
+  assert.match(elements.get('positions').innerHTML, /cutoff in 2:00/);
+  assert.match(elements.get('positions').innerHTML, /model edge 11\.0¢/i);
   assert.match(elements.get('positions').innerHTML, /\$1\.00/);
   assert.match(elements.get('history').innerHTML, /DOWN · WIN/);
 });
@@ -209,9 +215,10 @@ test('dashboard explains fair-value entries, bounded sizing, exits, and data lim
   assert.match(html, /estimated advantage is at least 5¢ per share/i);
   assert.match(html, /capped at 2% of settled equity per entry and 5% cumulative spend per window/i);
   assert.match(html, /A losing trade never increases the next stake/i);
-  assert.match(html, /35% of entry value/i);
-  assert.match(html, /After a 25% gain, trail with a 20% peak pullback/i);
-  assert.match(html, /fee-adjusted entry cost/i);
+  assert.match(html, /fixed stop 10¢ below average entry/i);
+  assert.match(html, /After a 10¢ rise, trail the exit stop 10¢ below the peak bid/i);
+  assert.match(html, /At 3:00 after the window opens, stop entries and sell remaining shares/i);
+  assert.match(html, /Entry and position cutoff/);
   assert.doesNotMatch(html, /Shadow test · signals 2 and 3/);
   assert.match(html, /id="nextShares"/);
   assert.match(html, /Binance spot is a proxy for Chainlink settlement/i);

@@ -31,8 +31,9 @@ test('paper startup banner describes the fair-value edge strategy and blocks liv
   assert.match(source, /10% Kelly/i);
   assert.match(source, /2% of settled equity per entry/i);
   assert.match(source, /5% cumulative spend per window/i);
-  assert.match(source, /35% of entry value/i);
-  assert.match(source, /25% gain when price gives back 20% of its peak/i);
+  assert.match(source, /fixed 10¢ stop/i);
+  assert.match(source, /10¢ trailing distance after a 10¢ favorable move/i);
+  assert.match(source, /At 3 minutes into each window, entries stop/i);
   assert.match(source, /startingCapital: STARTING_CAPITAL/);
   assert.match(source, /no live orders are enabled/i);
   assert.match(source, /const Bot = FairValueEdgeBot/);
