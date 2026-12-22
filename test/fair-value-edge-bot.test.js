@@ -81,21 +81,22 @@ function makeFixture({ probability = 0.8, upAsk = 0.45, upBid = 0.44 } = {}) {
 test('new strategy uses fair value, variable fractional-Kelly sizing, and explicit exposure caps', () => {
   const strategy = FairValueEdgeBot.STRATEGY;
   assert.equal(strategy.liveTradingEnabled, false);
-  assert.equal(strategy.version, 5);
+  assert.equal(strategy.version, 6);
   assert.equal(strategy.minimumNetEdge, 0.05);
-  assert.equal(strategy.stopLossMove, 0.10);
-  assert.equal(strategy.takeProfitActivationMove, 0.10);
-  assert.equal(strategy.trailingDistance, 0.10);
+  assert.equal(strategy.minimumEntryPrice, 0.25);
+  assert.equal(strategy.stopLossMove, 0.15);
+  assert.equal(strategy.takeProfitActivationMove, 0.15);
+  assert.equal(strategy.trailingDistance, 0.15);
   assert.equal(strategy.trailingCooldownMs, 15_000);
   assert.equal(strategy.windowCutoffSeconds, 180);
   assert.equal(strategy.kellyFraction, 0.1);
   assert.equal(strategy.maxStakePerEntryPct, 0.02);
   assert.equal(strategy.maxStakePerWindowPct, 0.05);
   assert.match(strategy.sizing, /Never increase size to recover a loss/);
-  assert.match(strategy.entryRule, /no fixed token-price band/);
-  assert.match(strategy.exitRule, /fixed \$0\.10/);
-  assert.match(strategy.exitRule, /15-second cooldown from entry/i);
-  assert.match(strategy.exitRule, /remains active immediately/i);
+  assert.match(strategy.entryRule, /never enter below a \$0\.25 best ask/i);
+  assert.match(strategy.exitRule, /fixed \$0\.15/);
+  assert.match(strategy.exitRule, /first 15 seconds.*hard stop and trailing stop are inactive/i);
+  assert.match(strategy.exitRule, /model-value exit remains active during cooldown/i);
   assert.match(strategy.exitRule, /three minutes/);
 });
 
@@ -186,26 +187,26 @@ test('trailing stop waits 15 seconds, then tracks post-cooldown peaks and exits 
   f.tick(30);
   const position = f.bot.accounts['5m'].positions[0];
   assert.ok(position);
-  assert.ok(Math.abs(position.stopLossBid - 0.35) < 1e-9);
-  assert.ok(Math.abs(position.takeProfitActivationBid - 0.55) < 1e-9);
+  assert.ok(Math.abs(position.stopLossBid - 0.30) < 1e-9);
+  assert.ok(Math.abs(position.takeProfitActivationBid - 0.60) < 1e-9);
   assert.equal(position.trailingCooldownRemainingMs, 15_000);
   // Simulate an open position restored from the prior release, which has no
   // cooldown metadata and may have an old pre-cooldown peak.
   delete position.trailingEligibleAt;
   position.peakBid = 0.80;
-  f.tick(40, { ask: 0.56, bid: 0.55 });
+  f.tick(40, { ask: 0.61, bid: 0.60 });
   assert.equal(position.trailingActive, false);
   assert.equal(position.peakBid, null);
   f.tick(45, { ask: 0.51, bid: 0.50 });
   assert.equal(position.trailingActive, false);
   assert.equal(position.trailingCooldownRemainingMs, 0);
   assert.equal(position.peakBid, 0.50);
-  f.tick(46, { ask: 0.56, bid: 0.55 });
+  f.tick(46, { ask: 0.61, bid: 0.60 });
   assert.equal(position.trailingActive, true);
   assert.ok(Math.abs(position.trailingStopBid - 0.45) < 1e-9);
-  f.tick(50, { ask: 0.66, bid: 0.65 });
-  assert.ok(Math.abs(position.trailingStopBid - 0.55) < 1e-9);
-  f.tick(55, { ask: 0.55, bid: 0.54 });
+  f.tick(50, { ask: 0.76, bid: 0.75 });
+  assert.ok(Math.abs(position.trailingStopBid - 0.60) < 1e-9);
+  f.tick(55, { ask: 0.60, bid: 0.59 });
   assert.equal(f.bot.accounts['5m'].positions.length, 0);
   assert.equal(f.bot.accounts['5m'].history.length, 1);
   assert.equal(f.bot.accounts['5m'].history[0].status, 'CLOSED_BY_STRATEGY');
@@ -213,14 +214,21 @@ test('trailing stop waits 15 seconds, then tracks post-cooldown peaks and exits 
   assert.ok(f.bot.accounts['5m'].history[0].pnl > 0);
 });
 
-test('fixed 10¢ stop-loss exits when the best bid reaches entry minus 10¢', () => {
+test('hard stop ignores adverse bids during cooldown, then activates at 15 seconds', () => {
   const f = makeFixture({ probability: 0.9, upAsk: 0.45, upBid: 0.44 });
   f.tick(30);
   const position = f.bot.accounts['5m'].positions[0];
   assert.ok(position);
-  f.tick(40, { ask: 0.36, bid: 0.35 });
+  f.tick(40, { ask: 0.16, bid: 0.15 });
+  assert.equal(f.bot.accounts['5m'].positions.length, 1);
+  assert.equal(position.stopLossActive, false);
+  assert.equal(position.stopLossCooldownRemainingMs, 5_000);
+  f.tick(44, { ask: 0.16, bid: 0.15 });
+  assert.equal(f.bot.accounts['5m'].positions.length, 1);
+  assert.equal(position.stopLossCooldownRemainingMs, 1_000);
+  f.tick(45, { ask: 0.31, bid: 0.30 });
   assert.equal(f.bot.accounts['5m'].positions.length, 0);
-  assert.equal(f.bot.accounts['5m'].history[0].exitReason, 'fixed 10¢ stop-loss');
+  assert.equal(f.bot.accounts['5m'].history[0].exitReason, 'fixed 15¢ stop-loss');
 });
 
 test('live snapshot shows current stop and target distances for each open position', () => {
@@ -231,14 +239,31 @@ test('live snapshot shows current stop and target distances for each open positi
   const position = snapshot.accounts['5m'].positions[0];
   assert.equal(position.bestBidForExit, 0.44);
   assert.equal(position.trailingCooldownRemainingMs, 15_000);
+  assert.equal(position.stopLossCooldownRemainingMs, 15_000);
+  assert.equal(position.stopLossActive, false);
+  assert.equal(position.activeStopBid, null);
+  assert.equal(position.stopDistance, null);
   assert.equal(position.trailingCooldownActive, true);
   assert.equal(position.trailingActive, false);
-  assert.ok(Math.abs(position.stopLossBid - 0.35) < 1e-9);
-  assert.ok(Math.abs(position.takeProfitActivationBid - 0.55) < 1e-9);
-  assert.ok(Math.abs(position.stopDistance - 0.09) < 1e-9);
-  assert.ok(Math.abs(position.takeProfitDistance - 0.11) < 1e-9);
+  assert.ok(Math.abs(position.stopLossBid - 0.30) < 1e-9);
+  assert.ok(Math.abs(position.takeProfitActivationBid - 0.60) < 1e-9);
+  assert.equal(position.stopLossActive, false);
+  assert.equal(position.activeStopBid, null);
+  assert.equal(position.stopDistance, null);
+  assert.ok(Math.abs(position.takeProfitDistance - 0.16) < 1e-9);
   assert.equal(snapshot.currentWindow.windowCutoffSeconds, 180);
   assert.equal(snapshot.currentWindow.windowCutoffReached, false);
+});
+
+test('best asks below 25¢ are blocked and the armed signal can enter at 25¢', () => {
+  const f = makeFixture({ probability: 0.9, upAsk: 0.20, upBid: 0.19 });
+  f.tick(30);
+  assert.equal(f.bot.accounts['5m'].positions.length, 0);
+  assert.match(f.bot.records['5m'].decision.reason, /below the \$0\.25 minimum entry price/);
+
+  f.tick(31, { ask: 0.25, bid: 0.24 });
+  assert.equal(f.bot.accounts['5m'].positions.length, 1);
+  assert.equal(f.bot.accounts['5m'].positions[0].entryPrice, 0.25);
 });
 
 test('three-minute cutoff closes open positions and blocks further entries', () => {

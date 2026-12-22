@@ -53,15 +53,17 @@ test('compact dashboard state includes opposite-side market buys, phase and exit
       id: 'price-rung-test', name: 'Price rungs', liveTradingEnabled: false,
       sideReentryCooldownMs: 15_000,
       trailingCooldownMs: 15_000,
+      minimumEntryPrice: 0.25,
     },
     accounts: { '5m': {
       initialCapital: 5000, cash: 4900, settledBalance: 5000, realizedPnl: 0,
       equity: 5000, reservedCash: 40, availableCash: 4860, activeOrders: 1,
       positions: [{ id: 'position-1', side: 'UP', rungId: 'R1', shares: 100,
         initialShares: 100, entryPrice: 0.39, mark: { bid: 0.38 }, unrealizedPnl: -1,
-        stopLossBid: 0.29, takeProfitActivationBid: 0.49, activeStopBid: 0.29,
-         bestBidForExit: 0.38, stopDistance: 0.09, takeProfitDistance: 0.11,
-         trailingEligibleAt: 2000, trailingCooldownRemainingMs: 1000,
+         stopLossBid: 0.24, takeProfitActivationBid: 0.54, activeStopBid: null,
+          bestBidForExit: 0.38, stopDistance: null, takeProfitDistance: 0.16,
+       trailingEligibleAt: 2000, stopLossActive: false, stopLossCooldownRemainingMs: 1000,
+         trailingCooldownRemainingMs: 1000,
          trailingCooldownActive: true, secondsToCutoff: 75 }],
       history: [], equityCurve: [],
     } },
@@ -107,17 +109,22 @@ test('compact dashboard state includes opposite-side market buys, phase and exit
   assert.equal(state.currentWindow.edgeSnapshot.indicator.privateDetail, undefined);
   assert.equal(state.currentWindow.cooldownBySide.DOWN.remainingMs, 6500);
   assert.equal(state.strategy.sideReentryCooldownMs, 15_000);
+  assert.equal(state.strategy.minimumEntryPrice, 0.25);
   assert.equal(state.currentWindow.windowCutoffSeconds, 180);
   assert.equal(state.currentWindow.windowCutoffReached, false);
   assert.equal(state.strategy.trailingCooldownMs, 15_000);
   assert.equal(state.accounts['5m'].reservedCash, 40);
   assert.equal(state.accounts['5m'].positions[0].rungId, 'R1');
-  assert.equal(state.accounts['5m'].positions[0].stopLossBid, 0.29);
-  assert.equal(state.accounts['5m'].positions[0].takeProfitActivationBid, 0.49);
+  assert.equal(state.accounts['5m'].positions[0].stopLossBid, 0.24);
+  assert.equal(state.accounts['5m'].positions[0].takeProfitActivationBid, 0.54);
+  assert.equal(state.accounts['5m'].positions[0].stopLossActive, false);
+  assert.equal(state.accounts['5m'].positions[0].stopLossCooldownRemainingMs, 1000);
+  assert.equal(state.accounts['5m'].positions[0].activeStopBid, null);
+  assert.equal(state.accounts['5m'].positions[0].stopDistance, null);
   assert.equal(state.accounts['5m'].positions[0].trailingEligibleAt, 2000);
   assert.equal(state.accounts['5m'].positions[0].trailingCooldownRemainingMs, 1000);
   assert.equal(state.accounts['5m'].positions[0].trailingCooldownActive, true);
-  assert.equal(state.accounts['5m'].positions[0].stopDistance, 0.09);
+  assert.equal(state.accounts['5m'].positions[0].takeProfitDistance, 0.16);
   assert.equal(state.accounts['5m'].positions[0].secondsToCutoff, 75);
 });
 
@@ -412,10 +419,10 @@ test('root and paired routes serve the BTC fair-value edge paper dashboard', asy
   assert.match(html, /fee-adjusted value entries with bounded sizing and exits/i);
   assert.match(html, /id="upAsk"/);
   assert.match(html, /id="downAsk"/);
-  assert.match(html, /estimated advantage is at least 5¢ per share/i);
+  assert.match(html, /Skip any side below a \$0\.25 best ask/i);
   assert.match(html, /id="tradeCount"/);
   assert.match(html, /10% Kelly sizing/i);
-  assert.match(html, /fixed stop 10¢ below average entry/i);
+  assert.match(html, /For 15 seconds after each entry, both fixed and trailing stop-loss checks are inactive/i);
   assert.match(html, /At 3:00 after the window opens, stop entries and sell remaining shares/i);
   assert.match(html, /Binance spot is a proxy for Chainlink settlement/i);
   assert.match(html, /PAPER ONLY/i);

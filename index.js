@@ -447,7 +447,7 @@ async function main() {
   bot.start();
   const server = startServer(bot, process.env.PORT || 3000);
 
-  console.log('MODE: PAPER ONLY -- The adaptive fair-value edge strategy enters when conservative settlement probability exceeds fee-inclusive visible asks by at least 5¢ per share. It uses 10% Kelly, capped at 2% of settled equity per entry and 5% cumulative spend per window. It can re-enter after a fresh edge re-arms; exits use edge fade, a fixed 10¢ stop, and a 10¢ trailing distance after a 10¢ favorable move. At 3 minutes into each window, entries stop and visible-bid exits are attempted for every open position. Binance remains a spot proxy for Chainlink settlement; no live orders are enabled.');
+  console.log('MODE: PAPER ONLY -- The adaptive fair-value edge strategy enters only at a best ask of at least $0.25 and when conservative settlement probability exceeds fee-inclusive visible asks by at least 5¢ per share. It uses 10% Kelly, capped at 2% of settled equity per entry and 5% cumulative spend per window. It can re-enter after a fresh edge re-arms; both stop-loss checks are inactive for 15 seconds after entry, then the fixed stop is 15¢ below entry and the trailing stop activates after a 15¢ favorable move and trails 15¢ below the post-cooldown peak. At 3 minutes into each window, entries stop and visible-bid exits are attempted for every open position. Binance remains a spot proxy for Chainlink settlement; no live orders are enabled.');
 
   let stopping = false;
   const shutdown = async () => {

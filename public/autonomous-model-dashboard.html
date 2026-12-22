@@ -61,6 +61,7 @@
       <div class="stat"><span>Maximum entry risk</span><b>2% per entry</b></div>
       <div class="stat"><span>Window exposure cap</span><b>5% of settled equity</b></div>
       <div class="stat"><span>Minimum net edge</span><b>5¢ per share</b></div>
+      <div class="stat"><span>Minimum entry price</span><b>$0.25</b></div>
       <div class="stat"><span>Entry and position cutoff</span><b id="windowCutoff">3:00 after open</b></div>
       <div class="stat"><span>Execution</span><b>Paper taker + fees</b></div>
     </div>
@@ -88,10 +89,10 @@
   <section class="card">
     <details><summary>Strategy rules</summary>
       <div class="list" style="margin-top:9px">
-        <div class="row"><div class="rowMain"><b>Value entry</b><small>Compare the conservative settlement estimate with each executable ask plus its taker fee. Enter only when the estimated advantage is at least 5¢ per share; rearm below 2.5¢ and wait 15 seconds before the next entry on that side.</small></div></div>
+        <div class="row"><div class="rowMain"><b>Value entry</b><small>Skip any side below a $0.25 best ask. Compare the conservative settlement estimate with each executable ask plus its taker fee. Enter only when the estimated advantage is at least 5¢ per share; rearm below 2.5¢ and wait 15 seconds before the next entry on that side.</small></div></div>
         <div class="row"><div class="rowMain"><b>Variable sizing</b><small>Use 10% Kelly sizing, capped at 2% of settled equity per entry and 5% cumulative spend per window. A losing trade never increases the next stake.</small></div></div>
         <div class="row"><div class="rowMain"><b>Repeated entries</b><small>Re-evaluate both sides on each fresh BTC tick or CLOB update. A side can re-enter after its edge falls below 2.5¢ and later recovers to 5¢, with at least 15 seconds between same-side entries; total spend remains capped.</small></div></div>
-        <div class="row"><div class="rowMain"><b>Exit management</b><small>Set a fixed stop 10¢ below average entry. After a 10¢ rise, trail the exit stop 10¢ below the peak bid. Keep the existing model-value exit. At 3:00 after the window opens, stop entries and sell remaining shares against visible bids; retry shares that lack book depth.</small></div></div>
+        <div class="row"><div class="rowMain"><b>Exit management</b><small>For 15 seconds after each entry, both fixed and trailing stop-loss checks are inactive. After cooldown, the fixed stop is 15¢ below average entry; after a 15¢ rise, trail 15¢ below the post-cooldown peak bid. The model-value exit remains active during cooldown. At 3:00 after the window opens, stop entries and sell remaining shares against visible bids; retry shares that lack book depth.</small></div></div>
         <div class="row"><div class="rowMain"><b>Risk and data limits</b><small>This remains an uncalibrated paper model, not a profitability claim. Binance spot is a proxy for Chainlink settlement. Shares that cannot be exited by the three-minute cutoff remain subject to official resolution.</small></div></div>
       </div>
     </details>
@@ -190,9 +191,12 @@
     $('positions').innerHTML=(a.positions||[]).length?(a.positions||[]).slice(0,10).map(p=>{
       const pnl=num(p.unrealizedPnl);
       const stopDistance=num(p.stopDistance);
+      const stopCooldown=Number(p.stopLossCooldownRemainingMs);
       const targetDistance=num(p.takeProfitDistance);
       const trailDistance=num(p.trailingDistance);
-      const stopText=stopDistance==null?'SL distance unavailable'
+      const stopText=p.stopLossActive===false&&stopCooldown>0
+        ?`activates in ${Math.ceil(stopCooldown/1000)}s`
+        :stopDistance==null?'SL distance unavailable'
         :stopDistance>=0?`${gap(stopDistance)} above active SL`
           :`${gap(stopDistance)} below active SL`;
       const targetText=p.trailingActive
