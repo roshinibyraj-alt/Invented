@@ -15,7 +15,7 @@ const COMPONENT_WEIGHTS = Object.freeze({
   rsiMomentum: 10,
   breakoutConfirmation: 5,
 });
-const MINIMUM_SIDE_PROBABILITY = 0.65;
+const MINIMUM_SIDE_PROBABILITY = 0.55;
 
 const clamp = (value, low, high) => Math.max(low, Math.min(high, value));
 const finite = Number.isFinite;

@@ -58,7 +58,7 @@
       <div class="stat"><span>Evaluation</span><b id="nextCheck">Fresh ticks + CLOB updates</b></div>
       <div class="stat"><span>Per-trigger spend</span><b id="nextShares">$100 including fees</b></div>
       <div class="stat"><span>Rearm rule</span><b>One per fresh setup</b></div>
-      <div class="stat"><span>Minimum win estimate</span><b>65%</b></div>
+      <div class="stat"><span>Minimum win estimate</span><b>55%</b></div>
       <div class="stat"><span>Entry window</span><b>0:00–5:00 elapsed</b></div>
       <div class="stat"><span>Trigger ask</span><b>≥ $0.05 and &lt; $0.40</b></div>
       <div class="stat"><span>Sweep cap</span><b>Asks through $0.99</b></div>
@@ -89,7 +89,7 @@
   <section class="card">
     <details><summary>Strategy rules</summary>
       <div class="list" style="margin-top:9px">
-        <div class="row"><div class="rowMain"><b>Momentum and win-probability gate</b><small>Estimate settlement probability from five-second BTCUSDT velocity, a five-second momentum extension, remaining time, realized one-minute volatility, and the trailing 15-second movement buffer. The projected side must show at least a 65% conservative model estimate before entry. This is not an empirically calibrated win rate or a guarantee.</small></div></div>
+        <div class="row"><div class="rowMain"><b>Momentum and win-probability gate</b><small>Estimate settlement probability from five-second BTCUSDT velocity, a five-second momentum extension, remaining time, realized one-minute volatility, and the trailing 15-second movement buffer. The projected side must show at least a 55% conservative model estimate before entry. This is not an empirically calibrated win rate or a guarantee.</small></div></div>
         <div class="row"><div class="rowMain"><b>Entry price gates</b><small>Evaluate from the moment the window opens until it closes. Either projected side’s best ask must be at least $0.05 and strictly below $0.40. This is the activation threshold; the taker sweep may continue through asks up to $0.99.</small></div></div>
         <div class="row"><div class="rowMain"><b>Fresh triggers</b><small id="triggerPolicy">UP 0/10 · DOWN 0/10 · 0/20 total · 5s minimum gap</small><small>Each side can fire up to 10 times per window (20 total). A side rearms only after its setup becomes false; all fires remain at least five seconds apart.</small></div></div>
         <div class="row"><div class="rowMain"><b>Paper fills and exits</b><small>Each trigger spends up to $100 total, including market fees, against visible ask depth. The sweep can pay up to $0.99 per share after the eligible ask band is met. Hold every position to official resolution. No live orders are used.</small></div></div>
@@ -125,7 +125,7 @@
     const canReach=side==='UP'?projection.upCanReachBeat:projection.downCanReachBeat;
     const eta=side==='UP'?projection.upSecondsToBeat:projection.downSecondsToBeat;
     const probability=num(side==='UP'?indicator.conservativeUpProbability:indicator.conservativeDownProbability);
-    const minimum=num(indicator.minimumWinProbability)??0.65;
+    const minimum=num(indicator.minimumWinProbability)??0.55;
     const armed=state.armed!==false;
     $(prefix+'Signal').textContent=window.strategyActiveForWindow===false
       ?'Waiting for next full window'
@@ -139,7 +139,7 @@
   }
   function render(s){
     const a=s.accounts?.['5m']||{},w=s.currentWindow||{},d=w.decision||{};
-    const indicator=w.indicator||{},feed=s.feed?.indicator||{};
+    const indicator=w.indicator||{},feed=s.feed?.indicator||{},minimum=num(indicator.minimumWinProbability)??0.55;
     $('status').textContent=s.status||'UNKNOWN';$('status').className='badge '+(s.status==='RUNNING'?'good':'warn');
     $('balance').textContent=money(a.settledBalance);$('realized').textContent=money(a.realizedPnl);
     $('realized').className=(num(a.realizedPnl)||0)>=0?'green':'red';
@@ -169,11 +169,11 @@
     $('indicatorSummary').textContent=velocity==null
       ?(indicator.reason||`${feed.status||'WAITING'} · waiting for recent BTC ticks and the official price-to-beat`)
       :`BTC 5s velocity ${velocity>0?'+':''}$${velocity.toFixed(2)}/s · 15s buffer ±$${(beatBuffer??0).toFixed(2)} · UP ${upWin==null?'—':`${(upWin*100).toFixed(1)}%`} / DOWN ${downWin==null?'—':`${(downWin*100).toFixed(1)}%`} conservative win estimate · ${beatDistanceText}`;
-    $('indicatorSummary').className='notice '+((projection.upCanReachBeat&&upWin>=0.65)||(projection.downCanReachBeat&&downWin>=0.65)?'good':'warn');
+    $('indicatorSummary').className='notice '+((projection.upCanReachBeat&&upWin>=minimum)||(projection.downCanReachBeat&&downWin>=minimum)?'good':'warn');
     $('indicatorScore').textContent=velocity==null?'—':`${velocity>0?'+':''}$${velocity.toFixed(2)}/s`;
     $('modelProbability').textContent=projection.upCanReachBeat
-      ?`UP ${upWin==null?'—':`${(upWin*100).toFixed(1)}%`} · needs 65%`
-      :projection.downCanReachBeat?`DOWN ${downWin==null?'—':`${(downWin*100).toFixed(1)}%`} · needs 65%`:'No projected side';
+      ?`UP ${upWin==null?'—':`${(upWin*100).toFixed(1)}%`} · needs ${(minimum*100).toFixed(0)}%`
+      :projection.downCanReachBeat?`DOWN ${downWin==null?'—':`${(downWin*100).toFixed(1)}%`} · needs ${(minimum*100).toFixed(0)}%`:'No projected side';
     $('netEdge').textContent=num(w.activeEntryThreshold)==null?'Outside 0:00–5:00 entry window':`≥ ${price(w.minTriggerAsk??0.05)} · < ${price(w.activeEntryThreshold)}`;
     const spot=num(indicator.spot)??num(feed.latestPrice),beat=num(w.priceToBeat);
     $('btcSpot').textContent=spot==null?'—':`$${Number(spot).toLocaleString()} / ${beat==null?'—':`$${Number(beat).toLocaleString()}`}`;

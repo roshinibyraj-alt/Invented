@@ -47,10 +47,10 @@ const STRATEGY = Object.freeze({
     '0sElapsedToWindowClose': ENTRY_TRIGGER_MAX_ASK,
   }),
   minimumWinProbability: MINIMUM_WIN_PROBABILITY,
-  entryRule: 'From the moment the five-minute window opens, evaluate every fresh BTC tick and CLOB quote through window close. Use five-second BTCUSDT velocity only for momentum and the trailing 15-second average-movement buffer. Estimate settlement probability using that speed, remaining time, and realized one-minute volatility. The momentum-projected side must have at least 65% conservative estimated chance to settle beyond its adjusted beat level (official opening reference ± the dynamic buffer) before it can enter. This Gaussian estimate uses Binance as a spot proxy and is not a historically calibrated guarantee. Either side still needs a fresh best ask of at least $0.05 and strictly below $0.40. Fire once per fresh qualifying transition, up to 10 UP and 10 DOWN fires per window, with at least five seconds between all fires.',
+  entryRule: 'From the moment the five-minute window opens, evaluate every fresh BTC tick and CLOB quote through window close. Use five-second BTCUSDT velocity only for momentum and the trailing 15-second average-movement buffer. Estimate settlement probability using that speed, remaining time, and realized one-minute volatility. The momentum-projected side must have at least 55% conservative estimated chance to settle beyond its adjusted beat level (official opening reference ± the dynamic buffer) before it can enter. This Gaussian estimate uses Binance as a spot proxy and is not a historically calibrated guarantee. Either side still needs a fresh best ask of at least $0.05 and strictly below $0.40. Fire once per fresh qualifying transition, up to 10 UP and 10 DOWN fires per window, with at least five seconds between all fires.',
   execution: 'Paper-only. Each fresh trigger spends up to $100 total including the market fee, sweeping visible asks through $0.99. The activation ask must be at least $0.05 and strictly below $0.40; the sweep may continue through higher visible asks up to $0.99. Each side is capped at 10 trigger fires per window (20 combined), with a global five-second cooldown. Binance BTCUSDT ticks approximate movement; the official Polymarket opening reference supplies the beat. Hold to market resolution.',
   exitRule: 'Hold each paper position through official market resolution. No early take-profit or stop-loss.',
-  warning: 'The 65% gate is a conservative Gaussian probability estimate, not an empirically calibrated win rate or guarantee. It uses five-second Binance momentum, a dynamic 15-second buffer, and realized one-minute volatility; Binance is a spot proxy, not Polymarket Chainlink settlement data. Paper-only; no live orders.',
+  warning: 'The 55% gate is a conservative Gaussian probability estimate, not an empirically calibrated win rate or guarantee. It uses five-second Binance momentum, a dynamic 15-second buffer, and realized one-minute volatility; Binance is a spot proxy, not Polymarket Chainlink settlement data. Paper-only; no live orders.',
 });
 
 function emptyAccount() {
@@ -713,11 +713,11 @@ class ClobDipStrategyBot extends CalibratedBot {
       archiveFile: archiveFile ? require('node:path').basename(archiveFile) : null,
       archivedClosed: savedLedger?.accounts?.['5m']?.history?.length || 0,
       archivedOpen: savedLedger?.accounts?.['5m']?.positions?.length || 0,
-      reason: 'Paper-ledger reset to $20,000 for the 65% conservative estimated-win-probability gate.',
+      reason: 'Paper-ledger reset to $20,000 for the conservative estimated-win-probability gate.',
     };
     this.historyResetRequestId = requestId;
     this.dirty = true;
-    this.log(`Archived the previous paper ledger and reset to $${STARTING_CAPITAL.toFixed(2)} for the 65% BTC momentum probability strategy.`);
+    this.log(`Archived the previous paper ledger and reset to $${STARTING_CAPITAL.toFixed(2)} for the BTC momentum probability strategy.`);
   }
 
   restoreLedger(saved) {

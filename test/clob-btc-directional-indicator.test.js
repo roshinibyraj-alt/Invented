@@ -140,13 +140,13 @@ test('technical helper calculations return finite EMA, RSI, and ATR values', () 
   assert.ok(averageTrueRange(candles, 14) > 0);
 });
 
-test('a strong positive five-second move produces an UP signal only above the 65% floor', () => {
+test('a strong positive five-second move produces an UP signal only above the 55% floor', () => {
   const now = START + 60_000;
   const feed = feedFixture({ now, price: SPOT + 80 });
   const result = evaluate({ now, feed });
   assert.equal(result.status, 'SIGNAL');
   assert.equal(result.side, 'UP');
-  assert.ok(result.conservativeSideProbability >= 0.65);
+  assert.ok(result.conservativeSideProbability >= 0.55);
   assert.ok(result.confidence >= 0);
   assert.equal(result.priceSource, 'BINANCE_BTCUSDT_SPOT_PROXY');
   assert.equal(result.openingReferenceSource, 'POLYMARKET_CHAINLINK_OPEN_REFERENCE');
@@ -247,7 +247,7 @@ test('the approximate signal is not blocked by a fixed opening-range ATR gate', 
   assert.notEqual(result.status, 'OPENING_VOLATILITY_WAIT');
 });
 
-test('a momentum-based conservative probability above 65% qualifies', () => {
+test('a momentum-based conservative probability above 55% qualifies', () => {
   const now = START + 60_000;
   const feed = feedFixture({ now, price: SPOT + 10 });
   const result = evaluate({
@@ -256,8 +256,8 @@ test('a momentum-based conservative probability above 65% qualifies', () => {
     minuteCandles: candleHistory(now),
     previousProbabilities: [{ at: now - 10_000, upProbability: 0.5 }],
   });
-  assert.ok(result.conservativeSideProbability >= 0.65,
-    `expected >=65%, received ${result.conservativeSideProbability}`);
+  assert.ok(result.conservativeSideProbability >= 0.55,
+    `expected >=55%, received ${result.conservativeSideProbability}`);
   assert.equal(result.status, 'SIGNAL');
 });
 

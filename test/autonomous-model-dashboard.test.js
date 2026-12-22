@@ -110,7 +110,7 @@ test('mobile dashboard renders momentum projections, trigger state, buys and pap
         spot: 100000,
         conservativeUpProbability: 0.72,
         conservativeDownProbability: 0.28,
-        minimumWinProbability: 0.65,
+        minimumWinProbability: 0.55,
         momentumProjection: {
           velocityUsdPerSecond: 5.2,
           horizonVelocities: { '5s': 5.2 },
@@ -133,7 +133,7 @@ test('mobile dashboard renders momentum projections, trigger state, buys and pap
   assert.equal(elements.get('nextShares').textContent, '$100.00 including fees');
   assert.equal(elements.get('indicatorScore').textContent, '+$5.20/s');
   assert.equal(elements.get('indicatorSummary').textContent, 'BTC 5s velocity +$5.20/s · 15s buffer ±$10.00 · UP 72.0% / DOWN 28.0% conservative win estimate · -$50.00 from beat');
-  assert.equal(elements.get('modelProbability').textContent, 'UP 72.0% · needs 65%');
+  assert.equal(elements.get('modelProbability').textContent, 'UP 72.0% · needs 55%');
   assert.equal(elements.get('netEdge').textContent, '≥ $0.050 · < $0.400');
   assert.equal(elements.get('triggerPolicy').textContent, 'UP 2/10 · DOWN 1/10 · 3/20 total · 5s minimum gap');
   assert.equal(elements.get('btcSpot').textContent, '$100,000 / $100,050');
@@ -162,7 +162,7 @@ test('dashboard explains momentum crossings, the uniform ask gate, fresh trigger
   assert.match(html, /momentum projection against Polymarket’s price-to-beat/i);
   assert.match(html, /five-second BTCUSDT velocity/i);
   assert.match(html, /trailing 15-second movement buffer/i);
-  assert.match(html, /65% conservative model estimate/i);
+  assert.match(html, /55% conservative model estimate/i);
   assert.match(html, /from the moment the window opens/i);
   assert.match(html, /best ask must be at least \$0\.05/i);
   assert.match(html, /strictly below \$0\.40/i);

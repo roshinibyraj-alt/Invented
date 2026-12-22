@@ -376,7 +376,7 @@ test('root and paired routes serve the BTC momentum paper dashboard', async t =>
   assert.match(html, /id="upAsk"/);
   assert.match(html, /id="downAsk"/);
   assert.match(html, /five-second BTCUSDT velocity/i);
-  assert.match(html, /65% conservative model estimate/i);
+  assert.match(html, /55% conservative model estimate/i);
   assert.match(html, /id="tradeCount"/);
   assert.match(html, /from the moment the window opens/i);
   assert.match(html, /up to \$100 total, including market fees/i);

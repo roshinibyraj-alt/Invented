@@ -25,7 +25,7 @@ function signal(at, overrides = {}) {
     conservativeUpProbability: 0.8,
     conservativeDownProbability: 0.2,
     conservativeSideProbability: 0.8,
-    minimumWinProbability: 0.65,
+    minimumWinProbability: 0.55,
     spot: 100_100,
     windowOpen: 100_100,
     momentumProjection: {
@@ -153,7 +153,7 @@ test('strategy is paper-only with fixed fresh-trigger budgets and one uniform as
   assert.equal(strategy.minTriggerAsk, 0.05);
   assert.equal(strategy.maxSweepAsk, 0.99);
   assert.equal(strategy.entryWindowStartsAfterSecondsElapsed, 0);
-  assert.equal(strategy.minimumWinProbability, 0.65);
+  assert.equal(strategy.minimumWinProbability, 0.55);
   assert.equal(strategy.entryThresholds['0sElapsedToWindowClose'], 0.4);
   assert.equal(Object.hasOwn(strategy, 'shadowEntriesPerWindow'), false);
   assert.match(strategy.entryRule, /five-second BTCUSDT velocity only for momentum/i);
@@ -162,7 +162,7 @@ test('strategy is paper-only with fixed fresh-trigger budgets and one uniform as
   assert.match(strategy.entryRule, /strictly below \$0\.40/i);
   assert.match(strategy.entryRule, /up to 10 UP and 10 DOWN fires per window/i);
   assert.match(strategy.entryRule, /at least five seconds between all fires/i);
-  assert.match(strategy.entryRule, /at least 65% conservative estimated chance/i);
+  assert.match(strategy.entryRule, /at least 55% conservative estimated chance/i);
   assert.match(strategy.execution, /Binance BTCUSDT/);
   assert.match(strategy.warning, /conservative Gaussian probability estimate/i);
 });
@@ -215,34 +215,34 @@ test('does not require the old weighted SIGNAL status when the new projection qu
   assert.equal(f.bot.accounts['5m'].positions[0].side, 'UP');
 });
 
-test('a projected side is blocked when its conservative probability is below 65%', () => {
+test('a projected side is blocked when its conservative probability is below 55%', () => {
   const f = fixture({
     indicatorResult: at => signal(at, {
       upProbability: 0.58,
       downProbability: 0.42,
-      conservativeUpProbability: 0.649,
+      conservativeUpProbability: 0.549,
       conservativeDownProbability: 0.31,
     }),
   });
   f.at(180, { upAsk: 0.25, downAsk: 0.6 });
   assert.equal(f.bot.accounts['5m'].positions.length, 0);
-  assert.match(f.bot.records['5m'].decision.reason, /64\.9%.*below the 65% minimum/i);
+  assert.match(f.bot.records['5m'].decision.reason, /54\.9%.*below the 55% minimum/i);
   assert.equal(f.bot.windowSchedules[String(START)].triggerStates.UP.triggerCount, 0);
 });
 
-test('a projected side at exactly 65% passes the probability gate', () => {
+test('a projected side at exactly 55% passes the probability gate', () => {
   const f = fixture({
     indicatorResult: at => signal(at, {
       upProbability: 0.7,
       downProbability: 0.3,
-      conservativeUpProbability: 0.65,
+      conservativeUpProbability: 0.55,
       conservativeDownProbability: 0.25,
     }),
   });
   f.at(180, { upAsk: 0.25, downAsk: 0.6 });
   assert.equal(f.bot.accounts['5m'].positions.length, 1);
-  assert.equal(f.bot.accounts['5m'].positions[0].conservativeWinProbability, 0.65);
-  assert.equal(f.bot.accounts['5m'].positions[0].minimumWinProbability, 0.65);
+  assert.equal(f.bot.accounts['5m'].positions[0].conservativeWinProbability, 0.55);
+  assert.equal(f.bot.accounts['5m'].positions[0].minimumWinProbability, 0.55);
 });
 
 test('a fast DOWN projection cannot bypass a low DOWN probability when UP probability is high', () => {
