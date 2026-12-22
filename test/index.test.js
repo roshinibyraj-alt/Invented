@@ -23,20 +23,14 @@ function makeStubBot() {
   };
 }
 
-test('paper startup banner describes the fair-value edge strategy and blocks live orders', () => {
+test('paper startup banner describes the band martingale and blocks live orders', () => {
   const source = fs.readFileSync(require.resolve('../index'), 'utf8')
     + fs.readFileSync(require.resolve('../fair-value-edge-bot'), 'utf8');
-  assert.match(source, /adaptive fair-value edge strategy/i);
-  assert.match(source, /at least 5¢ per share/i);
-  assert.match(source, /300 shares on every qualifying fresh trigger/i);
-  assert.match(source, /2% per-entry and 5% per-window exposure caps/i);
-  assert.match(source, /skips a trigger rather than resizing/i);
-  assert.match(source, /best ask of at least \$0\.25/i);
-  assert.match(source, /UP and DOWN entries can overlap/i);
-  assert.match(source, /net proceeds must cover entry cost and fees/i);
-  assert.match(source, /Every position has a \$0\.99 take-profit order/i);
-  assert.match(source, /visible bid depth at or above \$0\.99/i);
-  assert.match(source, /At 3 minutes, entries stop/i);
+  assert.match(source, /alternating band martingale waits 30 seconds/i);
+  assert.match(source, /best ask >= \$0\.65 and < \$0\.68/i);
+  assert.match(source, /5\/10\/20\/40\/80 shares/i);
+  assert.match(source, /best bid <= \$0\.36/i);
+  assert.match(source, /Entries 3–5 have no stop-loss or take-profit/i);
   assert.match(source, /startingCapital: STARTING_CAPITAL/);
   assert.match(source, /no live orders are enabled/i);
   assert.match(source, /const Bot = FairValueEdgeBot/);

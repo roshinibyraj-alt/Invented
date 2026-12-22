@@ -38,125 +38,72 @@ function render(state) {
   return new Promise(resolve => setImmediate(() => resolve(elements)));
 }
 
-test('mobile dashboard renders fair-value edges, fixed sizing, exits and paper positions', async () => {
+test('mobile dashboard renders martingale sizing, band, stops, and paper positions', async () => {
   const elements = await render({
     status: 'RUNNING',
     mode: 'PAPER',
-    strategy: { name: 'BTC 5m · adaptive fair-value edge' },
+    strategy: { name: 'BTC 5m · alternating band martingale' },
     accounts: { '5m': {
-      settledBalance: 5010,
-      realizedPnl: 10,
+      settledBalance: 20000,
+      realizedPnl: 0,
       wins: 2,
       losses: 1,
       totalClosed: 3,
-      equity: 5008,
+      equity: 19998,
       positions: [{
-        side: 'UP', shares: 10, initialShares: 10, entryPrice: 0.4, cost: 4,
-        entryFees: 0, openedAt: 1000, slotSecond: 20, riskBudget: 50, unrealizedPnl: 1,
-        bestBidForExit: 0.44, minimumProfitableBid: 0.40,
-        takeProfitPrice: 0.99, takeProfitOrderActive: true,
+        side: 'DOWN', entryIndex: 2, shares: 10, initialShares: 10,
+        entryPrice: 0.66, cost: 6.6,
+        entryFees: 0, openedAt: 1000, slotSecond: 31, riskBudget: 6.6, unrealizedPnl: -3,
+        bestBidForExit: 0.35, stopLossBid: 0.36, stopLossActive: true,
+        takeProfitPrice: null, takeProfitOrderActive: false,
         takeProfitPending: false,
-        stopDistance: null, takeProfitDistance: 0.55, secondsToCutoff: 120,
-        triggerId: '100-UP-1', triggerThreshold: 0.3, totalCost: 4,
-        projectedSecondsToBeat: 9.6, beatBufferUsd: 10, adjustedBeatPrice: 100060,
-        conservativeWinProbability: 0.72, expectedEdge: 0.11,
+        stopDistance: null, takeProfitDistance: null,
+        triggerId: '100-DOWN-martingale-2', totalCost: 6.6,
       }],
       history: [{
-        side: 'DOWN', winner: 'DOWN', pnl: 10, initialShares: 10,
-        entryPrice: 0.5, closedAt: 990, slotSecond: 30, totalCost: 5,
+        side: 'UP', winner: 'UP', pnl: 2, initialShares: 5,
+        entryPrice: 0.66, closedAt: 990, slotSecond: 30, totalCost: 3.3,
       }],
-      equityCurve: [{ at: 1, equity: 5000 }, { at: 2, equity: 5008 }],
+      equityCurve: [{ at: 1, equity: 20000 }, { at: 2, equity: 20002 }],
     } },
-    model: { status: 'WARMUP', type: 'Conservative settlement probability versus fee-adjusted executable price' },
-    feed: {
-      source: 'Polymarket CLOB books + Binance BTCUSDT',
-      btcPriceFeed: 'BINANCE_SPOT_PROXY',
-      indicator: { status: 'CONNECTED', historyCandles: 40, latestPrice: 100000 },
-    },
     currentWindow: {
       title: 'BTC Up or Down',
       start: 100,
       end: 300,
-      maximumEntriesPerWindow: 20,
-      maxTriggerFiresPerSidePerWindow: 10,
-      triggerCount: 3,
-      triggerCooldownMs: 5000,
-      secondsElapsed: 30,
+      strategyActiveForWindow: true,
+      entryDelayRemainingSeconds: 0,
+      triggerPriceMin: 0.65,
+      triggerPriceMaxExclusive: 0.68,
+      maxEntriesPerWindow: 5,
+      entriesTaken: 2,
+      nextEntryShares: 20,
+      requiredSide: 'UP',
+      secondsElapsed: 32,
       secondsRemaining: 120,
-      phase: 'Bought UP shares',
-      decision: { action: 'TRADED', reason: 'Bought UP after projected beat crossing.' },
-      priceToBeat: 100050,
-      selectedSide: 'UP',
-      signalFinalized: true,
-      nextEntryShares: 190,
-      nextStakeUsd: 100,
-      activeEntryThreshold: 0.5,
-      minTriggerAsk: 0.05,
-      momentumProjection: {
-        velocityUsdPerSecond: 5.2,
-        horizonVelocities: { '5s': 5.2 },
-        beatBufferUsd: 10,
-        adjustedUpBeatPrice: 100060,
-        adjustedDownBeatPrice: 100040,
-        distanceFromBeatUsd: -50,
-        upSecondsToBeat: 9.6,
-        downSecondsToBeat: null,
-        upCanReachBeat: true,
-        downCanReachBeat: false,
-      },
-      triggerStates: {
-        UP: { armed: false, triggerCount: 2 },
-        DOWN: { armed: true, triggerCount: 1 },
-      },
-      edgeBySide: { UP: 0.22, DOWN: -0.21 },
-      windowSpentUsd: 50,
-      windowBudgetUsd: 250,
-      indicator: {
-        status: 'WARMUP',
-        reason: 'Legacy diagnostics warming up.',
-        spot: 100000,
-        conservativeUpProbability: 0.72,
-        conservativeDownProbability: 0.28,
-        minimumWinProbability: 0.55,
-        momentumProjection: {
-          velocityUsdPerSecond: 5.2,
-          horizonVelocities: { '5s': 5.2 },
-          beatBufferUsd: 10,
-          distanceFromBeatUsd: -50,
-          upSecondsToBeat: 9.6,
-          upCanReachBeat: true,
-        },
-      },
+      phase: 'Bought DOWN shares',
+      decision: { action: 'TRADED', reason: 'Entry 2 bought DOWN.' },
       quotes: {
-        UP: { bestAsk: 0.5 },
-        DOWN: { bestAsk: 0.49 },
+        UP: { bestAsk: 0.66, bestBid: 0.65, exchangeAt: 2000 },
+        DOWN: { bestAsk: 0.66, bestBid: 0.35, exchangeAt: 2000 },
       },
-      buysBySide: { UP: 2, DOWN: 0 },
+      martingaleEntries: [],
     },
     events: [],
   });
   assert.equal(elements.get('status').textContent, 'RUNNING');
-  assert.equal(elements.get('balance').textContent, '$5,010.00');
-  assert.equal(elements.get('nextShares').textContent, '300 shares · exposure-capped');
-  assert.equal(elements.get('indicatorScore').textContent, '+22.0¢');
-  assert.match(elements.get('indicatorSummary').textContent, /UP 72\.0% \/ DOWN 28\.0% conservative probability/);
-  assert.equal(elements.get('modelProbability').textContent, 'UP 72.0% · DOWN 28.0%');
-  assert.equal(elements.get('netEdge').textContent, 'UP 22.0¢ · DOWN -21.0¢ · needs 5¢');
-  assert.equal(elements.get('btcSpot').textContent, '$50.00 / $250.00');
-  assert.equal(elements.get('upAsk').textContent, '$0.500');
+  assert.equal(elements.get('balance').textContent, '$20,000.00');
+  assert.equal(elements.get('band').textContent, '≥ $0.650 and < $0.680');
+  assert.equal(elements.get('entryProgress').textContent, '2 / 5');
+  assert.equal(elements.get('nextEntry').textContent, 'UP · 20 shares');
+  assert.equal(elements.get('upAsk').textContent, '$0.660');
   assert.match(elements.get('upQuoteMeta').textContent, /CLOB WS CONNECTED · quote/);
-  assert.match(elements.get('upSignal').textContent, /22\.0¢ net edge · waiting for edge to reset/);
-  assert.equal(elements.get('upCount').textContent, '2 buys this window');
-  assert.match(elements.get('downSignal').textContent, /-21\.0¢ net edge/);
+  assert.match(elements.get('upSignal').textContent, /IN BAND · next entry 20 shares/);
+  assert.match(elements.get('downSignal').textContent, /Waiting for UP next/);
   assert.equal(elements.get('openCount').textContent, '1');
-  assert.match(elements.get('positions').innerHTML, /UP · 10\.00 remaining \/ 10\.00 shares · entry \$0\.400/);
-  assert.match(elements.get('positions').innerHTML, /bid \$0\.440 · profit-only sale floor \$0\.400/);
-  assert.match(elements.get('positions').innerHTML, /TP limit \$0\.990 · 55\.0¢ to target/);
-  assert.match(elements.get('positions').innerHTML, /entry cutoff in 2:00/);
-  assert.match(elements.get('positions').innerHTML, /no loss sales/);
-  assert.match(elements.get('positions').innerHTML, /model edge 11\.0¢/i);
-  assert.match(elements.get('positions').innerHTML, /\$0\.990/);
-  assert.match(elements.get('history').innerHTML, /DOWN · WIN/);
+  assert.match(elements.get('positions').innerHTML, /Entry 2 · DOWN · 10\.00 shares · entry \$0\.660/);
+  assert.match(elements.get('positions').innerHTML, /Stop-loss \$0\.360 · triggered, sweeping bids/);
+  assert.doesNotMatch(elements.get('positions').innerHTML, /take-profit|profit-only|cutoff/i);
+  assert.match(elements.get('history').innerHTML, /UP · WIN/);
 });
 
 test('dashboard polls compact CLOB WebSocket quotes every 250ms', () => {
@@ -210,26 +157,18 @@ test('dashboard state refresh matches the quote cadence without overlapping requ
   assert.equal(requests.filter(url => url.includes('/api/dashboard-state')).length, 1);
 });
 
-test('dashboard explains fair-value entries, bounded sizing, exits, and data limitations', () => {
+test('dashboard explains the new band, martingale, stops, and settlement rules', () => {
   assert.match(html, /name="viewport"/);
-  assert.match(html, /overlapping 300-share entries · \$0\.99 TP/i);
-  assert.match(html, /BTC 5s movement/i);
-  assert.match(html, /exceeds each executable ask plus its taker fee by at least 5¢ per share/i);
-  assert.match(html, /Request exactly 300 shares per qualifying trigger/i);
-  assert.match(html, /2% per-entry and 5% per-window exposure caps/i);
-  assert.match(html, /skip instead of reducing size/i);
-  assert.match(html, /No Kelly sizing or compounding/i);
-  assert.match(html, /Multiple positions can overlap/i);
-  assert.match(html, /Skip any side below a \$0\.25 best ask/i);
-  assert.match(html, /only when net proceeds cover entry cost and fees/i);
-  assert.match(html, /take-profit order at \$0\.99/i);
-  assert.match(html, /At 3:00 after the window opens, stop new entries for that window/i);
-  assert.match(html, /Entry cutoff/);
-  assert.match(html, /settlement and may lose/i);
+  assert.match(html, /five-minute UP\/DOWN · paper-only · five alternating entries/i);
+  assert.match(html, /Wait 30 seconds after the five-minute window opens/i);
+  assert.match(html, /best ask is at least \$0\.65 and below \$0\.68/i);
+  assert.match(html, /doubles the prior size: 10, 20, 40, then 80/i);
+  assert.match(html, /when the best bid reaches \$0\.36 or lower/i);
+  assert.match(html, /Entries 3, 4, and 5 have no stop-loss and no take-profit/i);
+  assert.match(html, /No three-minute entry cutoff applies/i);
+  assert.match(html, /Visible-book fills are simulated/i);
   assert.doesNotMatch(html, /Shadow test · signals 2 and 3/);
-  assert.match(html, /id="nextShares"/);
-  assert.match(html, /Binance spot is a proxy for Chainlink settlement/i);
-  assert.match(html, /uncalibrated paper model/i);
+  assert.match(html, /id="nextEntry"/);
   assert.match(html, /PAPER ONLY/i);
   assert.ok(html.indexOf('id="positions"') < html.indexOf('id="chart"'));
   assert.ok(html.indexOf('id="history"') < html.indexOf('id="chart"'));
@@ -242,11 +181,9 @@ test('dashboard shows that an already-open window waits for the next full window
       secondsElapsed: 75,
       strategyActiveForWindow: false,
       decision: { action: 'WAIT', reason: 'Side selection begins with the next full window.' },
-      openingLows: { UP: null, DOWN: null },
-      signals: { UP: null, DOWN: null },
-      quotes: { UP: null, DOWN: null },
+      entryDelayRemainingSeconds: 0,
+      quotes: { UP: { bestAsk: 0.66 }, DOWN: { bestAsk: 0.66 } },
     },
   });
-  assert.equal(elements.get('nextCheck').textContent, 'Next full window');
-  assert.equal(elements.get('upSignal').textContent, 'Waiting for next full window');
+  assert.equal(elements.get('upSignal').textContent, 'Strategy starts next full window');
 });

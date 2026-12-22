@@ -1,51 +1,46 @@
 'use strict';
 
 const ClobDipStrategyBot = require('./clob-dip-strategy-bot');
-const { MINIMUM_SIDE_PROBABILITY } = require('./clob-btc-directional-indicator');
+const { CalibratedBot } = require('./calibrated-bot');
 
 const STARTING_CAPITAL = 20_000;
-const RESET_REQUEST_ID = 'invented-btc5m-flat-300-paper-history-reset-20261222-v1';
-const MIN_NET_EDGE = 0.05;
-const REARM_NET_EDGE = 0.025;
-const SIDE_REENTRY_COOLDOWN_MS = 15_000;
-const FIXED_SHARES_PER_TRIGGER = 300;
-const MAX_ENTRY_EQUITY_FRACTION = 0.02;
-const MAX_WINDOW_EQUITY_FRACTION = 0.05;
-const MIN_ENTRY_PRICE = 0.25;
-const TAKE_PROFIT_PRICE = 0.99;
-const WINDOW_CUTOFF_SECONDS = 180;
-const PREVIOUS_STRATEGY_ID = ClobDipStrategyBot.STRATEGY.id;
+const RESET_REQUEST_ID = 'invented-btc5m-window-band-martingale-reset-20261223-v1';
+const ENTRY_DELAY_SECONDS = 30;
+const TRIGGER_PRICE_MIN = 0.65;
+const TRIGGER_PRICE_MAX = 0.68;
+const FIRST_ENTRY_SHARES = 5;
+const MAX_ENTRIES_PER_WINDOW = 5;
+const STOP_LOSS_ENTRIES = 2;
+const STOP_LOSS_BID = 0.36;
+const PREVIOUS_STRATEGY_ID = 'invented-btc5m-fair-value-edge-v2';
 const PREVIOUS_STRATEGY_IDS = Object.freeze([
   PREVIOUS_STRATEGY_ID,
+  ClobDipStrategyBot.STRATEGY.id,
   ...ClobDipStrategyBot.PREVIOUS_STRATEGY_IDS,
 ]);
 const EPS = 1e-7;
 const SIDES = ['UP', 'DOWN'];
 const STRATEGY = Object.freeze({
-  id: 'invented-btc5m-fair-value-edge-v2',
-  name: 'BTC 5m · adaptive fair-value edge',
+  id: 'invented-btc5m-window-band-martingale-v1',
+  name: 'BTC 5m · alternating band martingale',
   mode: 'PAPER',
   liveTradingEnabled: false,
-  version: 9,
+  version: 1,
   timeframes: Object.freeze(['5m']),
   windowDurationMs: 5 * 60_000,
   startingCapital: STARTING_CAPITAL,
-  minimumNetEdge: MIN_NET_EDGE,
-  rearmNetEdge: REARM_NET_EDGE,
-  sideReentryCooldownMs: SIDE_REENTRY_COOLDOWN_MS,
-  sharesPerTrigger: FIXED_SHARES_PER_TRIGGER,
-  allowOverlappingPositions: true,
-  sellOnlyAtNonLoss: true,
-  maxStakePerEntryPct: MAX_ENTRY_EQUITY_FRACTION,
-  maxStakePerWindowPct: MAX_WINDOW_EQUITY_FRACTION,
-  minimumEntryPrice: MIN_ENTRY_PRICE,
-  takeProfitPrice: TAKE_PROFIT_PRICE,
-  windowCutoffSeconds: WINDOW_CUTOFF_SECONDS,
-  entryRule: 'Recalculate UP and DOWN independently on each fresh Binance BTC tick and Polymarket CLOB update. Never enter below a $0.25 best ask. Enter only when the conservative settlement estimate exceeds the executable ask plus taker fee by at least 5¢ per share. Allow multiple overlapping positions; each side rearms after its edge falls below 2.5¢ and can trigger again after the 15-second same-side cooldown.',
-  sizing: 'Request a flat 300 shares for every qualifying trigger. Keep the existing maximum spend of 2% of settled equity per entry and 5% cumulative spend per five-minute window; skip rather than reduce size if 300 shares cannot fit the caps, available cash, fees, or visible edge-qualified ask depth. No Kelly sizing, compounding, or loss-chasing.',
-  execution: 'Paper-only taker simulation against fresh visible asks and current Polymarket fees. Use only ask levels that individually retain at least the minimum net edge. There is no wallet signing or live order submission.',
-  exitRule: 'Place a paper take-profit order at $0.99 for every position and simulate fills only from visible bids at $0.99 or higher. Never sell below the per-share break-even price after entry and exit fees. Retry any unfilled quantity while the position remains open; at three minutes after window open, stop new entries and hold unsold positions for a profitable take-profit fill or official settlement. A resolved position can still lose at settlement.',
-  warning: 'This is an uncalibrated paper model, not a profitability claim. Overlapping entries can accumulate exposure up to the existing per-entry and per-window limits; settlement can still produce losses. Binance is a spot proxy rather than Chainlink settlement data.',
+  entryDelaySeconds: ENTRY_DELAY_SECONDS,
+  triggerPriceMin: TRIGGER_PRICE_MIN,
+  triggerPriceMaxExclusive: TRIGGER_PRICE_MAX,
+  firstEntryShares: FIRST_ENTRY_SHARES,
+  maxEntriesPerWindow: MAX_ENTRIES_PER_WINDOW,
+  stopLossEntries: STOP_LOSS_ENTRIES,
+  stopLossBid: STOP_LOSS_BID,
+  entryRule: 'For each BTC five-minute window, wait 30 seconds after open. Then buy the next required side when its fresh best ask is at least $0.65 and below $0.68. The first qualifying side starts at 5 shares; each later entry must be on the opposite side and doubles the previous size. Stop after five total entries.',
+  sizing: 'Five total tranches per window: 5, 10, 20, 40, then 80 shares. Each tranche must fill fully from visible asks priced at or above $0.65 and below $0.68; no partial tranche is recorded. Fees reduce paper cash and are included in entry cost.',
+  execution: 'Paper-only taker simulation against fresh visible asks inside the trigger band, with the market fee schedule. Stop-loss exits for the first two tranches sweep available visible bids and include exit fees. There is no wallet signing or live order submission.',
+  exitRule: 'Only entries 1 and 2 have a stop-loss: when the best bid reaches $0.36 or lower, simulate a market sell against available visible bids and retry any remaining shares while the stop condition remains true. Entries 3, 4, and 5 have no stop-loss and no take-profit; hold them for official settlement. No three-minute entry cutoff.',
+  warning: 'Paper simulation only; fills depend on visible book depth and fees, and settlement can produce losses. Martingale sizing increases exposure quickly; this strategy is not a profitability guarantee.',
 });
 
 function feeSchedule(market) {
@@ -62,8 +57,8 @@ function unitFee(price, fees) {
 
 function buildEdgeBuyPlan(
   book, market, cash, budgetUsd, probability,
-  minEdge = MIN_NET_EDGE, minEntryPrice = MIN_ENTRY_PRICE,
-  requestedShares = FIXED_SHARES_PER_TRIGGER,
+  minEdge = 0, minEntryPrice = TRIGGER_PRICE_MIN,
+  requestedShares = FIRST_ENTRY_SHARES,
 ) {
   const fees = feeSchedule(market);
   if (!book || !fees || !(cash > 0) || !(budgetUsd > 0)
@@ -111,6 +106,18 @@ function buildEdgeBuyPlan(
     minimumNetEdge: minEdge,
     averageNetCostPerShare: (cost + totalFees) / shares,
   };
+}
+
+function buildBandBuyPlan(book, market, cash, requestedShares) {
+  const bandBook = {
+    asks: (book?.asks || []).filter(level => {
+      const price = Number(level.price);
+      return Number.isFinite(price) && price >= TRIGGER_PRICE_MIN && price < TRIGGER_PRICE_MAX;
+    }),
+  };
+  return buildEdgeBuyPlan(
+    bandBook, market, cash, cash, 1, -1, TRIGGER_PRICE_MIN, requestedShares,
+  );
 }
 
 function minimumNetProceedsPerShare(position) {
@@ -191,9 +198,26 @@ class FairValueEdgeBot extends ClobDipStrategyBot {
     this.strategyActivatedAt = this.now();
     this.records['5m'].exitDepths = {};
     this.historyResetRequestId = RESET_REQUEST_ID;
+    this.removeTickListener?.();
+    this.removeTickListener = null;
   }
 
-  resetPaperHistory(savedLedger, archiveFile, requestId = RESET_REQUEST_ID) {
+  start() {
+    // Keep the parent CLOB market/book machinery, but do not start the old
+    // directional indicator or its Binance/Chainlink decision feed.
+    CalibratedBot.prototype.start.call(this);
+  }
+
+  stop() {
+    CalibratedBot.prototype.stop.call(this);
+    this.indicator?.stop?.();
+  }
+
+  async refresh(timeframe, now) {
+    await CalibratedBot.prototype.refresh.call(this, timeframe, now);
+  }
+
+  resetPaperHistory(savedLedger, _archiveFile, requestId = RESET_REQUEST_ID) {
     this.accounts = { '5m': {
       initialCapital: STARTING_CAPITAL,
       cash: STARTING_CAPITAL,
@@ -217,14 +241,14 @@ class FairValueEdgeBot extends ClobDipStrategyBot {
       fromStrategyId: savedLedger?.strategyId || savedLedger?.snapshot?.strategy?.id || null,
       toStrategyId: STRATEGY.id,
       initialCapital: STARTING_CAPITAL,
-      archiveFile: archiveFile ? require('node:path').basename(archiveFile) : null,
-      archivedClosed: savedLedger?.accounts?.['5m']?.history?.length || 0,
-      archivedOpen: savedLedger?.accounts?.['5m']?.positions?.length || 0,
-      reason: 'User-requested paper-history reset for the fair-value edge strategy.',
+      permanentlyCleared: true,
+      clearedClosed: savedLedger?.accounts?.['5m']?.history?.length || 0,
+      clearedOpen: savedLedger?.accounts?.['5m']?.positions?.length || 0,
+      reason: 'User-requested permanent paper-ledger and position reset for the alternating band martingale strategy.',
     };
     this.historyResetRequestId = requestId;
     this.dirty = true;
-    this.log(`Archived ${this.ledgerReset.archivedClosed} closed trades and ${this.ledgerReset.archivedOpen} open positions; reset to $${STARTING_CAPITAL.toFixed(2)}.`);
+    this.log(`Permanently cleared ${this.ledgerReset.clearedClosed} closed trades and ${this.ledgerReset.clearedOpen} open positions; reset to $${STARTING_CAPITAL.toFixed(2)}.`);
   }
 
   recordDecision(record, action, reason, details = {}) {
@@ -233,101 +257,98 @@ class FairValueEdgeBot extends ClobDipStrategyBot {
     super.recordDecision(record, action, reason, structuredClone(details));
   }
 
-  cooldownState(schedule, now) {
-    return Object.fromEntries(SIDES.map(side => {
-      const lastTriggeredAt = Number(schedule.triggerStates[side]?.lastTriggeredAt);
-      const elapsedMs = Number.isFinite(lastTriggeredAt) && lastTriggeredAt > 0
-        ? Math.max(0, now - lastTriggeredAt)
-        : SIDE_REENTRY_COOLDOWN_MS;
-      const remainingMs = Math.max(0, SIDE_REENTRY_COOLDOWN_MS - elapsedMs);
-      return [side, {
-        remainingMs: Math.ceil(remainingMs),
-        until: remainingMs > 0 ? lastTriggeredAt + SIDE_REENTRY_COOLDOWN_MS : null,
-      }];
-    }));
-  }
-
   scheduleFor(market) {
-    const schedule = super.scheduleFor(market);
-    if (!Number.isFinite(Number(schedule.windowEquity))) {
-      schedule.windowEquity = settledEquity(this.accounts['5m']);
-      schedule.windowBudgetUsd = schedule.windowEquity * MAX_WINDOW_EQUITY_FRACTION;
-      schedule.windowSpentUsd = 0;
+    const key = String(market.start);
+    if (!this.windowSchedules[key]) {
+      this.windowSchedules[key] = {
+        windowStart: Number(market.start),
+        signals: { UP: null, DOWN: null },
+        selectedSide: null,
+        signalFinalized: true,
+        totalTriggerCount: 0,
+        lastTriggerAt: null,
+        triggerStates: Object.fromEntries(SIDES.map(side => [side, {
+          armed: true, triggerCount: 0, lastTriggeredAt: null, lastTriggerId: null,
+        }])),
+        attempts: [],
+        entriesTaken: 0,
+        lastEntrySide: null,
+        martingaleEntries: [],
+        windowEquity: settledEquity(this.accounts['5m']),
+        windowSpentUsd: 0,
+        exitPolicy: STRATEGY.exitRule,
+      };
     }
-    schedule.edgeBySide = schedule.edgeBySide || { UP: null, DOWN: null };
-    schedule.edgeBySideUpdatedAt = Number.isFinite(Number(schedule.edgeBySideUpdatedAt))
-      ? Number(schedule.edgeBySideUpdatedAt) : null;
-    schedule.edgeIndicator = schedule.edgeIndicator || null;
+    const schedule = this.windowSchedules[key];
+    schedule.entriesTaken = Math.max(0, Math.min(
+      MAX_ENTRIES_PER_WINDOW,
+      Number(schedule.entriesTaken) || Number(schedule.totalTriggerCount) || 0,
+    ));
+    schedule.lastEntrySide = SIDES.includes(schedule.lastEntrySide)
+      ? schedule.lastEntrySide
+      : null;
+    schedule.martingaleEntries = Array.isArray(schedule.martingaleEntries)
+      ? schedule.martingaleEntries.slice(0, MAX_ENTRIES_PER_WINDOW)
+      : [];
+    schedule.windowSpentUsd = Math.max(0, Number(schedule.windowSpentUsd) || 0);
     schedule.exitPolicy = STRATEGY.exitRule;
     return schedule;
   }
 
-  currentEdge(indicator, side, ask, market) {
-    const probability = Number(side === 'UP'
-      ? indicator?.conservativeUpProbability
-      : indicator?.conservativeDownProbability);
-    const fees = feeSchedule(market);
-    if (!Number.isFinite(probability) || !fees || !Number.isFinite(ask)) return null;
-    return {
-      probability,
-      feePerShare: unitFee(ask, fees),
-      netEdge: probability - ask - unitFee(ask, fees),
-    };
-  }
-
-  attemptEntry(record, market, schedule, signal, now, _triggerThreshold, triggerId) {
-    const side = signal.side;
+  attemptEntry(record, market, schedule, side, now) {
     const account = this.accounts['5m'];
     const state = schedule.triggerStates[side];
-    if (!this.freshQuote(record, market, side, now)) return false;
+    const entryIndex = schedule.entriesTaken;
+    const requestedShares = FIRST_ENTRY_SHARES * (2 ** entryIndex);
+    const triggerId = `${market.start}-${side}-martingale-${entryIndex + 1}`;
+    if (!this.freshQuote(record, market, side, now)) {
+      this.recordTriggerAttempt(schedule, {
+        triggerId, status: 'STALE_QUOTE', at: now, side, entryIndex: entryIndex + 1,
+        requestedShares, reason: 'Waiting for a fresh CLOB quote on the required side.',
+      });
+      return false;
+    }
     const quoteNow = record.quotes[side];
     const ask = Number(quoteNow.bestAsk);
-    const edge = this.currentEdge(signal, side, ask, market);
-    const equity = settledEquity(account);
-    const cooldown = this.cooldownState(schedule, now)[side];
-    if (ask < MIN_ENTRY_PRICE) {
+    if (!(ask >= TRIGGER_PRICE_MIN && ask < TRIGGER_PRICE_MAX)) {
       this.recordTriggerAttempt(schedule, {
-        triggerId, status: 'ENTRY_PRICE_BELOW_MINIMUM', at: now, side, ask,
-        minimumEntryPrice: MIN_ENTRY_PRICE, netEdge: edge?.netEdge ?? null,
+        triggerId,
+        status: ask < TRIGGER_PRICE_MIN ? 'ASK_BELOW_TRIGGER_BAND' : 'ASK_ABOVE_TRIGGER_BAND',
+        at: now, side, ask, entryIndex: entryIndex + 1, requestedShares,
+        triggerPriceMin: TRIGGER_PRICE_MIN, triggerPriceMaxExclusive: TRIGGER_PRICE_MAX,
       });
       return false;
     }
-    if (!edge || edge.netEdge + EPS < MIN_NET_EDGE) return false;
-    if (cooldown.remainingMs > 0) {
+    if (!feeSchedule(market)) {
       this.recordTriggerAttempt(schedule, {
-        triggerId, status: 'SIDE_COOLDOWN', at: now, side, ask,
-        netEdge: edge.netEdge, cooldownRemainingMs: cooldown.remainingMs,
+        triggerId, status: 'WAITING_FOR_FEES', at: now, side, ask,
+        entryIndex: entryIndex + 1, requestedShares,
+        reason: 'The current Polymarket fee schedule is unavailable.',
       });
       return false;
     }
-
-    const entryBudget = equity * MAX_ENTRY_EQUITY_FRACTION;
-    const windowRemaining = Math.max(0, schedule.windowBudgetUsd - schedule.windowSpentUsd);
-    const budget = Math.min(account.cash, entryBudget, windowRemaining);
-    if (!(budget > 0.01)) {
+    if (!(account.cash > 0)) {
       this.recordTriggerAttempt(schedule, {
-        triggerId, status: 'RISK_BUDGET_EXHAUSTED', at: now, side, ask,
-        netEdge: edge.netEdge, entryBudget, windowRemaining,
+        triggerId, status: 'INSUFFICIENT_CASH', at: now, side, ask,
+        entryIndex: entryIndex + 1, requestedShares,
       });
       return false;
     }
 
-    const plan = buildEdgeBuyPlan(
-      this.entryBook(record, market, side), market, account.cash, budget, edge.probability,
-      MIN_NET_EDGE, MIN_ENTRY_PRICE, FIXED_SHARES_PER_TRIGGER,
+    const plan = buildBandBuyPlan(
+      this.entryBook(record, market, side), market, account.cash, requestedShares,
     );
     if (!plan) {
       this.recordTriggerAttempt(schedule, {
-        triggerId, status: 'FIXED_SIZE_NOT_FILLED', at: now, side, ask,
-        netEdge: edge.netEdge, riskBudget: budget,
-        requestedShares: FIXED_SHARES_PER_TRIGGER,
-        reason: `The full ${FIXED_SHARES_PER_TRIGGER} shares could not fit the exposure cap, available cash, fees, and visible asks that retain the minimum edge.`,
+        triggerId, status: 'FULL_SIZE_NOT_FILLED', at: now, side, ask,
+        entryIndex: entryIndex + 1, requestedShares,
+        reason: `Could not fill all ${requestedShares} shares using available asks inside the $${TRIGGER_PRICE_MIN.toFixed(2)}–<$${TRIGGER_PRICE_MAX.toFixed(2)} band.`,
       });
       return false;
     }
 
     const position = {
-      id: `fair-edge-${market.start}-${side}-${++this.tradeSequence}`,
+      id: `band-martingale-${market.start}-${side}-${++this.tradeSequence}`,
       strategyId: STRATEGY.id,
       timeframe: '5m',
       marketId: market.id,
@@ -335,6 +356,8 @@ class FairValueEdgeBot extends ClobDipStrategyBot {
       title: market.title,
       tokenId: market.tokens[side],
       side,
+      entryIndex: entryIndex + 1,
+      martingaleIndex: entryIndex,
       windowStart: Number(market.start),
       windowEnd: Number(market.end),
       status: 'OPEN',
@@ -360,19 +383,14 @@ class FairValueEdgeBot extends ClobDipStrategyBot {
       triggerId,
       signalAt: now,
       signalPrice: ask,
-      estimatedWinProbability: edge.probability,
-      conservativeWinProbability: edge.probability,
-      entryProbability: edge.probability,
-      expectedEdge: edge.netEdge,
-      entryModel: 'conservative fair probability minus executable ask and market fee',
-      probabilityModel: 'Binance spot movement and Polymarket opening reference; not calibrated',
+      entryModel: 'Alternating fixed-price-band martingale',
       riskBudget: plan.totalCost,
-      stakePercent: equity > 0 ? plan.totalCost / equity : null,
-      entryReason: `${side}: estimated settlement probability ${(edge.probability * 100).toFixed(1)}% exceeds average fee-inclusive entry cost ${(plan.averageNetCostPerShare * 100).toFixed(1)}% by ${(edge.netEdge * 100).toFixed(1)} points.`,
+      entryReason: `Entry ${entryIndex + 1}: bought ${plan.shares} ${side} shares in the $${TRIGGER_PRICE_MIN.toFixed(2)}–<$${TRIGGER_PRICE_MAX.toFixed(2)} ask band.`,
       peakBid: null,
-      stopLossBid: null,
-      takeProfitPrice: TAKE_PROFIT_PRICE,
-      takeProfitOrderActive: true,
+      stopLossBid: entryIndex < STOP_LOSS_ENTRIES ? STOP_LOSS_BID : null,
+      stopLossActive: false,
+      takeProfitPrice: null,
+      takeProfitOrderActive: false,
       takeProfitPending: false,
       lastExitEvaluationAt: null,
       slotSecond: Math.floor((now - Number(market.start)) / 1000),
@@ -388,29 +406,31 @@ class FairValueEdgeBot extends ClobDipStrategyBot {
     state.lastTriggerId = triggerId;
     schedule.totalTriggerCount += 1;
     schedule.lastTriggerAt = now;
-    schedule.signals[side] = { ...signal, side, at: now, netEdge: edge.netEdge };
-    schedule.edgeBySide[side] = edge.netEdge;
-    schedule.edgeBySideUpdatedAt = now;
-    schedule.edgeIndicator = structuredClone(signal);
+    schedule.entriesTaken += 1;
+    schedule.lastEntrySide = side;
+    schedule.martingaleEntries.unshift({
+      entryIndex: entryIndex + 1, side, shares: plan.shares,
+      ask, averageEntryPrice: plan.entryPrice, totalCost: plan.totalCost,
+      at: now, positionId: position.id,
+      stopLossBid: position.stopLossBid,
+    });
+    schedule.martingaleEntries = schedule.martingaleEntries.slice(0, MAX_ENTRIES_PER_WINDOW);
+    schedule.signals[side] = { side, at: now };
     this.dirty = true;
 
     this.recordTriggerAttempt(schedule, {
-      triggerId, status: 'TRADED', at: now, side, ask, shares: plan.shares,
-      averageEntryPrice: plan.entryPrice, totalCost: plan.totalCost,
-      riskBudget: plan.totalCost, stakePercent: position.stakePercent,
-      estimatedWinProbability: edge.probability, netEdge: edge.netEdge,
+      triggerId, status: 'TRADED', at: now, side, ask, entryIndex: entryIndex + 1,
+      shares: plan.shares, averageEntryPrice: plan.entryPrice,
+      fees: plan.fees, totalCost: plan.totalCost,
       positionId: position.id,
     });
     this.recordDecision(record, 'TRADED', position.entryReason, {
-      side, ask, shares: plan.shares, averageEntryPrice: plan.entryPrice,
-      totalCost: plan.totalCost, riskBudget: plan.totalCost,
-      estimatedWinProbability: edge.probability, netEdge: edge.netEdge,
-      positionId: position.id, triggerId, evaluationAt: now,
-      indicator: signal, edgeBySide: schedule.edgeBySide,
-      cooldownBySide: this.cooldownState(schedule, now),
-      sideReentryCooldownMs: SIDE_REENTRY_COOLDOWN_MS,
+      side, ask, entryIndex: entryIndex + 1, shares: plan.shares,
+      averageEntryPrice: plan.entryPrice, fees: plan.fees, totalCost: plan.totalCost,
+      stopLossBid: position.stopLossBid, positionId: position.id,
+      triggerId, evaluationAt: now,
     });
-    this.log(`${side}: bought ${plan.shares.toFixed(4)} paper shares for $${plan.totalCost.toFixed(2)}; fee-adjusted model edge ${(edge.netEdge * 100).toFixed(1)} points.`);
+    this.log(`Entry ${entryIndex + 1}/5: bought ${plan.shares} ${side} paper shares at $${plan.entryPrice.toFixed(3)} average; total $${plan.totalCost.toFixed(2)} including fees${position.stopLossBid == null ? '; no stop-loss or take-profit' : `; stop-loss at $${position.stopLossBid.toFixed(2)}`}.`);
     return true;
   }
 
@@ -445,12 +465,13 @@ class FairValueEdgeBot extends ClobDipStrategyBot {
     };
   }
 
-  closePosition(position, record, market, now, reason) {
+  closePosition(position, record, market, now, reason, { allowLoss = false } = {}) {
     const account = this.accounts['5m'];
     const sellBook = this.exitBook(record, market, position.side);
-    const minNetPerShare = minimumNetProceedsPerShare(position);
     const plan = buildSellPlan(
-      sellBook, market, position.shares, minNetPerShare, TAKE_PROFIT_PRICE,
+      sellBook, market, position.shares,
+      allowLoss ? -Infinity : minimumNetProceedsPerShare(position),
+      allowLoss ? -Infinity : TRIGGER_PRICE_MAX,
     );
     if (!plan) return false;
 
@@ -499,18 +520,26 @@ class FairValueEdgeBot extends ClobDipStrategyBot {
       const quoteNow = record.quotes[position.side];
       const bid = Number(quoteNow.bestBid);
       if (!Number.isFinite(bid)) continue;
-      const netBid = bid - unitFee(bid, fees);
-      position.stopLossBid = null;
-      position.stopLossActive = false;
+      const hasStopLoss = Number(position.entryIndex) <= STOP_LOSS_ENTRIES;
+      position.stopLossBid = hasStopLoss ? STOP_LOSS_BID : null;
+      position.stopLossActive = Boolean(hasStopLoss && bid <= STOP_LOSS_BID + EPS);
       position.stopLossCooldownRemainingMs = 0;
-      const minimumNetPerShare = minimumNetProceedsPerShare(position);
-      position.minimumProfitableBid = minimumProfitableBid(position, market);
-      position.takeProfitPrice = TAKE_PROFIT_PRICE;
-      position.takeProfitOrderActive = true;
-      if (bid + EPS >= TAKE_PROFIT_PRICE) position.takeProfitPending = true;
-      if (position.takeProfitPending && bid + EPS >= TAKE_PROFIT_PRICE
-        && netBid + EPS >= minimumNetPerShare) {
-        this.closePosition(position, record, market, now, '$0.99 take-profit');
+      position.minimumProfitableBid = null;
+      position.takeProfitPrice = null;
+      position.takeProfitOrderActive = false;
+      position.takeProfitPending = false;
+      if (position.stopLossActive) {
+        const closed = this.closePosition(
+          position, record, market, now, '$0.36 stop-loss market sell', { allowLoss: true },
+        );
+        if (!closed) {
+          this.recordTriggerAttempt(schedule, {
+            triggerId: position.triggerId,
+            status: 'STOP_LOSS_WAITING_FOR_BID_DEPTH',
+            at: now, side: position.side, entryIndex: position.entryIndex,
+            bid, stopLossBid: STOP_LOSS_BID, remainingShares: position.shares,
+          });
+        }
       }
       position.lastExitEvaluationAt = now;
     }
@@ -531,90 +560,55 @@ class FairValueEdgeBot extends ClobDipStrategyBot {
     }
 
     const schedule = this.scheduleFor(market);
-    const indicator = this.captureIndicator(schedule, market, now);
-    const secondsRemaining = Math.max(0, (Number(market.end) - now) / 1000);
-    this.managePositions(record, market, schedule, indicator, now);
+    this.managePositions(record, market, schedule, null, now);
     const secondsElapsed = Math.max(0, (now - Number(market.start)) / 1000);
-    if (secondsElapsed >= WINDOW_CUTOFF_SECONDS) {
-      const remaining = this.accounts['5m'].positions.filter(
-        position => Number(position.windowStart) === Number(market.start),
-      );
-      const reason = `Three-minute entry cutoff reached; no new entries this window. The $0.99 take-profit remains active for ${remaining.length} open position${remaining.length === 1 ? '' : 's'}.`;
-      this.recordDecision(record, 'WINDOW_CUTOFF', reason, {
-        indicator,
-        secondsElapsed,
-        cutoffSeconds: WINDOW_CUTOFF_SECONDS,
-        openPositions: remaining.length,
+    if (secondsElapsed < ENTRY_DELAY_SECONDS) {
+      const remainingSeconds = Math.max(0, ENTRY_DELAY_SECONDS - secondsElapsed);
+      this.recordDecision(record, 'ENTRY_DELAY',
+        `Waiting ${remainingSeconds.toFixed(1)}s for the 30-second post-open delay to finish.`, {
+          secondsElapsed, entryDelaySeconds: ENTRY_DELAY_SECONDS,
+          evaluationAt: now,
+        });
+      return;
+    }
+    if (schedule.entriesTaken >= MAX_ENTRIES_PER_WINDOW) {
+      this.recordDecision(record, 'MAX_ENTRIES_REACHED',
+        `The five-entry limit for this window has been reached.`, {
+          entriesTaken: schedule.entriesTaken,
+          maxEntriesPerWindow: MAX_ENTRIES_PER_WINDOW,
+          evaluationAt: now,
+        });
+      return;
+    }
+
+    let eligibleSides = schedule.entriesTaken === 0
+      ? SIDES
+      : [schedule.lastEntrySide === 'UP' ? 'DOWN' : 'UP'];
+    const eligible = eligibleSides.filter(side => this.freshQuote(record, market, side, now)
+      && Number(record.quotes[side].bestAsk) >= TRIGGER_PRICE_MIN
+      && Number(record.quotes[side].bestAsk) < TRIGGER_PRICE_MAX);
+    if (eligible.length > 1) {
+      eligible.sort((left, right) => Number(record.quotes[left].exchangeAt) - Number(record.quotes[right].exchangeAt)
+        || SIDES.indexOf(left) - SIDES.indexOf(right));
+    }
+    if (!eligible.length) {
+      const requiredSide = eligibleSides.length === 1 ? eligibleSides[0] : null;
+      const quotes = Object.fromEntries(eligibleSides.map(side => [side, {
+        fresh: this.freshQuote(record, market, side, now),
+        ask: Number(record.quotes[side]?.bestAsk),
+      }]));
+      const reason = schedule.entriesTaken === 0
+        ? `Waiting for either side to enter the $${TRIGGER_PRICE_MIN.toFixed(2)}–<$${TRIGGER_PRICE_MAX.toFixed(2)} ask band.`
+        : `Entry ${schedule.entriesTaken + 1} waits for ${requiredSide} to enter the $${TRIGGER_PRICE_MIN.toFixed(2)}–<$${TRIGGER_PRICE_MAX.toFixed(2)} ask band.`;
+      this.recordDecision(record, 'WAIT_FOR_PRICE_BAND', reason, {
+        entriesTaken: schedule.entriesTaken, nextEntryShares: FIRST_ENTRY_SHARES * (2 ** schedule.entriesTaken),
+        requiredSide, quotes, entryDelaySeconds: ENTRY_DELAY_SECONDS,
+        triggerPriceMin: TRIGGER_PRICE_MIN, triggerPriceMaxExclusive: TRIGGER_PRICE_MAX,
         evaluationAt: now,
       });
       return;
     }
-    const candidates = [];
-    const cooldownBySide = this.cooldownState(schedule, now);
-    const cooldownBlocked = [];
-    const rearmBlocked = [];
-    const priceBlocked = [];
-    for (const side of SIDES) {
-      const state = schedule.triggerStates[side];
-      const fresh = this.freshQuote(record, market, side, now);
-      const ask = fresh ? Number(record.quotes[side].bestAsk) : NaN;
-      const edge = this.currentEdge(indicator, side, ask, market);
-      schedule.edgeBySide[side] = edge?.netEdge ?? null;
-      if (!edge || edge.netEdge < REARM_NET_EDGE) state.armed = true;
-      if (edge && edge.netEdge >= MIN_NET_EDGE && ask < MIN_ENTRY_PRICE && state.armed && fresh) {
-        priceBlocked.push({ side, ask, edge });
-      } else if (edge && edge.netEdge >= MIN_NET_EDGE && state.armed && fresh) {
-        if (cooldownBySide[side].remainingMs > 0) {
-          cooldownBlocked.push({ side, ask, edge, remainingMs: cooldownBySide[side].remainingMs });
-        } else {
-          candidates.push({ side, ask, edge });
-        }
-      } else if (edge && edge.netEdge >= MIN_NET_EDGE && !state.armed && fresh) {
-        rearmBlocked.push({ side, edge });
-      }
-    }
-    schedule.edgeBySideUpdatedAt = now;
-    schedule.edgeIndicator = structuredClone(indicator);
-
-    if (!candidates.length) {
-      const best = Object.entries(schedule.edgeBySide)
-        .filter(([, edge]) => Number.isFinite(edge))
-        .sort((a, b) => b[1] - a[1])[0];
-      const priceFloor = priceBlocked.sort((a, b) => b.edge.netEdge - a.edge.netEdge)[0];
-      const cooldown = cooldownBlocked.sort((a, b) => b.edge.netEdge - a.edge.netEdge)[0];
-      const waitingForRearm = rearmBlocked.sort((a, b) => b.edge.netEdge - a.edge.netEdge)[0];
-      const reason = priceFloor
-        ? `${priceFloor.side} best ask is below the $${MIN_ENTRY_PRICE.toFixed(2)} minimum entry price.`
-        : cooldown
-        ? `${cooldown.side} same-side cooldown; eligible in ${(cooldown.remainingMs / 1000).toFixed(1)}s.`
-        : waitingForRearm
-          ? `${waitingForRearm.side} trigger already used; its edge must fall below ${(REARM_NET_EDGE * 100).toFixed(1)}¢ before rearming.`
-          : !best
-            ? indicator?.reason || 'Waiting for fresh market quotes and a usable conservative probability estimate.'
-            : `${best[0]} fee-adjusted edge is ${(best[1] * 100).toFixed(1)}¢; needs at least ${(MIN_NET_EDGE * 100).toFixed(0)}¢.`;
-      this.recordDecision(record, 'WAIT', reason, {
-        indicator, secondsRemaining, edgeBySide: schedule.edgeBySide,
-        minimumNetEdge: MIN_NET_EDGE, minimumEntryPrice: MIN_ENTRY_PRICE,
-        rearmNetEdge: REARM_NET_EDGE,
-        cooldownBySide, sideReentryCooldownMs: SIDE_REENTRY_COOLDOWN_MS, evaluationAt: now,
-      });
-      return;
-    }
-
-    candidates.sort((a, b) => b.edge.netEdge - a.edge.netEdge
-      || a.ask - b.ask
-      || SIDES.indexOf(a.side) - SIDES.indexOf(b.side));
-    for (const candidate of candidates) {
-      const state = schedule.triggerStates[candidate.side];
-      const triggerId = `${market.start}-${candidate.side}-edge-${state.triggerCount + 1}`;
-      const signal = {
-        ...indicator,
-        side: candidate.side,
-        netEdge: candidate.edge.netEdge,
-        reason: `${candidate.side} estimated net edge ${(candidate.edge.netEdge * 100).toFixed(1)}¢ after fees.`,
-      };
-      this.attemptEntry(record, market, schedule, signal, now, null, triggerId);
-    }
+    this.attemptEntry(record, market, schedule, eligible[0], now);
   }
 
   restoreLedger(saved) {
@@ -659,10 +653,14 @@ class FairValueEdgeBot extends ClobDipStrategyBot {
           lastTriggerId: priorStates[side]?.lastTriggerId || null,
         }])),
         attempts: Array.isArray(prior.attempts) ? prior.attempts.slice(0, 200) : [],
+        entriesTaken: Math.max(0, Math.min(MAX_ENTRIES_PER_WINDOW, Number(prior.entriesTaken) || 0)),
+        lastEntrySide: SIDES.includes(prior.lastEntrySide) ? prior.lastEntrySide : null,
+        martingaleEntries: Array.isArray(prior.martingaleEntries)
+          ? prior.martingaleEntries.slice(0, MAX_ENTRIES_PER_WINDOW) : [],
         windowEquity: Number.isFinite(Number(prior.windowEquity))
           ? Number(prior.windowEquity) : settledEquity(account),
         windowBudgetUsd: Number.isFinite(Number(prior.windowBudgetUsd))
-          ? Number(prior.windowBudgetUsd) : settledEquity(account) * MAX_WINDOW_EQUITY_FRACTION,
+          ? Number(prior.windowBudgetUsd) : null,
         windowSpentUsd: Math.max(0, Number(prior.windowSpentUsd) || 0),
         edgeBySide: prior.edgeBySide
           ? { UP: Number(prior.edgeBySide.UP) || null, DOWN: Number(prior.edgeBySide.DOWN) || null }
@@ -712,41 +710,43 @@ class FairValueEdgeBot extends ClobDipStrategyBot {
     const market = this.records['5m'].market;
     const schedule = market ? this.windowSchedules[String(market.start)] : null;
     const currentWindow = state.currentWindow || {};
-    const edgeSnapshot = schedule ? {
-      at: schedule.edgeBySideUpdatedAt,
-      indicator: schedule.edgeIndicator ? structuredClone(schedule.edgeIndicator) : null,
-      edgeBySide: { ...schedule.edgeBySide },
-    } : null;
     return {
       ...state,
       strategy: STRATEGY,
       model: {
-        ...state.model,
-        type: 'Conservative settlement probability versus fee-adjusted executable price',
-        source: 'Polymarket Chainlink opening reference + Binance BTCUSDT movement proxy',
-        reason: currentWindow.decision?.reason || 'Waiting for a fresh edge signal.',
+        status: market ? 'PRICE_BAND' : 'WAITING_FOR_MARKET',
+        type: 'Alternating five-entry price-band martingale',
+        source: 'Polymarket CLOB books only',
+        reason: currentWindow.decision?.reason || 'Waiting for the first qualifying price-band entry.',
+      },
+      feed: {
+        source: 'Polymarket CLOB WebSocket books',
+        btcPriceFeed: 'NOT_USED',
+        indicator: null,
+        startError: null,
       },
       currentWindow: {
         ...currentWindow,
+        strategyActiveForWindow: market
+          ? Number(market.start) >= this.strategyActivatedAt : false,
         decision: currentWindow.decision ? structuredClone(currentWindow.decision) : null,
-        evaluationMode: 'Each fresh Binance tick and Polymarket CLOB WebSocket update',
+        evaluationMode: 'Fresh Polymarket CLOB quotes after the 30-second post-open delay',
         secondsElapsed: market ? Math.max(0, Math.floor((now - Number(market.start)) / 1000)) : null,
         secondsRemaining: market ? Math.max(0, Math.ceil((Number(market.end) - now) / 1000)) : null,
-        windowCutoffSeconds: WINDOW_CUTOFF_SECONDS,
-        windowCutoffReached: market
-          ? now >= Number(market.start) + WINDOW_CUTOFF_SECONDS * 1000 : false,
-        minimumNetEdge: MIN_NET_EDGE,
-        minimumEntryPrice: MIN_ENTRY_PRICE,
-        rearmNetEdge: REARM_NET_EDGE,
-        maxStakePerEntryPct: MAX_ENTRY_EQUITY_FRACTION,
-        maxStakePerWindowPct: MAX_WINDOW_EQUITY_FRACTION,
-        sideReentryCooldownMs: SIDE_REENTRY_COOLDOWN_MS,
-        windowBudgetUsd: schedule?.windowBudgetUsd ?? null,
+        entryDelaySeconds: ENTRY_DELAY_SECONDS,
+        entryDelayRemainingSeconds: market
+          ? Math.max(0, ENTRY_DELAY_SECONDS - Math.max(0, Math.floor((now - Number(market.start)) / 1000))) : null,
+        triggerPriceMin: TRIGGER_PRICE_MIN,
+        triggerPriceMaxExclusive: TRIGGER_PRICE_MAX,
+        maxEntriesPerWindow: MAX_ENTRIES_PER_WINDOW,
+        entriesTaken: schedule?.entriesTaken ?? 0,
+        nextEntryShares: schedule && schedule.entriesTaken < MAX_ENTRIES_PER_WINDOW
+          ? FIRST_ENTRY_SHARES * (2 ** schedule.entriesTaken) : null,
+        requiredSide: !schedule || schedule.entriesTaken === 0
+          ? 'EITHER'
+          : schedule.lastEntrySide === 'UP' ? 'DOWN' : 'UP',
+        martingaleEntries: schedule?.martingaleEntries || [],
         windowSpentUsd: schedule?.windowSpentUsd ?? 0,
-        edgeBySide: schedule ? { ...schedule.edgeBySide } : { UP: null, DOWN: null },
-        edgeBySideUpdatedAt: schedule?.edgeBySideUpdatedAt ?? null,
-        edgeSnapshot,
-        cooldownBySide: schedule ? this.cooldownState(schedule, now) : null,
         exitPolicy: STRATEGY.exitRule,
         triggerStates: schedule?.triggerStates || currentWindow.triggerStates,
         triggerCount: schedule?.totalTriggerCount || 0,
@@ -757,7 +757,8 @@ class FairValueEdgeBot extends ClobDipStrategyBot {
             positionId: position.id, side: position.side, shares: position.initialShares,
             ask: position.entryPrice, openedAt: position.openedAt, status: position.status,
             entrySecond: position.slotSecond, totalCost: position.totalCost,
-            netEdge: position.expectedEdge, exitReason: position.exitReason,
+            entryIndex: position.entryIndex, stopLossBid: position.stopLossBid,
+            exitReason: position.exitReason,
           })),
       },
       accounts: {
@@ -773,25 +774,23 @@ class FairValueEdgeBot extends ClobDipStrategyBot {
               ? record.quotes[position.side] : null;
             const bestBid = quoteNow?.bestBid != null && Number.isFinite(Number(quoteNow.bestBid))
               ? Number(quoteNow.bestBid) : null;
-            const minimumProfitablePrice = minimumProfitableBid(position, marketNow);
             return {
               ...position,
               bestBidForExit: bestBid,
-              stopLossActive: false,
+              stopLossActive: Number(position.entryIndex) <= STOP_LOSS_ENTRIES
+                && bestBid != null && bestBid <= STOP_LOSS_BID + EPS,
               stopLossCooldownRemainingMs: 0,
-              stopLossBid: null,
-              minimumProfitableBid: minimumProfitablePrice,
-              takeProfitPrice: TAKE_PROFIT_PRICE,
-              takeProfitOrderActive: position.takeProfitOrderActive !== false,
-              takeProfitPending: Boolean(position.takeProfitPending)
-                || bestBid != null && bestBid + EPS >= TAKE_PROFIT_PRICE,
-              activeStopBid: null,
-              stopDistance: null,
-              takeProfitDistance: bestBid == null
-                ? null : Number(Math.max(0, TAKE_PROFIT_PRICE - bestBid).toFixed(5)),
-              secondsToCutoff: Math.max(0, Math.ceil(
-                (Number(position.windowStart) + WINDOW_CUTOFF_SECONDS * 1000 - now) / 1000,
-              )),
+              stopLossBid: Number(position.entryIndex) <= STOP_LOSS_ENTRIES
+                ? STOP_LOSS_BID : null,
+              minimumProfitableBid: null,
+              takeProfitPrice: null,
+              takeProfitOrderActive: false,
+              takeProfitPending: false,
+              activeStopBid: Number(position.entryIndex) <= STOP_LOSS_ENTRIES
+                ? STOP_LOSS_BID : null,
+              stopDistance: Number(position.entryIndex) <= STOP_LOSS_ENTRIES && bestBid != null
+                ? Number(Math.max(0, bestBid - STOP_LOSS_BID).toFixed(5)) : null,
+              takeProfitDistance: null,
             };
           }),
         },
@@ -806,14 +805,16 @@ FairValueEdgeBot.RESET_REQUEST_ID = RESET_REQUEST_ID;
 FairValueEdgeBot.PREVIOUS_STRATEGY_ID = PREVIOUS_STRATEGY_ID;
 FairValueEdgeBot.PREVIOUS_STRATEGY_IDS = PREVIOUS_STRATEGY_IDS;
 FairValueEdgeBot.buildEdgeBuyPlan = buildEdgeBuyPlan;
+FairValueEdgeBot.buildBandBuyPlan = buildBandBuyPlan;
 FairValueEdgeBot.buildSellPlan = buildSellPlan;
 FairValueEdgeBot.minimumNetProceedsPerShare = minimumNetProceedsPerShare;
 FairValueEdgeBot.minimumProfitableBid = minimumProfitableBid;
-FairValueEdgeBot.MINIMUM_SIDE_PROBABILITY = MINIMUM_SIDE_PROBABILITY;
-FairValueEdgeBot.SIDE_REENTRY_COOLDOWN_MS = SIDE_REENTRY_COOLDOWN_MS;
-FairValueEdgeBot.MIN_ENTRY_PRICE = MIN_ENTRY_PRICE;
-FairValueEdgeBot.FIXED_SHARES_PER_TRIGGER = FIXED_SHARES_PER_TRIGGER;
-FairValueEdgeBot.TAKE_PROFIT_PRICE = TAKE_PROFIT_PRICE;
-FairValueEdgeBot.WINDOW_CUTOFF_SECONDS = WINDOW_CUTOFF_SECONDS;
+FairValueEdgeBot.ENTRY_DELAY_SECONDS = ENTRY_DELAY_SECONDS;
+FairValueEdgeBot.TRIGGER_PRICE_MIN = TRIGGER_PRICE_MIN;
+FairValueEdgeBot.TRIGGER_PRICE_MAX = TRIGGER_PRICE_MAX;
+FairValueEdgeBot.FIRST_ENTRY_SHARES = FIRST_ENTRY_SHARES;
+FairValueEdgeBot.MAX_ENTRIES_PER_WINDOW = MAX_ENTRIES_PER_WINDOW;
+FairValueEdgeBot.STOP_LOSS_ENTRIES = STOP_LOSS_ENTRIES;
+FairValueEdgeBot.STOP_LOSS_BID = STOP_LOSS_BID;
 
 module.exports = FairValueEdgeBot;

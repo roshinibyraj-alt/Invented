@@ -410,7 +410,7 @@ test('history export requires a bearer token and returns paginated no-cache data
   assert.deepEqual(calls, [{ offset: 100, limit: 10 }]);
 });
 
-test('root and paired routes serve the BTC fair-value edge paper dashboard', async t => {
+test('root and paired routes serve the BTC band martingale paper dashboard', async t => {
   const server = startServer({ snapshot: () => ({}) }, 0);
   await new Promise(resolve => server.once('listening', resolve));
   t.after(() => new Promise(resolve => server.close(resolve)));
@@ -420,18 +420,17 @@ test('root and paired routes serve the BTC fair-value edge paper dashboard', asy
   const paired = await (await fetch(`${base}/paired`)).text();
   assert.equal(response.status, 200);
   assert.equal(html, paired);
-  assert.match(html, /BTC fair-value edge bot/i);
-  assert.match(html, /overlapping 300-share entries · \$0\.99 TP/i);
+  assert.match(html, /BTC band martingale/i);
+  assert.match(html, /five alternating entries/i);
   assert.match(html, /id="upAsk"/);
   assert.match(html, /id="downAsk"/);
-  assert.match(html, /Skip any side below a \$0\.25 best ask/i);
+  assert.match(html, /wait 30 seconds after the five-minute window opens/i);
+  assert.match(html, /best ask is at least \$0\.65 and below \$0\.68/i);
   assert.match(html, /id="tradeCount"/);
-  assert.match(html, /Request exactly 300 shares per qualifying trigger/i);
-  assert.match(html, /Multiple positions can overlap/i);
-  assert.match(html, /take-profit order at \$0\.99/i);
-  assert.match(html, /only when net proceeds cover entry cost and fees/i);
-  assert.match(html, /At 3:00 after the window opens, stop new entries for that window/i);
-  assert.match(html, /Binance spot is a proxy for Chainlink settlement/i);
+  assert.match(html, /doubles the prior size: 10, 20, 40, then 80/i);
+  assert.match(html, /bid reaches \$0\.36 or lower/i);
+  assert.match(html, /Entries 3, 4, and 5 have no stop-loss and no take-profit/i);
+  assert.match(html, /No three-minute entry cutoff applies/i);
   assert.match(html, /PAPER ONLY/i);
   assert.match(html, /color-scheme:\s*dark/i);
   assert.match(html, /viewport/);

@@ -35,14 +35,10 @@ async function restoreOrResetLedger(bot, savedLedger, strategyId) {
     ].includes(savedStrategyId)) {
       throw new Error(`Cannot replace the unexpected paper ledger (${savedStrategyId || 'unknown strategy'}); the ledger was left untouched.`);
     }
-    let archive = null;
-    if (savedLedger) {
-      if (!bot.ledgerStore?.archive) {
-        throw new Error('Cannot reset paper history without first archiving the complete ledger.');
-      }
-      archive = await bot.ledgerStore.archive(savedLedger);
-    }
-    bot.resetPaperHistory(savedLedger, archive, FairValueEdgeBot.RESET_REQUEST_ID);
+    // This strategy change was explicitly approved with permanent ledger
+    // deletion. Do not archive this ledger; resetPaperHistory records the
+    // counts cleared in the new reset marker.
+    bot.resetPaperHistory(savedLedger, null, FairValueEdgeBot.RESET_REQUEST_ID);
     await bot.flushLedger();
     return savedLedger ? 'reset' : 'fresh';
   }
@@ -447,7 +443,7 @@ async function main() {
   bot.start();
   const server = startServer(bot, process.env.PORT || 3000);
 
-  console.log('MODE: PAPER ONLY -- The adaptive fair-value edge strategy requests 300 shares on every qualifying fresh trigger, only at a best ask of at least $0.25 and when conservative settlement probability exceeds fee-inclusive visible asks by at least 5¢ per share. UP and DOWN entries can overlap; 2% per-entry and 5% per-window exposure caps remain, and the bot skips a trigger rather than resizing if the full order does not fit. Every position has a $0.99 take-profit order; sells require visible bid depth at or above $0.99 and net proceeds must cover entry cost and fees. At 3 minutes, entries stop for that window; unsold positions continue to settlement and can still lose. Binance remains a spot proxy for Chainlink settlement; no live orders are enabled.');
+  console.log('MODE: PAPER ONLY -- The alternating band martingale waits 30 seconds after each five-minute window opens, then buys the first eligible side at best ask >= $0.65 and < $0.68. It takes five total entries with 5/10/20/40/80 shares, alternating sides after each filled entry. Entries 1 and 2 trigger market-simulated stop-loss sells when best bid <= $0.36; entries 3–5 have no stop-loss or take-profit and remain for official settlement. Full-share fills use visible book depth and current fees. No live orders are enabled.');
 
   let stopping = false;
   const shutdown = async () => {

@@ -8,13 +8,11 @@ const { restoreOrResetLedger } = require('../index');
 
 const START = Math.floor(1_800_000_000_000 / 300_000) * 300_000;
 
-function makeFixture({ probability = 0.8, upAsk = 0.45, upBid = 0.44 } = {}) {
+function makeFixture() {
   let now = START;
-  let upProbability = probability;
-  let downProbability = 1 - probability;
   const market = {
-    id: 'btc-5m-fair-value-test',
-    slug: 'btc-updown-5m-fair-value-test',
+    id: 'btc-5m-band-martingale-test',
+    slug: 'btc-updown-5m-band-martingale-test',
     title: 'BTC Up or Down',
     start: START,
     end: START + 300_000,
@@ -23,437 +21,202 @@ function makeFixture({ probability = 0.8, upAsk = 0.45, upBid = 0.44 } = {}) {
     raw: {},
   };
   const indicator = {
-    evaluate: (_market, at) => ({
-      status: 'NO_SIGNAL',
-      at,
-      reason: 'test probability available without directional status',
-      conservativeUpProbability: upProbability,
-      conservativeDownProbability: downProbability,
-      upProbability,
-      downProbability,
-      momentumProjection: { velocityUsdPerSecond: 2, beatBufferUsd: 10 },
-    }),
+    evaluate: () => ({ status: 'NO_SIGNAL', reason: 'unused by the price-band strategy' }),
     start: () => Promise.resolve(),
     stop: () => {},
     feed: { onTick: () => () => {} },
-    snapshot: () => ({ status: 'CONNECTED', latestPrice: 100_100 }),
+    snapshot: () => ({ status: 'CONNECTED' }),
   };
   const bot = new FairValueEdgeBot({ now: () => now, indicator, marketData: {} });
   bot.records['5m'].market = market;
-  bot.openingReferences.set(START, {
-    start: START, price: 100_050, at: START, source: 'test-reference',
-  });
-  let exchangeAt = now;
+
   function setBooks({
-    ask = upAsk,
-    bid = upBid,
-    downAsk: dnAsk = 1 - upBid,
-    downBid: dnBid = 1 - upAsk,
-    depth = 10_000,
+    upAsk = 0.66, upBid = 0.65, downAsk = 0.66, downBid = 0.65, depth = 10_000,
   } = {}) {
     for (const [side, bestAsk, bestBid] of [
-      ['UP', ask, bid],
-      ['DOWN', dnAsk, dnBid],
+      ['UP', upAsk, upBid], ['DOWN', downAsk, downBid],
     ]) {
       bot.records['5m'].quotes[side] = quote({
         asset_id: market.tokens[side],
-        timestamp: exchangeAt,
+        timestamp: now,
         asks: [{ price: String(bestAsk), size: String(depth) }],
         bids: [{ price: String(bestBid), size: String(depth) }],
       }, market, side, now);
     }
   }
-  function tick(second, options) {
+  function tick(second, options = {}) {
     now = START + second * 1000;
-    exchangeAt = now;
     setBooks(options);
     bot.consider('5m', now);
     return bot.records['5m'].decision;
   }
-  function setProbability(up, down = 1 - up) {
-    upProbability = up;
-    downProbability = down;
-  }
   setBooks();
-  return { bot, market, tick, setBooks, setProbability, getNow: () => now };
+  return { bot, market, tick, setBooks, getNow: () => now };
 }
 
-test('new strategy uses fair value, fixed shares, and explicit exposure caps', () => {
+test('strategy metadata states the new paper-only five-entry rules', () => {
   const strategy = FairValueEdgeBot.STRATEGY;
   assert.equal(strategy.liveTradingEnabled, false);
-  assert.equal(strategy.version, 9);
-  assert.equal(strategy.minimumNetEdge, 0.05);
-  assert.equal(strategy.minimumEntryPrice, 0.25);
-  assert.equal(strategy.sharesPerTrigger, 300);
-  assert.equal(strategy.allowOverlappingPositions, true);
-  assert.equal(strategy.sellOnlyAtNonLoss, true);
-  assert.equal(strategy.kellyFraction, undefined);
-  assert.equal(strategy.stopLossMove, undefined);
-  assert.equal(strategy.takeProfitPrice, 0.99);
-  assert.equal(strategy.windowCutoffSeconds, 180);
-  assert.equal(strategy.maxStakePerEntryPct, 0.02);
-  assert.equal(strategy.maxStakePerWindowPct, 0.05);
-  assert.match(strategy.sizing, /flat 300 shares for every qualifying trigger/);
-  assert.match(strategy.sizing, /skip rather than reduce size/);
-  assert.match(strategy.sizing, /No Kelly sizing/);
-  assert.match(strategy.entryRule, /never enter below a \$0\.25 best ask/i);
-  assert.match(strategy.entryRule, /multiple overlapping positions/i);
-  assert.match(strategy.entryRule, /15-second same-side cooldown/i);
-  assert.match(strategy.exitRule, /Never sell below the per-share break-even price/i);
-  assert.match(strategy.exitRule, /visible bids at \$0\.99 or higher/i);
-  assert.match(strategy.exitRule, /three minutes after window open, stop new entries/i);
-  assert.match(strategy.warning, /settlement can still produce losses/i);
+  assert.equal(strategy.mode, 'PAPER');
+  assert.equal(strategy.entryDelaySeconds, 30);
+  assert.equal(strategy.triggerPriceMin, 0.65);
+  assert.equal(strategy.triggerPriceMaxExclusive, 0.68);
+  assert.equal(strategy.firstEntryShares, 5);
+  assert.equal(strategy.maxEntriesPerWindow, 5);
+  assert.equal(strategy.stopLossEntries, 2);
+  assert.equal(strategy.stopLossBid, 0.36);
+  assert.match(strategy.entryRule, /wait 30 seconds/i);
+  assert.match(strategy.sizing, /5, 10, 20, 40, then 80/);
+  assert.match(strategy.exitRule, /no stop-loss and no take-profit/i);
+  assert.doesNotMatch(strategy.entryRule, /probability|edge|cooldown|three-minute/i);
 });
 
-test('restored windows and snapshots replace the previous exit-policy label', () => {
+test('waits for 30 seconds after open before buying', () => {
   const f = makeFixture();
-  const schedule = f.bot.scheduleFor(f.market);
-  schedule.exitPolicy = 'trailing stop after 18% peak gain';
+  f.tick(29);
+  assert.equal(f.bot.accounts['5m'].positions.length, 0);
+  assert.equal(f.bot.records['5m'].decision.action, 'ENTRY_DELAY');
 
-  const snapshot = f.bot.snapshot().currentWindow;
-  assert.equal(snapshot.exitPolicy, FairValueEdgeBot.STRATEGY.exitRule);
-  assert.equal(f.bot.scheduleFor(f.market).exitPolicy, FairValueEdgeBot.STRATEGY.exitRule);
-});
-
-test('every successful trigger uses 300 shares, regardless of its edge strength', () => {
-  const f = makeFixture({ probability: 0.9, upAsk: 0.45, upBid: 0.44 });
   f.tick(30);
   assert.equal(f.bot.accounts['5m'].positions.length, 1);
-  assert.equal(f.bot.accounts['5m'].positions[0].shares, 300);
-  assert.equal(f.bot.accounts['5m'].positions[0].requestedShares, 300);
+  assert.equal(f.bot.accounts['5m'].positions[0].entryIndex, 1);
+  assert.equal(f.bot.accounts['5m'].positions[0].side, 'UP');
+  assert.equal(f.bot.accounts['5m'].positions[0].initialShares, 5);
 });
 
-test('asks above the former $0.50 ceiling can qualify when net edge remains', () => {
-  const f = makeFixture({ probability: 0.9, upAsk: 0.75, upBid: 0.74 });
-  f.tick(40);
+test('trigger band includes $0.65 and excludes $0.68', () => {
+  const f = makeFixture();
+  f.tick(30, { upAsk: 0.65, downAsk: 0.68 });
   assert.equal(f.bot.accounts['5m'].positions.length, 1);
   assert.equal(f.bot.accounts['5m'].positions[0].side, 'UP');
-  assert.equal(f.bot.accounts['5m'].positions[0].entryPrice, 0.75);
-  assert.equal(f.bot.accounts['5m'].positions[0].shares, 300);
-  assert.ok(f.bot.accounts['5m'].positions[0].expectedEdge > 0.05);
+
+  const blocked = makeFixture();
+  blocked.tick(30, { upAsk: 0.68, downAsk: 0.69 });
+  assert.equal(blocked.bot.accounts['5m'].positions.length, 0);
+  assert.equal(blocked.bot.records['5m'].decision.action, 'WAIT_FOR_PRICE_BAND');
 });
 
-test('fixed-size triggers skip instead of placing a partial order', () => {
-  const f = makeFixture({ probability: 0.9, upAsk: 0.45, upBid: 0.44 });
-  f.tick(30, { depth: 250 });
-  assert.equal(f.bot.accounts['5m'].positions.length, 0);
-  const schedule = f.bot.windowSchedules[String(START)];
-  assert.equal(schedule.attempts.at(-1).status, 'FIXED_SIZE_NOT_FILLED');
-  assert.equal(schedule.attempts.at(-1).requestedShares, 300);
-
-  f.tick(31, { depth: 300 });
-  assert.equal(f.bot.accounts['5m'].positions.length, 1);
-  assert.equal(f.bot.accounts['5m'].positions[0].shares, 300);
-
-  const capped = makeFixture({ probability: 0.9, upAsk: 0.45, upBid: 0.44 });
-  capped.bot.accounts['5m'].initialCapital = 100;
-  capped.bot.accounts['5m'].cash = 100;
-  capped.tick(30);
-  assert.equal(capped.bot.accounts['5m'].positions.length, 0);
-  assert.equal(capped.bot.windowSchedules[String(START)].attempts.at(-1).status, 'FIXED_SIZE_NOT_FILLED');
-});
-
-test('fixed-size buy plan combines ask levels to exactly 300 shares or rejects it', () => {
-  const market = { feesEnabled: false };
-  const plan = FairValueEdgeBot.buildEdgeBuyPlan({
+test('a tranche requires its full size from asks within the trigger band', () => {
+  const plan = FairValueEdgeBot.buildBandBuyPlan({
     asks: [
-      { price: '0.45', size: '150' },
-      { price: '0.46', size: '150' },
+      { price: '0.65', size: '2' },
+      { price: '0.67', size: '3' },
+      { price: '0.68', size: '100' },
     ],
-  }, market, 1000, 1000, 0.9);
-  assert.equal(plan.shares, 300);
-  assert.equal(plan.requestedShares, 300);
-  assert.equal(plan.fills.length, 2);
-  assert.ok(Math.abs(plan.entryPrice - 0.455) < 1e-12);
+  }, { feesEnabled: false }, 100, 5);
+  assert.equal(plan.shares, 5);
+  assert.deepEqual(plan.fills.map(fill => fill.shares), [2, 3]);
 
-  const shortPlan = FairValueEdgeBot.buildEdgeBuyPlan({
-    asks: [{ price: '0.45', size: '299' }],
-  }, market, 1000, 1000, 0.9);
-  assert.equal(shortPlan, null);
+  const incomplete = FairValueEdgeBot.buildBandBuyPlan({
+    asks: [{ price: '0.66', size: '4.99' }, { price: '0.68', size: '100' }],
+  }, { feesEnabled: false }, 100, 5);
+  assert.equal(incomplete, null);
 });
 
-test('does not enter when fee-adjusted edge is below five cents', () => {
-  const f = makeFixture({ probability: 0.49, upAsk: 0.45, upBid: 0.44 });
-  f.tick(45);
-  assert.equal(f.bot.accounts['5m'].positions.length, 0);
-  assert.match(f.bot.records['5m'].decision.reason, /needs at least 5¢/);
-});
-
-test('a side rearms and adds another position after its same-side cooldown', () => {
-  const f = makeFixture({ probability: 0.8, upAsk: 0.45, upBid: 0.44 });
-  f.tick(30);
-  assert.equal(f.bot.accounts['5m'].positions.length, 1);
-  f.setProbability(0.47, 0.53);
-  f.tick(40);
-  assert.equal(f.bot.windowSchedules[String(START)].triggerStates.UP.armed, true);
-  f.setProbability(0.8, 0.2);
-  f.tick(50);
-  assert.equal(f.bot.accounts['5m'].positions.length, 2);
-  assert.equal(f.bot.windowSchedules[String(START)].attempts[0].status, 'TRADED');
-  f.setProbability(0.47, 0.53);
-  f.tick(60);
-  f.setProbability(0.8, 0.2);
-  f.tick(70);
-  const schedule = f.bot.windowSchedules[String(START)];
-  assert.equal(f.bot.accounts['5m'].positions.length, 3);
-  assert.ok(schedule.windowSpentUsd <= schedule.windowBudgetUsd + 1e-4);
-  assert.ok(schedule.windowBudgetUsd <= 1_000);
-});
-
-test('a fresh same-side signal can stack another position while one remains open', () => {
-  const f = makeFixture({ probability: 0.8, upAsk: 0.45, upBid: 0.44 });
-  f.tick(30);
-  assert.equal(f.bot.accounts['5m'].positions.length, 1);
-
-  f.setProbability(0.47, 0.53);
-  f.tick(31);
-  assert.equal(f.bot.windowSchedules[String(START)].triggerStates.UP.armed, true);
-
-  f.setProbability(0.8, 0.2);
-  f.tick(35);
-  assert.equal(f.bot.accounts['5m'].positions.length, 1);
-  const decision = f.bot.records['5m'].decision;
-  assert.match(decision.reason, /UP same-side cooldown/);
-  assert.ok(Math.abs(decision.edgeBySide.UP - 0.35) < 1e-9);
-  assert.equal(decision.indicator.conservativeUpProbability, 0.8);
-  assert.equal(decision.evaluationAt, START + 35_000);
-
-  f.bot.windowSchedules[String(START)].edgeBySide.UP = -1;
-  assert.ok(Math.abs(decision.edgeBySide.UP - 0.35) < 1e-9);
-
-  f.tick(46);
-  assert.equal(f.bot.accounts['5m'].positions.length, 2);
-  assert.equal(f.bot.records['5m'].decision.action, 'TRADED');
-  const snapshot = f.bot.snapshot().currentWindow.edgeSnapshot;
-  assert.equal(snapshot.at, START + 46_000);
-  assert.ok(Math.abs(snapshot.edgeBySide.UP - 0.35) < 1e-9);
-  assert.equal(snapshot.indicator.conservativeUpProbability, 0.8);
-});
-
-test('a position exits at its $0.99 take-profit using visible bids', () => {
-  const f = makeFixture({ probability: 0.9, upAsk: 0.45, upBid: 0.44 });
-  f.tick(30);
-  const position = f.bot.accounts['5m'].positions[0];
-  assert.ok(position);
-  assert.equal(position.stopLossBid, null);
-  assert.equal(position.takeProfitPrice, 0.99);
-  assert.equal(position.takeProfitOrderActive, true);
-  assert.equal(position.takeProfitPending, false);
-  f.tick(40, { ask: 0.98, bid: 0.98 });
-  assert.equal(f.bot.accounts['5m'].positions.length, 1);
-  assert.equal(position.takeProfitPending, false);
-  f.tick(45, { ask: 0.99, bid: 0.99 });
-  assert.equal(f.bot.accounts['5m'].positions.length, 0);
-  assert.equal(f.bot.accounts['5m'].history.length, 1);
-  assert.equal(f.bot.accounts['5m'].history[0].status, 'CLOSED_BY_STRATEGY');
-  assert.equal(f.bot.accounts['5m'].history[0].exitReason, '$0.99 take-profit');
-  assert.ok(f.bot.accounts['5m'].history[0].sales.every(fill => fill.price >= 0.99));
-  assert.ok(f.bot.accounts['5m'].history[0].pnl > 0);
-});
-
-test('adverse bids never sell a position below its fee-adjusted break-even floor', () => {
-  const f = makeFixture({ probability: 0.9, upAsk: 0.45, upBid: 0.44 });
-  f.tick(30);
-  const position = f.bot.accounts['5m'].positions[0];
-  assert.ok(position);
-  const cashAfterEntry = f.bot.accounts['5m'].cash;
-  f.tick(40, { ask: 0.16, bid: 0.15 });
-  assert.equal(f.bot.accounts['5m'].positions.length, 1);
-  assert.equal(position.stopLossActive, false);
-  f.tick(44, { ask: 0.16, bid: 0.15 });
-  assert.equal(f.bot.accounts['5m'].positions.length, 1);
-  f.tick(45, { ask: 0.31, bid: 0.30 });
-  assert.equal(f.bot.accounts['5m'].positions.length, 1);
-  assert.equal(f.bot.accounts['5m'].history.length, 0);
-  assert.equal(f.bot.accounts['5m'].cash, cashAfterEntry);
-  assert.equal(position.minimumProfitableBid, 0.45);
-  f.tick(46, { ask: 0.98, bid: 0.98 });
-  assert.equal(f.bot.accounts['5m'].positions.length, 1);
-  assert.equal(f.bot.accounts['5m'].history.length, 0);
-  f.tick(47, { ask: 0.99, bid: 0.99 });
-  assert.equal(f.bot.accounts['5m'].positions.length, 0);
-  assert.ok(f.bot.accounts['5m'].history[0].pnl > 0);
-});
-
-test('direct exit attempts require both the $0.99 target and profitable net proceeds', () => {
-  const f = makeFixture({ probability: 0.9, upAsk: 0.45, upBid: 0.44 });
-  f.market.feesEnabled = true;
-  f.market.feeSchedule = { rate: 0.25, exponent: 2 };
-  f.tick(30);
-  const position = f.bot.accounts['5m'].positions[0];
-  const cashAfterEntry = f.bot.accounts['5m'].cash;
-
-  f.tick(40, { ask: 0.45, bid: 0.44 });
-  assert.equal(f.bot.closePosition(
-    position, f.bot.records['5m'], f.market, START + 40_000, 'test exit',
-  ), false);
-  assert.equal(f.bot.accounts['5m'].positions.length, 1);
-  assert.equal(f.bot.accounts['5m'].cash, cashAfterEntry);
-
-  f.tick(41, { ask: 0.98, bid: 0.98 });
-  assert.equal(f.bot.closePosition(
-    position, f.bot.records['5m'], f.market, START + 41_000, 'test exit',
-  ), false);
-  assert.equal(f.bot.accounts['5m'].positions.length, 1);
-  assert.equal(f.bot.accounts['5m'].cash, cashAfterEntry);
-
-  f.bot.records['5m'].quotes.UP = quote({
-    asset_id: f.market.tokens.UP,
-    timestamp: START + 42_000,
-    asks: [{ price: '0.99', size: '10000' }],
-    bids: [{ price: '0.99', size: '10000' }],
-  }, f.market, 'UP', START + 42_000);
-  assert.equal(f.bot.closePosition(
-    position, f.bot.records['5m'], f.market, START + 42_000, 'test exit',
-  ), true);
-  assert.equal(f.bot.accounts['5m'].positions.length, 0);
-  assert.equal(f.bot.accounts['5m'].history.length, 1);
-  assert.ok(f.bot.accounts['5m'].history[0].pnl > 0);
-});
-
-test('live snapshot shows the profit-only floor and fixed target for an open position', () => {
-  const f = makeFixture({ probability: 0.9, upAsk: 0.45, upBid: 0.44 });
-  f.tick(30);
-
-  const snapshot = f.bot.snapshot();
-  const position = snapshot.accounts['5m'].positions[0];
-  assert.equal(position.bestBidForExit, 0.44);
-  assert.equal(position.stopLossCooldownRemainingMs, 0);
-  assert.equal(position.stopLossActive, false);
-  assert.equal(position.activeStopBid, null);
-  assert.equal(position.stopDistance, null);
-  assert.equal(position.stopLossBid, null);
-  assert.equal(position.minimumProfitableBid, 0.45);
-  assert.equal(position.takeProfitPrice, 0.99);
-  assert.equal(position.takeProfitOrderActive, true);
-  assert.equal(position.takeProfitPending, false);
-  assert.equal(position.stopLossActive, false);
-  assert.equal(position.activeStopBid, null);
-  assert.equal(position.stopDistance, null);
-  assert.ok(Math.abs(position.takeProfitDistance - 0.55) < 1e-9);
-  assert.equal(snapshot.currentWindow.windowCutoffSeconds, 180);
-  assert.equal(snapshot.currentWindow.windowCutoffReached, false);
-});
-
-test('best asks below 25¢ are blocked and the armed signal can enter at 25¢', () => {
-  const f = makeFixture({ probability: 0.9, upAsk: 0.20, upBid: 0.19 });
-  f.tick(30);
-  assert.equal(f.bot.accounts['5m'].positions.length, 0);
-  assert.match(f.bot.records['5m'].decision.reason, /below the \$0\.25 minimum entry price/);
-
-  f.tick(31, { ask: 0.25, bid: 0.24 });
-  assert.equal(f.bot.accounts['5m'].positions.length, 1);
-  assert.equal(f.bot.accounts['5m'].positions[0].entryPrice, 0.25);
-});
-
-test('three-minute cutoff stops entries but holds an underwater position for settlement', () => {
-  const f = makeFixture({ probability: 0.9, upAsk: 0.45, upBid: 0.44 });
-  f.tick(30);
-  assert.equal(f.bot.accounts['5m'].positions.length, 1);
-
-  f.tick(180, { ask: 0.40, bid: 0.39 });
-  assert.equal(f.bot.accounts['5m'].positions.length, 1);
-  assert.equal(f.bot.accounts['5m'].history.length, 0);
-  assert.equal(f.bot.records['5m'].decision.action, 'WINDOW_CUTOFF');
-  assert.match(f.bot.records['5m'].decision.reason, /no new entries this window.*\$0\.99 take-profit remains active/i);
-  assert.equal(f.bot.snapshot().currentWindow.windowCutoffReached, true);
-
-  f.tick(181, { ask: 0.40, bid: 0.39 });
-  assert.equal(f.bot.accounts['5m'].positions.length, 1);
-  assert.equal(f.bot.accounts['5m'].history.length, 0);
-  assert.equal(f.bot.records['5m'].decision.action, 'WINDOW_CUTOFF');
-});
-
-test('UP and DOWN can both open overlapping positions when both qualify', () => {
-  const f = makeFixture({ probability: 0.9, upAsk: 0.45, upBid: 0.44 });
-  f.setProbability(0.9, 0.9);
-  f.tick(30);
-  assert.equal(f.bot.accounts['5m'].positions.length, 2);
-  assert.deepEqual(f.bot.accounts['5m'].positions.map(position => position.side), ['DOWN', 'UP']);
-  f.tick(31);
-  assert.equal(f.bot.accounts['5m'].positions.length, 2);
-  assert.equal(f.bot.windowSchedules[String(START)].triggerStates.UP.triggerCount, 1);
-  assert.equal(f.bot.windowSchedules[String(START)].triggerStates.DOWN.triggerCount, 1);
-});
-
-test('requested reset archives old history and starts clean at $20,000 exactly once', async () => {
-  const store = {
-    archived: null,
-    saved: null,
-    async archive(ledger) {
-      this.archived = structuredClone(ledger);
-      return '/data/paper-ledger.archive-fair-edge.json';
-    },
-    async save(ledger) { this.saved = structuredClone(ledger); },
-  };
-  const previousId = FairValueEdgeBot.STRATEGY.id;
-  const prior = {
-    strategyId: previousId,
-    strategyVersion: 1,
-    historyResetRequestId: 'invented-btc5m-fixed-10c-exits-3m-cutoff-reset-20261222-v1',
-    accounts: { '5m': {
-      initialCapital: 20_000,
-      cash: 19_500,
-      positions: [{
-        id: 'legacy-open', strategyId: previousId, side: 'UP',
-        initialShares: 100, shares: 100, cost: 50, entryFees: 0, proceeds: 0,
-      }],
-      history: [{
-        id: 'legacy-closed', strategyId: previousId, side: 'DOWN',
-        initialShares: 20, shares: 20, cost: 10, entryFees: 0, proceeds: 0, pnl: 2,
-      }],
-      equityCurve: [{ at: START, equity: 19_500 }],
-    } },
-    events: [],
-    windowSchedules: {},
-  };
-  const bot = new FairValueEdgeBot({ now: () => START, marketData: {} });
-  bot.ledgerStore = store;
-  assert.equal(await restoreOrResetLedger(bot, prior, FairValueEdgeBot.STRATEGY.id), 'reset');
-  assert.equal(store.archived.accounts['5m'].history.length, 1);
-  assert.equal(store.archived.accounts['5m'].positions.length, 1);
-  assert.equal(bot.accounts['5m'].initialCapital, 20_000);
-  assert.equal(bot.accounts['5m'].cash, 20_000);
-  assert.equal(bot.accounts['5m'].history.length, 0);
-  assert.equal(bot.accounts['5m'].positions.length, 0);
-  assert.equal(bot.ledgerReset.archivedClosed, 1);
-  assert.equal(bot.ledgerReset.archivedOpen, 1);
-  assert.equal(bot.ledgerReset.initialCapital, 20_000);
-  assert.equal(store.saved.strategyId, FairValueEdgeBot.STRATEGY.id);
-  assert.equal(store.saved.historyResetRequestId, FairValueEdgeBot.RESET_REQUEST_ID);
-  const resetAt = bot.ledgerReset.at;
-
-  const restarted = new FairValueEdgeBot({ now: () => START + 60_000, marketData: {} });
-  restarted.ledgerStore = store;
-  assert.equal(await restoreOrResetLedger(restarted, store.saved, FairValueEdgeBot.STRATEGY.id), 'restored');
-  assert.equal(restarted.ledgerReset.at, resetAt);
-  assert.equal(restarted.accounts['5m'].cash, 20_000);
-});
-
-test('restart preserves the current window spend limit and trigger state', () => {
+test('five entries alternate sides and double to 80 shares, then stop', () => {
   const f = makeFixture();
-  const original = f.bot.scheduleFor(f.market);
-  original.windowEquity = 18_000;
-  original.windowBudgetUsd = 900;
-  original.windowSpentUsd = 650;
-  original.triggerStates.UP.armed = false;
-  original.triggerStates.UP.triggerCount = 3;
-  original.triggerStates.UP.lastTriggeredAt = START + 30_000;
-  const payload = {
-    strategyId: FairValueEdgeBot.STRATEGY.id,
-    historyResetRequestId: FairValueEdgeBot.RESET_REQUEST_ID,
-    accounts: f.bot.accounts,
-    events: [],
-    windowSchedules: f.bot.windowSchedules,
-    entryDepths: {},
-    exitDepths: {},
+  for (let i = 0; i < 5; i += 1) f.tick(30 + i);
+  const positions = f.bot.accounts['5m'].positions.slice().reverse();
+  assert.deepEqual(positions.map(p => p.entryIndex), [1, 2, 3, 4, 5]);
+  assert.deepEqual(positions.map(p => p.side), ['UP', 'DOWN', 'UP', 'DOWN', 'UP']);
+  assert.deepEqual(positions.map(p => p.initialShares), [5, 10, 20, 40, 80]);
+  assert.deepEqual(positions.map(p => p.stopLossBid), [0.36, 0.36, null, null, null]);
+  assert.ok(positions.every(p => p.takeProfitPrice == null && p.takeProfitOrderActive === false));
+  assert.equal(f.bot.windowSchedules[String(START)].entriesTaken, 5);
+
+  f.tick(36);
+  assert.equal(f.bot.accounts['5m'].positions.length, 5);
+  assert.equal(f.bot.records['5m'].decision.action, 'MAX_ENTRIES_REACHED');
+});
+
+test('each follow-on entry waits for the opposite side', () => {
+  const f = makeFixture();
+  f.tick(30, { upAsk: 0.66, downAsk: 0.70 });
+  assert.equal(f.bot.accounts['5m'].positions[0].side, 'UP');
+  f.tick(31, { upAsk: 0.66, downAsk: 0.70 });
+  assert.equal(f.bot.accounts['5m'].positions.length, 1);
+  assert.equal(f.bot.records['5m'].decision.requiredSide, 'DOWN');
+  assert.match(f.bot.records['5m'].decision.reason, /waits for DOWN/i);
+
+  f.tick(32, { upAsk: 0.66, downAsk: 0.66 });
+  assert.equal(f.bot.accounts['5m'].positions.length, 2);
+  assert.equal(f.bot.accounts['5m'].positions[0].side, 'DOWN');
+  assert.equal(f.bot.accounts['5m'].positions[0].initialShares, 10);
+});
+
+test('first two entries stop at or below a $0.36 bid using available bid depth', () => {
+  const f = makeFixture();
+  f.tick(30, { downAsk: 0.70 });
+  f.tick(31, { upAsk: 0.70, downAsk: 0.66, downBid: 0.65 });
+  const second = f.bot.accounts['5m'].positions.find(p => p.entryIndex === 2);
+  assert.ok(second);
+  f.tick(32, { upAsk: 0.70, downAsk: 0.66, upBid: 0.35, downBid: 0.35 });
+  const first = f.bot.accounts['5m'].history.find(p => p.entryIndex === 1);
+  const stoppedSecond = f.bot.accounts['5m'].history.find(p => p.entryIndex === 2);
+  assert.ok(first);
+  assert.ok(stoppedSecond);
+  assert.equal(first.exitReason, '$0.36 stop-loss market sell');
+  assert.equal(stoppedSecond.exitReason, '$0.36 stop-loss market sell');
+  assert.equal(stoppedSecond.sales[0].price, 0.35);
+  assert.ok(Number.isFinite(stoppedSecond.pnl));
+});
+
+test('entries three through five have no stop or take-profit even below $0.36', () => {
+  const f = makeFixture();
+  for (let i = 0; i < 5; i += 1) f.tick(30 + i);
+  f.tick(36, { upAsk: 0.70, downAsk: 0.70, upBid: 0.30, downBid: 0.30 });
+  const later = f.bot.accounts['5m'].positions.filter(p => p.entryIndex >= 3);
+  assert.equal(later.length, 3);
+  assert.ok(later.every(p => p.stopLossBid == null && p.takeProfitPrice == null));
+  assert.ok(later.every(p => p.status === 'OPEN'));
+});
+
+test('there is no old three-minute entry cutoff', () => {
+  const f = makeFixture();
+  f.tick(30, { downAsk: 0.70 });
+  f.tick(181, { upAsk: 0.70, downAsk: 0.66 });
+  assert.equal(f.bot.accounts['5m'].positions.length, 2);
+  assert.equal(f.bot.accounts['5m'].positions[0].entryIndex, 2);
+});
+
+test('permanent reset clears old positions and history once without archiving', async () => {
+  const f = makeFixture();
+  let persisted;
+  let archiveCalled = false;
+  f.bot.ledgerStore = {
+    async save(value) { persisted = structuredClone(value); },
+    async archive() { archiveCalled = true; throw new Error('archive must not be called'); },
   };
-  const restarted = new FairValueEdgeBot({ now: () => f.getNow(), marketData: {} });
-  restarted.restoreLedger(payload);
-  const restored = restarted.windowSchedules[String(START)];
-  assert.equal(restored.windowBudgetUsd, 900);
-  assert.equal(restored.windowSpentUsd, 650);
-  assert.equal(restored.triggerStates.UP.armed, false);
-  assert.equal(restored.triggerStates.UP.triggerCount, 3);
-  assert.equal(restored.triggerStates.UP.lastTriggeredAt, START + 30_000);
+  const oldLedger = {
+    strategyId: 'invented-btc5m-fair-value-edge-v2',
+    historyResetRequestId: 'prior-reset-marker',
+    accounts: {
+      '5m': {
+        initialCapital: 20_000,
+        cash: 17_235.42,
+        positions: Array.from({ length: 11 }, (_, i) => ({ id: `open-${i}`, side: 'UP', initialShares: 5, cost: 3, entryFees: 0, proceeds: 0 })),
+        history: Array.from({ length: 100 }, (_, i) => ({ id: `closed-${i}`, side: 'DOWN', initialShares: 5, cost: 3, entryFees: 0, proceeds: 2 })),
+        equityCurve: [],
+      },
+    },
+  };
+
+  assert.equal(await restoreOrResetLedger(f.bot, oldLedger, FairValueEdgeBot.STRATEGY.id), 'reset');
+  assert.equal(archiveCalled, false);
+  assert.equal(f.bot.accounts['5m'].cash, 20_000);
+  assert.equal(f.bot.accounts['5m'].positions.length, 0);
+  assert.equal(f.bot.accounts['5m'].history.length, 0);
+  assert.equal(f.bot.ledgerReset.permanentlyCleared, true);
+  assert.equal(f.bot.ledgerReset.clearedClosed, 100);
+  assert.equal(f.bot.ledgerReset.clearedOpen, 11);
+  assert.equal(f.bot.ledgerReset.initialCapital, 20_000);
+  assert.equal(persisted.historyResetRequestId, FairValueEdgeBot.RESET_REQUEST_ID);
+
+  const restarted = makeFixture().bot;
+  restarted.ledgerStore = f.bot.ledgerStore;
+  assert.equal(await restoreOrResetLedger(restarted, persisted, FairValueEdgeBot.STRATEGY.id), 'restored');
+  assert.equal(restarted.ledgerReset.requestId, FairValueEdgeBot.RESET_REQUEST_ID);
+  assert.equal(restarted.accounts['5m'].positions.length, 0);
+  assert.equal(restarted.accounts['5m'].history.length, 0);
+  assert.equal(archiveCalled, false);
 });
