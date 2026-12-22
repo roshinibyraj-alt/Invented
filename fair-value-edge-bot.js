@@ -4,7 +4,7 @@ const ClobDipStrategyBot = require('./clob-dip-strategy-bot');
 const { MINIMUM_SIDE_PROBABILITY } = require('./clob-btc-directional-indicator');
 
 const STARTING_CAPITAL = 20_000;
-const RESET_REQUEST_ID = 'invented-btc5m-fixed-10c-exits-3m-cutoff-reset-20261222-v1';
+const RESET_REQUEST_ID = 'invented-btc5m-flat-300-paper-history-reset-20261222-v1';
 const MIN_NET_EDGE = 0.05;
 const REARM_NET_EDGE = 0.025;
 const SIDE_REENTRY_COOLDOWN_MS = 15_000;

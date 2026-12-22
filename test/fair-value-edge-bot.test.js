@@ -352,7 +352,7 @@ test('requested reset archives old history and starts clean at $20,000 exactly o
   const prior = {
     strategyId: previousId,
     strategyVersion: 1,
-    historyResetRequestId: 'invented-btc5m-fair-value-edge-reset-20261222-v1',
+    historyResetRequestId: 'invented-btc5m-fixed-10c-exits-3m-cutoff-reset-20261222-v1',
     accounts: { '5m': {
       initialCapital: 20_000,
       cash: 19_500,
@@ -382,6 +382,7 @@ test('requested reset archives old history and starts clean at $20,000 exactly o
   assert.equal(bot.ledgerReset.archivedOpen, 1);
   assert.equal(bot.ledgerReset.initialCapital, 20_000);
   assert.equal(store.saved.strategyId, FairValueEdgeBot.STRATEGY.id);
+  assert.equal(store.saved.historyResetRequestId, FairValueEdgeBot.RESET_REQUEST_ID);
   const resetAt = bot.ledgerReset.at;
 
   const restarted = new FairValueEdgeBot({ now: () => START + 60_000, marketData: {} });
