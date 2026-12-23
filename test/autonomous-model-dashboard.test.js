@@ -95,6 +95,8 @@ test('mobile dashboard renders martingale sizing, band, stops, and paper positio
   assert.equal(elements.get('band').textContent, '≥ $0.650 and < $0.680');
   assert.equal(elements.get('entryProgress').textContent, '2 / 5');
   assert.equal(elements.get('nextEntry').textContent, 'UP · 20 shares');
+  assert.equal(elements.get('entrySequence').textContent, '5 → 10 → 20 → 40 → 80 shares');
+  assert.equal(elements.get('recoveryStatus').textContent, 'Normal · 5-share base');
   assert.equal(elements.get('upAsk').textContent, '$0.660');
   assert.match(elements.get('upQuoteMeta').textContent, /CLOB WS CONNECTED · quote/);
   assert.match(elements.get('upSignal').textContent, /IN BAND · next entry 20 shares/);
@@ -104,6 +106,38 @@ test('mobile dashboard renders martingale sizing, band, stops, and paper positio
   assert.match(elements.get('positions').innerHTML, /Stop-loss \$0\.360 · triggered, sweeping bids/);
   assert.doesNotMatch(elements.get('positions').innerHTML, /take-profit|profit-only|cutoff/i);
   assert.match(elements.get('history').innerHTML, /UP · WIN/);
+});
+
+test('dashboard shows the recovery base, sequence, and remaining net recovery target', async () => {
+  const elements = await render({
+    status: 'RUNNING',
+    mode: 'PAPER',
+    recovery: { active: true, remainingUsd: 43.25 },
+    accounts: { '5m': { positions: [], history: [], equityCurve: [] } },
+    currentWindow: {
+      title: 'BTC Up or Down',
+      start: 100,
+      end: 300,
+      strategyActiveForWindow: true,
+      entryDelayRemainingSeconds: 0,
+      triggerPriceMin: 0.65,
+      triggerPriceMaxExclusive: 0.68,
+      maxEntriesPerWindow: 5,
+      entriesTaken: 1,
+      nextEntryShares: 100,
+      baseShares: 50,
+      recoveryMode: true,
+      requiredSide: 'DOWN',
+      secondsElapsed: 40,
+      secondsRemaining: 200,
+      quotes: {},
+      martingaleEntries: [],
+    },
+    events: [],
+  });
+  assert.equal(elements.get('recoveryStatus').textContent, 'ACTIVE · 50-share base');
+  assert.equal(elements.get('recoveryRemaining').textContent, '$43.25');
+  assert.equal(elements.get('entrySequence').textContent, '50 → 100 → 200 → 400 → 800 shares');
 });
 
 test('dashboard polls compact CLOB WebSocket quotes every 250ms', () => {

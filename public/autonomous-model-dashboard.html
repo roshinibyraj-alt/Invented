@@ -54,10 +54,12 @@
       <div class="side"><h3>DOWN</h3><div id="downAsk" class="price">—</div><div id="downQuoteMeta" class="detail">Waiting for CLOB WebSocket</div><div id="downSignal" class="detail">Checking entry band</div></div>
     </div>
     <div class="grid">
-      <div class="stat"><span>Entry sequence</span><b>5 → 10 → 20 → 40 → 80 shares</b></div>
+      <div class="stat"><span>Entry sequence</span><b id="entrySequence">5 → 10 → 20 → 40 → 80 shares</b></div>
       <div class="stat"><span>Exit plan</span><b>First 2 stop; last 3 settle</b></div>
       <div class="stat"><span>Profit target</span><b>None</b></div>
       <div class="stat"><span>Execution</span><b>Paper market simulation + fees</b></div>
+      <div class="stat"><span>Recovery sizing</span><b id="recoveryStatus">Normal · 5-share base</b></div>
+      <div class="stat"><span>Recovery remaining</span><b id="recoveryRemaining">—</b></div>
     </div>
     <div id="reset" class="reset"></div>
   </section>
@@ -87,6 +89,7 @@
         <div class="row"><div class="rowMain"><b>Five-entry sizing</b><small>Entry 1 starts on whichever side qualifies first at 5 shares. Each later entry must be on the opposite side and doubles the prior size: 10, 20, 40, then 80. Five entries total; require the full requested size from visible asks inside the band.</small></div></div>
         <div class="row"><div class="rowMain"><b>First two stop-losses</b><small>Entries 1 and 2 trigger a market-simulated sell when the best bid reaches $0.36 or lower. The bot sweeps available visible bids, includes exit fees, and keeps retrying any unfilled remainder while the stop remains triggered.</small></div></div>
         <div class="row"><div class="rowMain"><b>Final three entries</b><small>Entries 3, 4, and 5 have no stop-loss and no take-profit. They stay open until official market settlement. No three-minute entry cutoff applies.</small></div></div>
+        <div class="row"><div class="rowMain"><b>Loss recovery sizing</b><small>If a completed window with at least two filled entries ends with negative combined net P&amp;L after fees, later windows use a 50-share base and the same doubling sequence. Keep that base until cumulative net P&amp;L since the loss covers the loss plus $20; normal 5-share sizing resumes the following window.</small></div></div>
         <div class="row"><div class="rowMain"><b>Paper-only limitations</b><small>Order fills are simulations based on visible book depth and fees. Settlement may lose the full cost of a position. This strategy is not a profitability guarantee.</small></div></div>
       </div>
     </details>
@@ -124,6 +127,8 @@
       text='Strategy starts next full window';
     }else if(num(window.entryDelayRemainingSeconds)>0){
       text=`Entry delay · ${Number(window.entryDelayRemainingSeconds).toFixed(0)}s remaining`;
+    }else if(window.decision?.action==='WAIT_FOR_PRIOR_RESOLUTION'){
+      text='Waiting for previous window settlement';
     }else if(Number(window.entriesTaken)>=Number(window.maxEntriesPerWindow||5)){
       text='Five entries used for this window';
     }else if(required!=='EITHER'&&required!==side){
@@ -142,7 +147,7 @@
     $(prefix+'Signal').className='detail '+(eligible?'green':'');
   }
   function render(s){
-    const a=s.accounts?.['5m']||{},w=s.currentWindow||{},d=w.decision||{};
+    const a=s.accounts?.['5m']||{},w=s.currentWindow||{},d=w.decision||{},r=s.recovery||{};
     $('status').textContent=s.status||'UNKNOWN';$('status').className='badge '+(s.status==='RUNNING'?'good':'warn');
     $('balance').textContent=money(a.settledBalance);$('realized').textContent=money(a.realizedPnl);
     $('realized').className=(num(a.realizedPnl)||0)>=0?'green':'red';
@@ -166,6 +171,13 @@
     $('nextEntry').textContent=Number(w.entriesTaken)>=Number(w.maxEntriesPerWindow||5)
       ?'Complete'
       :`${w.requiredSide||'Either'} · ${Number(w.nextEntryShares||5)} shares`;
+    $('entrySequence').textContent=w.recoveryMode
+      ?'50 → 100 → 200 → 400 → 800 shares'
+      :'5 → 10 → 20 → 40 → 80 shares';
+    $('recoveryStatus').textContent=r.active
+      ?`ACTIVE · ${Number(w.baseShares||50)}-share base`
+      :'Normal · 5-share base';
+    $('recoveryRemaining').textContent=r.active?money(r.remainingUsd):'—';
     renderSide('UP',w);renderSide('DOWN',w);
     $('positions').innerHTML=(a.positions||[]).length?(a.positions||[]).map(p=>{
       const pnl=num(p.unrealizedPnl);

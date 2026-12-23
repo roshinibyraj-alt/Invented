@@ -58,15 +58,20 @@ test('strategy metadata states the new paper-only five-entry rules', () => {
   const strategy = FairValueEdgeBot.STRATEGY;
   assert.equal(strategy.liveTradingEnabled, false);
   assert.equal(strategy.mode, 'PAPER');
+  assert.equal(strategy.version, 2);
   assert.equal(strategy.entryDelaySeconds, 30);
   assert.equal(strategy.triggerPriceMin, 0.65);
   assert.equal(strategy.triggerPriceMaxExclusive, 0.68);
   assert.equal(strategy.firstEntryShares, 5);
+  assert.equal(strategy.recoveryBaseShares, 50);
+  assert.equal(strategy.recoveryProfitTargetUsd, 20);
   assert.equal(strategy.maxEntriesPerWindow, 5);
   assert.equal(strategy.stopLossEntries, 2);
   assert.equal(strategy.stopLossBid, 0.36);
   assert.match(strategy.entryRule, /wait 30 seconds/i);
   assert.match(strategy.sizing, /5, 10, 20, 40, then 80/);
+  assert.match(strategy.sizing, /50, 100, 200, 400, then 800/);
+  assert.match(strategy.recoveryRule, /combined realized P&L after fees/i);
   assert.match(strategy.exitRule, /no stop-loss and no take-profit/i);
   assert.doesNotMatch(strategy.entryRule, /probability|edge|cooldown|three-minute/i);
 });
@@ -177,6 +182,109 @@ test('there is no old three-minute entry cutoff', () => {
   f.tick(181, { upAsk: 0.70, downAsk: 0.66 });
   assert.equal(f.bot.accounts['5m'].positions.length, 2);
   assert.equal(f.bot.accounts['5m'].positions[0].entryIndex, 2);
+});
+
+test('a completed losing double-entry window activates a persisted 50-share recovery base', () => {
+  const f = makeFixture();
+  const schedule = f.bot.scheduleFor(f.market);
+  schedule.entriesTaken = 2;
+  schedule.martingaleEntries = [
+    { positionId: 'loss-2', entryIndex: 2, side: 'DOWN', shares: 10 },
+    { positionId: 'loss-1', entryIndex: 1, side: 'UP', shares: 5 },
+  ];
+  f.bot.accounts['5m'].history = [
+    { id: 'loss-2', windowStart: START, pnl: -8 },
+    { id: 'loss-1', windowStart: START, pnl: -12 },
+  ];
+
+  f.bot.updateRecoveryState(START + 300_000);
+  assert.equal(f.bot.recoveryState.active, true);
+  assert.equal(f.bot.recoveryState.lossToRecoverUsd, 20);
+  assert.equal(f.bot.recoveryState.targetNetPnlUsd, 40);
+
+  const nextMarket = { ...f.market, start: START + 300_000, end: START + 600_000 };
+  const nextSchedule = f.bot.scheduleFor(nextMarket);
+  assert.equal(nextSchedule.baseShares, 50);
+  assert.equal(nextSchedule.recoveryModeAtOpen, true);
+
+  const record = f.bot.records['5m'];
+  record.market = nextMarket;
+  const now = nextMarket.start + 30_000;
+  for (const [side, ask, bid] of [['UP', 0.66, 0.65], ['DOWN', 0.66, 0.65]]) {
+    record.quotes[side] = quote({
+      asset_id: nextMarket.tokens[side], timestamp: now,
+      asks: [{ price: String(ask), size: '10000' }],
+      bids: [{ price: String(bid), size: '10000' }],
+    }, nextMarket, side, now);
+  }
+  assert.equal(f.bot.attemptEntry(record, nextMarket, nextSchedule, 'UP', now), true);
+  assert.equal(f.bot.accounts['5m'].positions[0].initialShares, 50);
+  assert.equal(f.bot.attemptEntry(record, nextMarket, nextSchedule, 'DOWN', now + 1000), true);
+  assert.equal(f.bot.accounts['5m'].positions[0].initialShares, 100);
+});
+
+test('recovery ends only after net P&L covers the loss plus $20, then normal sizing resumes next window', () => {
+  const f = makeFixture();
+  const first = f.bot.scheduleFor(f.market);
+  first.entriesTaken = 2;
+  first.martingaleEntries = [
+    { positionId: 'loss-1' }, { positionId: 'loss-2' },
+  ];
+  f.bot.accounts['5m'].history = [
+    { id: 'loss-1', windowStart: START, pnl: -20 },
+    { id: 'loss-2', windowStart: START, pnl: 0 },
+  ];
+  f.bot.updateRecoveryState(START + 300_000);
+  assert.equal(f.bot.recoveryState.active, true);
+
+  const recoveryWindowStart = START + 300_000;
+  const recoveryWindow = { ...f.market, start: recoveryWindowStart, end: recoveryWindowStart + 300_000 };
+  const recoverySchedule = f.bot.scheduleFor(recoveryWindow);
+  recoverySchedule.entriesTaken = 1;
+  recoverySchedule.martingaleEntries = [{ positionId: 'recovery-win' }];
+  f.bot.accounts['5m'].history.unshift({
+    id: 'recovery-win', windowStart: recoveryWindowStart, pnl: 41,
+  });
+  f.bot.updateRecoveryState(recoveryWindowStart + 300_000);
+  assert.equal(f.bot.recoveryState.active, false);
+  assert.equal(f.bot.recoveryState.recoveredNetPnlUsd, 41);
+
+  const nextWindowStart = recoveryWindowStart + 300_000;
+  const nextWindow = { ...f.market, start: nextWindowStart, end: nextWindowStart + 300_000 };
+  assert.equal(f.bot.scheduleFor(nextWindow).baseShares, 5);
+});
+
+test('recovery state and current paper ledger restore without resetting marker or positions', async () => {
+  const f = makeFixture();
+  f.bot.recoveryState = {
+    trackingStartedAt: START,
+    active: true,
+    sourceWindowStart: START,
+    sourceWindowNetPnl: -20,
+    lossToRecoverUsd: 20,
+    targetNetPnlUsd: 40,
+    realizedBaselineUsd: -20,
+    startedAt: START + 300_000,
+    completedAt: null,
+    recoveredNetPnlUsd: null,
+    lastProcessedWindowStart: START,
+  };
+  f.bot.accounts['5m'].positions.push({
+    id: 'preserved-open', side: 'UP', initialShares: 50, shares: 50,
+    cost: 33, entryFees: 0, proceeds: 0,
+  });
+  f.bot.ledgerReset = { requestId: FairValueEdgeBot.RESET_REQUEST_ID, permanentlyCleared: true };
+  let saved;
+  f.bot.ledgerStore = { async save(value) { saved = structuredClone(value); } };
+  await f.bot.flushLedger();
+
+  const restarted = makeFixture().bot;
+  restarted.ledgerStore = f.bot.ledgerStore;
+  assert.equal(await restoreOrResetLedger(restarted, saved, FairValueEdgeBot.STRATEGY.id), 'restored');
+  assert.equal(restarted.recoveryState.active, true);
+  assert.equal(restarted.recoveryState.targetNetPnlUsd, 40);
+  assert.equal(restarted.accounts['5m'].positions[0].id, 'preserved-open');
+  assert.equal(restarted.ledgerReset.requestId, FairValueEdgeBot.RESET_REQUEST_ID);
 });
 
 test('permanent reset clears old positions and history once without archiving', async () => {

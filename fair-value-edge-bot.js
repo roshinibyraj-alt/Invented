@@ -9,6 +9,8 @@ const ENTRY_DELAY_SECONDS = 30;
 const TRIGGER_PRICE_MIN = 0.65;
 const TRIGGER_PRICE_MAX = 0.68;
 const FIRST_ENTRY_SHARES = 5;
+const RECOVERY_BASE_SHARES = 50;
+const RECOVERY_PROFIT_TARGET_USD = 20;
 const MAX_ENTRIES_PER_WINDOW = 5;
 const STOP_LOSS_ENTRIES = 2;
 const STOP_LOSS_BID = 0.36;
@@ -25,7 +27,7 @@ const STRATEGY = Object.freeze({
   name: 'BTC 5m · alternating band martingale',
   mode: 'PAPER',
   liveTradingEnabled: false,
-  version: 1,
+  version: 2,
   timeframes: Object.freeze(['5m']),
   windowDurationMs: 5 * 60_000,
   startingCapital: STARTING_CAPITAL,
@@ -33,11 +35,14 @@ const STRATEGY = Object.freeze({
   triggerPriceMin: TRIGGER_PRICE_MIN,
   triggerPriceMaxExclusive: TRIGGER_PRICE_MAX,
   firstEntryShares: FIRST_ENTRY_SHARES,
+  recoveryBaseShares: RECOVERY_BASE_SHARES,
+  recoveryProfitTargetUsd: RECOVERY_PROFIT_TARGET_USD,
   maxEntriesPerWindow: MAX_ENTRIES_PER_WINDOW,
   stopLossEntries: STOP_LOSS_ENTRIES,
   stopLossBid: STOP_LOSS_BID,
-  entryRule: 'For each BTC five-minute window, wait 30 seconds after open. Then buy the next required side when its fresh best ask is at least $0.65 and below $0.68. The first qualifying side starts at 5 shares; each later entry must be on the opposite side and doubles the previous size. Stop after five total entries.',
-  sizing: 'Five total tranches per window: 5, 10, 20, 40, then 80 shares. Each tranche must fill fully from visible asks priced at or above $0.65 and below $0.68; no partial tranche is recorded. Fees reduce paper cash and are included in entry cost.',
+  entryRule: 'For each BTC five-minute window, wait 30 seconds after open. Then buy the next required side when its fresh best ask is at least $0.65 and below $0.68. Normal sizing starts at 5 shares; after a completed window with at least two entries resolves at a combined net loss, recovery sizing starts at 50 shares. Later entries must be on the opposite side and double the selected base. Recovery sizing remains active until cumulative net P&L since the loss reaches that loss plus $20; normal 5-share sizing resumes on the following window. Stop after five total entries.',
+  sizing: 'Five total tranches per window: normally 5, 10, 20, 40, then 80 shares; recovery mode uses 50, 100, 200, 400, then 800 shares. Each tranche must fill fully from visible asks priced at or above $0.65 and below $0.68; no partial tranche is recorded. Fees reduce paper cash and are included in net P&L.',
+  recoveryRule: 'A completed window with at least two filled entries and negative combined realized P&L after fees activates a 50-share base for subsequent windows. Keep that base (and the existing doubling progression) until cumulative realized net P&L since activation reaches the triggering window loss plus $20; return to the normal 5-share base on the next window. Recovery state is persisted in the existing paper ledger.',
   execution: 'Paper-only taker simulation against fresh visible asks inside the trigger band, with the market fee schedule. Stop-loss exits for the first two tranches sweep available visible bids and include exit fees. There is no wallet signing or live order submission.',
   exitRule: 'Only entries 1 and 2 have a stop-loss: when the best bid reaches $0.36 or lower, simulate a market sell against available visible bids and retry any remaining shares while the stop condition remains true. Entries 3, 4, and 5 have no stop-loss and no take-profit; hold them for official settlement. No three-minute entry cutoff.',
   warning: 'Paper simulation only; fills depend on visible book depth and fees, and settlement can produce losses. Martingale sizing increases exposure quickly; this strategy is not a profitability guarantee.',
@@ -196,10 +201,142 @@ class FairValueEdgeBot extends ClobDipStrategyBot {
   constructor(options = {}) {
     super(options);
     this.strategyActivatedAt = this.now();
+    this.recoveryState = this.defaultRecoveryState();
     this.records['5m'].exitDepths = {};
     this.historyResetRequestId = RESET_REQUEST_ID;
     this.removeTickListener?.();
     this.removeTickListener = null;
+  }
+
+  defaultRecoveryState() {
+    return {
+      trackingStartedAt: this.now(),
+      active: false,
+      sourceWindowStart: null,
+      sourceWindowNetPnl: null,
+      lossToRecoverUsd: 0,
+      targetNetPnlUsd: 0,
+      realizedBaselineUsd: null,
+      startedAt: null,
+      completedAt: null,
+      recoveredNetPnlUsd: null,
+      lastProcessedWindowStart: null,
+    };
+  }
+
+  normalizeRecoveryState(value) {
+    const fallback = this.defaultRecoveryState();
+    if (!value || typeof value !== 'object') return fallback;
+    const finiteOr = (candidate, otherwise = null) => Number.isFinite(Number(candidate))
+      ? Number(candidate) : otherwise;
+    const active = Boolean(value.active)
+      && Number.isFinite(Number(value.realizedBaselineUsd))
+      && Number(value.targetNetPnlUsd) > 0
+      && Number(value.lossToRecoverUsd) > 0;
+    return {
+      ...fallback,
+      trackingStartedAt: finiteOr(value.trackingStartedAt, fallback.trackingStartedAt),
+      active,
+      sourceWindowStart: finiteOr(value.sourceWindowStart),
+      sourceWindowNetPnl: finiteOr(value.sourceWindowNetPnl),
+      lossToRecoverUsd: active ? Number(value.lossToRecoverUsd) : 0,
+      targetNetPnlUsd: active ? Number(value.targetNetPnlUsd) : 0,
+      realizedBaselineUsd: active ? Number(value.realizedBaselineUsd) : null,
+      startedAt: finiteOr(value.startedAt),
+      completedAt: finiteOr(value.completedAt),
+      recoveredNetPnlUsd: finiteOr(value.recoveredNetPnlUsd),
+      lastProcessedWindowStart: finiteOr(value.lastProcessedWindowStart),
+    };
+  }
+
+  recoverySnapshot() {
+    const state = this.recoveryState || this.defaultRecoveryState();
+    const account = this.accounts['5m'];
+    const realized = (account.history || []).reduce((sum, trade) => sum + (Number(trade.pnl) || 0), 0);
+    const recovered = state.active && Number.isFinite(Number(state.realizedBaselineUsd))
+      ? realized - Number(state.realizedBaselineUsd)
+      : Number(state.recoveredNetPnlUsd) || 0;
+    return {
+      active: Boolean(state.active),
+      normalBaseShares: FIRST_ENTRY_SHARES,
+      recoveryBaseShares: RECOVERY_BASE_SHARES,
+      activeBaseShares: state.active ? RECOVERY_BASE_SHARES : FIRST_ENTRY_SHARES,
+      targetNetPnlUsd: Number(state.targetNetPnlUsd) || 0,
+      lossToRecoverUsd: Number(state.lossToRecoverUsd) || 0,
+      recoveredSinceStartUsd: Number(recovered.toFixed(5)),
+      remainingUsd: state.active
+        ? Number(Math.max(0, Number(state.targetNetPnlUsd) - recovered).toFixed(5))
+        : 0,
+      sourceWindowStart: state.sourceWindowStart,
+      sourceWindowNetPnl: state.sourceWindowNetPnl,
+      startedAt: state.startedAt,
+      completedAt: state.completedAt,
+      trackingStartedAt: state.trackingStartedAt,
+    };
+  }
+
+  updateRecoveryState(now = this.now()) {
+    const account = this.accounts['5m'];
+    const state = this.recoveryState;
+    let changed = false;
+    const schedules = Object.values(this.windowSchedules || {})
+      .filter(schedule => schedule && Number.isFinite(Number(schedule.windowStart)))
+      .sort((left, right) => Number(left.windowStart) - Number(right.windowStart));
+
+    for (const schedule of schedules) {
+      const windowStart = Number(schedule.windowStart);
+      const windowEnd = windowStart + STRATEGY.windowDurationMs;
+      if (schedule.recoveryOutcomeProcessed || windowEnd > now
+        || windowEnd <= Number(state.trackingStartedAt || this.strategyActivatedAt)) continue;
+
+      const entriesTaken = Math.max(0, Number(schedule.entriesTaken) || 0);
+      const entries = Array.isArray(schedule.martingaleEntries) ? schedule.martingaleEntries : [];
+      const entryIds = [...new Set(entries.map(entry => entry?.positionId).filter(Boolean))];
+      const openIds = new Set((account.positions || []).map(position => position.id));
+      const historyById = new Map((account.history || []).map(trade => [trade.id, trade]));
+      if (entriesTaken > 0 && (entryIds.length < entriesTaken
+        || entryIds.some(id => openIds.has(id) || !historyById.has(id)))) continue;
+
+      const closedTrades = entryIds.map(id => historyById.get(id)).filter(Boolean);
+      const windowNetPnl = closedTrades.reduce((sum, trade) => sum + (Number(trade.pnl) || 0), 0);
+      schedule.recoveryOutcomeProcessed = true;
+      schedule.windowNetPnl = Number(windowNetPnl.toFixed(5));
+      state.lastProcessedWindowStart = windowStart;
+      changed = true;
+
+      const realizedThroughWindow = (account.history || [])
+        .filter(trade => Number(trade.windowStart) <= windowStart)
+        .reduce((sum, trade) => sum + (Number(trade.pnl) || 0), 0);
+
+      if (state.active
+        && realizedThroughWindow - Number(state.realizedBaselineUsd) + EPS >= Number(state.targetNetPnlUsd)) {
+        state.active = false;
+        state.completedAt = now;
+        state.recoveredNetPnlUsd = Number((realizedThroughWindow - Number(state.realizedBaselineUsd)).toFixed(5));
+        this.log(`Recovery sizing complete: net recovery reached $${state.recoveredNetPnlUsd.toFixed(2)} against a $${Number(state.targetNetPnlUsd).toFixed(2)} target; normal 5-share base resumes next window.`);
+      }
+
+      if (!state.active && entriesTaken >= 2 && windowNetPnl < -EPS) {
+        state.active = true;
+        state.sourceWindowStart = windowStart;
+        state.sourceWindowNetPnl = Number(windowNetPnl.toFixed(5));
+        state.lossToRecoverUsd = Number(Math.abs(windowNetPnl).toFixed(5));
+        state.targetNetPnlUsd = Number((Math.abs(windowNetPnl) + RECOVERY_PROFIT_TARGET_USD).toFixed(5));
+        state.realizedBaselineUsd = realizedThroughWindow;
+        state.startedAt = now;
+        state.completedAt = null;
+        state.recoveredNetPnlUsd = null;
+        this.log(`Double-trigger window resolved at -$${state.lossToRecoverUsd.toFixed(2)} net; next windows use a 50-share base until cumulative net recovery reaches $${state.targetNetPnlUsd.toFixed(2)}.`);
+      }
+    }
+
+    if (changed) this.dirty = true;
+    return changed;
+  }
+
+  async settle(now) {
+    await super.settle(now);
+    this.updateRecoveryState(now);
   }
 
   start() {
@@ -229,6 +366,7 @@ class FairValueEdgeBot extends ClobDipStrategyBot {
     this.windowSchedules = {};
     this.tradeSequence = 0;
     this.strategyMigration = null;
+    this.recoveryState = this.defaultRecoveryState();
     this.records['5m'].entryDepths = {};
     this.records['5m'].exitDepths = {};
     this.openingReferences.clear();
@@ -274,6 +412,9 @@ class FairValueEdgeBot extends ClobDipStrategyBot {
         entriesTaken: 0,
         lastEntrySide: null,
         martingaleEntries: [],
+        baseShares: this.recoveryState.active ? RECOVERY_BASE_SHARES : FIRST_ENTRY_SHARES,
+        recoveryModeAtOpen: Boolean(this.recoveryState.active),
+        recoveryOutcomeProcessed: false,
         windowEquity: settledEquity(this.accounts['5m']),
         windowSpentUsd: 0,
         exitPolicy: STRATEGY.exitRule,
@@ -290,6 +431,12 @@ class FairValueEdgeBot extends ClobDipStrategyBot {
     schedule.martingaleEntries = Array.isArray(schedule.martingaleEntries)
       ? schedule.martingaleEntries.slice(0, MAX_ENTRIES_PER_WINDOW)
       : [];
+    schedule.baseShares = Number(schedule.baseShares) > 0
+      ? Number(schedule.baseShares)
+      : this.recoveryState.active ? RECOVERY_BASE_SHARES : FIRST_ENTRY_SHARES;
+    schedule.recoveryModeAtOpen = Boolean(schedule.recoveryModeAtOpen)
+      || schedule.baseShares === RECOVERY_BASE_SHARES;
+    schedule.recoveryOutcomeProcessed = Boolean(schedule.recoveryOutcomeProcessed);
     schedule.windowSpentUsd = Math.max(0, Number(schedule.windowSpentUsd) || 0);
     schedule.exitPolicy = STRATEGY.exitRule;
     return schedule;
@@ -299,7 +446,11 @@ class FairValueEdgeBot extends ClobDipStrategyBot {
     const account = this.accounts['5m'];
     const state = schedule.triggerStates[side];
     const entryIndex = schedule.entriesTaken;
-    const requestedShares = FIRST_ENTRY_SHARES * (2 ** entryIndex);
+    if (entryIndex === 0) {
+      schedule.baseShares = this.recoveryState.active ? RECOVERY_BASE_SHARES : FIRST_ENTRY_SHARES;
+      schedule.recoveryModeAtOpen = Boolean(this.recoveryState.active);
+    }
+    const requestedShares = schedule.baseShares * (2 ** entryIndex);
     const triggerId = `${market.start}-${side}-martingale-${entryIndex + 1}`;
     if (!this.freshQuote(record, market, side, now)) {
       this.recordTriggerAttempt(schedule, {
@@ -358,6 +509,8 @@ class FairValueEdgeBot extends ClobDipStrategyBot {
       side,
       entryIndex: entryIndex + 1,
       martingaleIndex: entryIndex,
+      baseShares: schedule.baseShares,
+      recoveryMode: Boolean(schedule.recoveryModeAtOpen),
       windowStart: Number(market.start),
       windowEnd: Number(market.end),
       status: 'OPEN',
@@ -385,7 +538,7 @@ class FairValueEdgeBot extends ClobDipStrategyBot {
       signalPrice: ask,
       entryModel: 'Alternating fixed-price-band martingale',
       riskBudget: plan.totalCost,
-      entryReason: `Entry ${entryIndex + 1}: bought ${plan.shares} ${side} shares in the $${TRIGGER_PRICE_MIN.toFixed(2)}–<$${TRIGGER_PRICE_MAX.toFixed(2)} ask band.`,
+      entryReason: `Entry ${entryIndex + 1}: bought ${plan.shares} ${side} shares in the $${TRIGGER_PRICE_MIN.toFixed(2)}–<$${TRIGGER_PRICE_MAX.toFixed(2)} ask band${schedule.recoveryModeAtOpen ? ' using the 50-share recovery base' : ''}.`,
       peakBid: null,
       stopLossBid: entryIndex < STOP_LOSS_ENTRIES ? STOP_LOSS_BID : null,
       stopLossActive: false,
@@ -412,6 +565,8 @@ class FairValueEdgeBot extends ClobDipStrategyBot {
       entryIndex: entryIndex + 1, side, shares: plan.shares,
       ask, averageEntryPrice: plan.entryPrice, totalCost: plan.totalCost,
       at: now, positionId: position.id,
+      baseShares: schedule.baseShares,
+      recoveryMode: Boolean(schedule.recoveryModeAtOpen),
       stopLossBid: position.stopLossBid,
     });
     schedule.martingaleEntries = schedule.martingaleEntries.slice(0, MAX_ENTRIES_PER_WINDOW);
@@ -559,7 +714,21 @@ class FairValueEdgeBot extends ClobDipStrategyBot {
       return;
     }
 
+    this.updateRecoveryState(now);
+    const pendingPriorResolution = (this.accounts['5m'].positions || [])
+      .some(position => position.strategyId === STRATEGY.id && Number(position.windowEnd) <= now);
+    if (pendingPriorResolution) {
+      this.recordDecision(record, 'WAIT_FOR_PRIOR_RESOLUTION',
+        'Waiting for the previous window to resolve before choosing this window’s recovery base.', {
+          evaluationAt: now,
+        });
+      return;
+    }
     const schedule = this.scheduleFor(market);
+    if (schedule.entriesTaken === 0) {
+      schedule.baseShares = this.recoveryState.active ? RECOVERY_BASE_SHARES : FIRST_ENTRY_SHARES;
+      schedule.recoveryModeAtOpen = Boolean(this.recoveryState.active);
+    }
     this.managePositions(record, market, schedule, null, now);
     const secondsElapsed = Math.max(0, (now - Number(market.start)) / 1000);
     if (secondsElapsed < ENTRY_DELAY_SECONDS) {
@@ -601,8 +770,9 @@ class FairValueEdgeBot extends ClobDipStrategyBot {
         ? `Waiting for either side to enter the $${TRIGGER_PRICE_MIN.toFixed(2)}–<$${TRIGGER_PRICE_MAX.toFixed(2)} ask band.`
         : `Entry ${schedule.entriesTaken + 1} waits for ${requiredSide} to enter the $${TRIGGER_PRICE_MIN.toFixed(2)}–<$${TRIGGER_PRICE_MAX.toFixed(2)} ask band.`;
       this.recordDecision(record, 'WAIT_FOR_PRICE_BAND', reason, {
-        entriesTaken: schedule.entriesTaken, nextEntryShares: FIRST_ENTRY_SHARES * (2 ** schedule.entriesTaken),
+        entriesTaken: schedule.entriesTaken, nextEntryShares: schedule.baseShares * (2 ** schedule.entriesTaken),
         requiredSide, quotes, entryDelaySeconds: ENTRY_DELAY_SECONDS,
+        baseShares: schedule.baseShares, recoveryMode: Boolean(schedule.recoveryModeAtOpen),
         triggerPriceMin: TRIGGER_PRICE_MIN, triggerPriceMaxExclusive: TRIGGER_PRICE_MAX,
         evaluationAt: now,
       });
@@ -634,6 +804,7 @@ class FairValueEdgeBot extends ClobDipStrategyBot {
     this.ledgerReset = saved.ledgerReset || null;
     this.historyResetRequestId = RESET_REQUEST_ID;
     this.strategyMigration = saved.strategyMigration || null;
+    this.recoveryState = this.normalizeRecoveryState(saved.recoveryState);
     this.windowSchedules = {};
     for (const [key, prior] of Object.entries(saved.windowSchedules || {})) {
       const priorStates = prior.triggerStates || {};
@@ -657,6 +828,12 @@ class FairValueEdgeBot extends ClobDipStrategyBot {
         lastEntrySide: SIDES.includes(prior.lastEntrySide) ? prior.lastEntrySide : null,
         martingaleEntries: Array.isArray(prior.martingaleEntries)
           ? prior.martingaleEntries.slice(0, MAX_ENTRIES_PER_WINDOW) : [],
+        baseShares: Number(prior.baseShares) > 0
+          ? Number(prior.baseShares)
+          : this.recoveryState.active ? RECOVERY_BASE_SHARES : FIRST_ENTRY_SHARES,
+        recoveryModeAtOpen: Boolean(prior.recoveryModeAtOpen)
+          || Number(prior.baseShares) === RECOVERY_BASE_SHARES,
+        recoveryOutcomeProcessed: Boolean(prior.recoveryOutcomeProcessed),
         windowEquity: Number.isFinite(Number(prior.windowEquity))
           ? Number(prior.windowEquity) : settledEquity(account),
         windowBudgetUsd: Number.isFinite(Number(prior.windowBudgetUsd))
@@ -690,6 +867,7 @@ class FairValueEdgeBot extends ClobDipStrategyBot {
       exitDepths: this.records['5m'].exitDepths || {},
       ledgerReset: this.ledgerReset,
       strategyMigration: this.strategyMigration || null,
+      recoveryState: this.recoveryState,
       savedAt: this.now(),
     }));
     const write = this.saveChain.catch(() => {}).then(() => this.ledgerStore.save(payload));
@@ -713,6 +891,7 @@ class FairValueEdgeBot extends ClobDipStrategyBot {
     return {
       ...state,
       strategy: STRATEGY,
+      recovery: this.recoverySnapshot(),
       model: {
         status: market ? 'PRICE_BAND' : 'WAITING_FOR_MARKET',
         type: 'Alternating five-entry price-band martingale',
@@ -740,8 +919,11 @@ class FairValueEdgeBot extends ClobDipStrategyBot {
         triggerPriceMaxExclusive: TRIGGER_PRICE_MAX,
         maxEntriesPerWindow: MAX_ENTRIES_PER_WINDOW,
         entriesTaken: schedule?.entriesTaken ?? 0,
+        baseShares: schedule?.baseShares ?? (this.recoveryState.active ? RECOVERY_BASE_SHARES : FIRST_ENTRY_SHARES),
+        recoveryMode: Boolean(schedule?.recoveryModeAtOpen ?? this.recoveryState.active),
+        recoveryRemainingUsd: this.recoverySnapshot().remainingUsd,
         nextEntryShares: schedule && schedule.entriesTaken < MAX_ENTRIES_PER_WINDOW
-          ? FIRST_ENTRY_SHARES * (2 ** schedule.entriesTaken) : null,
+          ? schedule.baseShares * (2 ** schedule.entriesTaken) : null,
         requiredSide: !schedule || schedule.entriesTaken === 0
           ? 'EITHER'
           : schedule.lastEntrySide === 'UP' ? 'DOWN' : 'UP',

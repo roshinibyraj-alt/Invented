@@ -169,6 +169,7 @@ function compactDashboardState(state) {
   return {
     now: state.now,
     mode: state.mode,
+    recovery: state.recovery || null,
     strategy: pick(state.strategy, [
       'id', 'name', 'warning', 'schedule', 'entryRule', 'stageShares', 'recoveryRule',
       'entryPriceThreshold', 'recoveryMonitorStartSeconds', 'recoveryTargetProfit',
@@ -184,7 +185,8 @@ function compactDashboardState(state) {
       'minimumEntryPrice', 'stopLossMove', 'takeProfitPrice', 'windowCutoffSeconds',
       'sharesPerTrigger',
       'entryDelaySeconds', 'triggerPriceMin', 'triggerPriceMaxExclusive',
-      'firstEntryShares', 'maxEntriesPerWindow', 'stopLossEntries', 'stopLossBid',
+      'firstEntryShares', 'recoveryBaseShares', 'recoveryProfitTargetUsd', 'recoveryRule',
+      'maxEntriesPerWindow', 'stopLossEntries', 'stopLossBid',
       'allowOverlappingPositions', 'sellOnlyAtNonLoss',
       'triggerBudgetUsd', 'minTriggerAsk', 'maxSweepAsk',
       'minimumWinProbability',
@@ -226,6 +228,9 @@ function compactDashboardState(state) {
       triggerPriceMaxExclusive: sourceWindow.triggerPriceMaxExclusive,
       maxEntriesPerWindow: sourceWindow.maxEntriesPerWindow,
       entriesTaken: sourceWindow.entriesTaken,
+      baseShares: sourceWindow.baseShares,
+      recoveryMode: sourceWindow.recoveryMode,
+      recoveryRemainingUsd: sourceWindow.recoveryRemainingUsd,
       nextEntryShares: sourceWindow.nextEntryShares,
       requiredSide: sourceWindow.requiredSide,
       martingaleEntries: sourceWindow.martingaleEntries,

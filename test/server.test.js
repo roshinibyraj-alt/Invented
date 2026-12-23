@@ -28,6 +28,39 @@ test('dashboard state route serves the same live strategy snapshot', async t => 
   assert.equal(response.headers.get('cache-control'), 'no-store');
 });
 
+test('compact dashboard state exposes persisted recovery sizing without dropping the strategy rule', async t => {
+  const server = startServer({ snapshot: () => ({
+    now: 1000,
+    mode: 'PAPER',
+    status: 'RUNNING',
+    strategy: {
+      id: 'window-band-martingale',
+      firstEntryShares: 5,
+      recoveryBaseShares: 50,
+      recoveryProfitTargetUsd: 20,
+      recoveryRule: 'Recover the resolved double-trigger net loss plus $20.',
+    },
+    recovery: { active: true, remainingUsd: 37.5 },
+    accounts: { '5m': { positions: [], history: [], equityCurve: [] } },
+    currentWindow: {
+      baseShares: 50, recoveryMode: true, recoveryRemainingUsd: 37.5,
+      entriesTaken: 1, nextEntryShares: 100,
+    },
+  }) }, 0);
+  await new Promise(resolve => server.once('listening', resolve));
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  const response = await fetch(`http://127.0.0.1:${server.address().port}/api/dashboard-state`);
+  const state = await response.json();
+  assert.equal(state.recovery.active, true);
+  assert.equal(state.recovery.remainingUsd, 37.5);
+  assert.equal(state.strategy.recoveryBaseShares, 50);
+  assert.equal(state.strategy.recoveryProfitTargetUsd, 20);
+  assert.match(state.strategy.recoveryRule, /double-trigger net loss plus \$20/);
+  assert.equal(state.currentWindow.baseShares, 50);
+  assert.equal(state.currentWindow.recoveryMode, true);
+  assert.equal(state.currentWindow.recoveryRemainingUsd, 37.5);
+});
+
 test('live quote route serves compact WebSocket prices without caching', async t => {
   const expected = {
     now: 123,
