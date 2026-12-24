@@ -4,7 +4,7 @@ const ClobDipStrategyBot = require('./clob-dip-strategy-bot');
 const { CalibratedBot } = require('./calibrated-bot');
 
 const STARTING_CAPITAL = 20_000;
-const RESET_REQUEST_ID = 'invented-btc5m-window-band-martingale-reset-20261223-v1';
+const RESET_REQUEST_ID = 'invented-btc5m-window-band-martingale-reversed-reset-20261224-v1';
 const ENTRY_DELAY_SECONDS = 30;
 const TRIGGER_PRICE_MIN = 0.65;
 const TRIGGER_PRICE_MAX = 0.68;
@@ -814,33 +814,6 @@ class FairValueEdgeBot extends ClobDipStrategyBot {
       return;
     }
     this.attemptEntry(record, market, schedule, eligible[0], now);
-  }
-
-  migrateLedger(saved) {
-    if (saved?.strategyId !== PREVIOUS_STRATEGY_ID
-      || saved?.historyResetRequestId !== RESET_REQUEST_ID
-      || !Array.isArray(saved.accounts?.['5m']?.positions)
-      || !Array.isArray(saved.accounts?.['5m']?.history)) {
-      throw new Error('The existing paper ledger is not eligible for the side-and-sizing migration.');
-    }
-    const migrated = structuredClone(saved);
-    migrated.strategyId = STRATEGY.id;
-    migrated.strategyVersion = STRATEGY.version;
-    migrated.accounts['5m'].positions = migrated.accounts['5m'].positions.map(position => ({
-      ...position,
-      // Keep the already-bought token and its existing stop/settlement rules.
-      // New side mapping applies only to entries made after activation.
-      strategyId: STRATEGY.id,
-    }));
-    migrated.strategyMigration = {
-      at: this.now(),
-      fromStrategyId: PREVIOUS_STRATEGY_ID,
-      toStrategyId: STRATEGY.id,
-      preservedClosed: migrated.accounts['5m'].history.length,
-      preservedOpen: migrated.accounts['5m'].positions.length,
-      note: 'Preserved all ledger balances, history, recovery progress, and open positions; applied reversed side mapping and descending ladders to future entries.',
-    };
-    return migrated;
   }
 
   restoreLedger(saved) {

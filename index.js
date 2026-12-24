@@ -29,14 +29,6 @@ async function restoreOrResetLedger(bot, savedLedger, strategyId) {
         return 'restored';
       }
     }
-    if (savedLedger && savedStrategyId === FairValueEdgeBot.PREVIOUS_STRATEGY_ID
-      && savedLedger.historyResetRequestId === FairValueEdgeBot.RESET_REQUEST_ID) {
-      const migrated = bot.migrateLedger(savedLedger);
-      bot.restoreLedger(migrated);
-      bot.log('Migrated the paper ledger to reversed-side entries and descending sizing; history, balances, recovery progress, and open positions were preserved.');
-      await bot.flushLedger();
-      return 'migrated';
-    }
     if (savedLedger && ![
       strategyId,
       ...FairValueEdgeBot.PREVIOUS_STRATEGY_IDS,

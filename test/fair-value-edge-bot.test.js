@@ -294,13 +294,13 @@ test('recovery state and current paper ledger restore without resetting marker o
   assert.equal(restarted.ledgerReset.requestId, FairValueEdgeBot.RESET_REQUEST_ID);
 });
 
-test('current ledger migrates side and sizing rules without resetting balances, history, or open positions', async () => {
+test('approved permanent reset clears a legacy ledger without archiving it', async () => {
   const bot = makeFixture().bot;
   const oldStrategyId = FairValueEdgeBot.PREVIOUS_STRATEGY_ID;
   const saved = {
     strategyId: oldStrategyId,
     strategyVersion: 2,
-    historyResetRequestId: FairValueEdgeBot.RESET_REQUEST_ID,
+    historyResetRequestId: 'invented-btc5m-window-band-martingale-reset-20261223-v1',
     accounts: { '5m': {
       initialCapital: 20_000,
       cash: 19_500,
@@ -330,7 +330,7 @@ test('current ledger migrates side and sizing rules without resetting balances, 
       startedAt: START,
     },
     ledgerReset: {
-      requestId: FairValueEdgeBot.RESET_REQUEST_ID,
+      requestId: 'invented-btc5m-window-band-martingale-reset-20261223-v1',
       permanentlyCleared: true,
       initialCapital: 20_000,
     },
@@ -342,22 +342,20 @@ test('current ledger migrates side and sizing rules without resetting balances, 
     async archive() { archiveCalls += 1; },
   };
 
-  assert.equal(await restoreOrResetLedger(bot, saved, FairValueEdgeBot.STRATEGY.id), 'migrated');
+  assert.equal(await restoreOrResetLedger(bot, saved, FairValueEdgeBot.STRATEGY.id), 'reset');
   assert.equal(archiveCalls, 0);
-  assert.equal(bot.accounts['5m'].cash, 19_500);
-  assert.equal(bot.accounts['5m'].history.length, 1);
-  assert.equal(bot.accounts['5m'].positions.length, 1);
-  assert.equal(bot.accounts['5m'].positions[0].id, 'still-open');
-  assert.equal(bot.accounts['5m'].positions[0].side, 'UP');
-  assert.equal(bot.accounts['5m'].positions[0].strategyId, FairValueEdgeBot.STRATEGY.id);
-  assert.equal(bot.recoveryState.active, true);
+  assert.equal(bot.accounts['5m'].cash, 20_000);
+  assert.equal(bot.accounts['5m'].history.length, 0);
+  assert.equal(bot.accounts['5m'].positions.length, 0);
+  assert.equal(bot.recoveryState.active, false);
   assert.equal(bot.ledgerReset.requestId, FairValueEdgeBot.RESET_REQUEST_ID);
+  assert.equal(bot.ledgerReset.clearedClosed, 1);
+  assert.equal(bot.ledgerReset.clearedOpen, 1);
   assert.equal(persisted.strategyId, FairValueEdgeBot.STRATEGY.id);
   assert.equal(persisted.historyResetRequestId, FairValueEdgeBot.RESET_REQUEST_ID);
-  assert.equal(persisted.accounts['5m'].history.length, 1);
-  assert.equal(persisted.accounts['5m'].positions.length, 1);
-  assert.equal(persisted.strategyMigration.preservedClosed, 1);
-  assert.equal(persisted.strategyMigration.preservedOpen, 1);
+  assert.equal(persisted.accounts['5m'].history.length, 0);
+  assert.equal(persisted.accounts['5m'].positions.length, 0);
+  assert.equal(persisted.recoveryState.active, false);
 });
 
 test('permanent reset clears old positions and history once without archiving', async () => {
@@ -369,8 +367,8 @@ test('permanent reset clears old positions and history once without archiving', 
     async archive() { archiveCalled = true; throw new Error('archive must not be called'); },
   };
   const oldLedger = {
-    strategyId: 'invented-btc5m-fair-value-edge-v2',
-    historyResetRequestId: 'prior-reset-marker',
+    strategyId: FairValueEdgeBot.STRATEGY.id,
+    historyResetRequestId: 'invented-btc5m-window-band-martingale-reset-20261223-v1',
     accounts: {
       '5m': {
         initialCapital: 20_000,
@@ -391,12 +389,15 @@ test('permanent reset clears old positions and history once without archiving', 
   assert.equal(f.bot.ledgerReset.clearedClosed, 100);
   assert.equal(f.bot.ledgerReset.clearedOpen, 11);
   assert.equal(f.bot.ledgerReset.initialCapital, 20_000);
+  assert.equal(f.bot.ledgerReset.fromStrategyId, FairValueEdgeBot.STRATEGY.id);
   assert.equal(persisted.historyResetRequestId, FairValueEdgeBot.RESET_REQUEST_ID);
 
   const restarted = makeFixture().bot;
   restarted.ledgerStore = f.bot.ledgerStore;
   assert.equal(await restoreOrResetLedger(restarted, persisted, FairValueEdgeBot.STRATEGY.id), 'restored');
   assert.equal(restarted.ledgerReset.requestId, FairValueEdgeBot.RESET_REQUEST_ID);
+  assert.equal(restarted.ledgerReset.clearedClosed, 100);
+  assert.equal(restarted.ledgerReset.clearedOpen, 11);
   assert.equal(restarted.accounts['5m'].positions.length, 0);
   assert.equal(restarted.accounts['5m'].history.length, 0);
   assert.equal(archiveCalled, false);

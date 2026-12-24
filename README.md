@@ -13,7 +13,7 @@ The service paper-trades Polymarket BTC five-minute UP/DOWN markets. It never co
 
 The dashboard shows the signal-side band, opposite-side buy mapping, descending size ladders, open positions, recovery progress, recent closed trades, and paper equity. Full-size fills depend on visible CLOB depth and current fees. This paper simulation is not a profitability guarantee.
 
-The side-and-sizing update migrates the existing ledger in place. It preserves the balance, closed history, recovery progress, reset marker, and open positions; the new mapping applies only to future entries. A new full window is required before the new entry rule can trade.
+This release permanently clears the prior paper history and positions and starts a fresh $20,000 paper account. Its reset marker prevents the clear from repeating on restart.
 
 ## Run
 

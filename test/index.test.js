@@ -26,7 +26,7 @@ function makeStubBot() {
 test('paper startup banner describes reversed sides and descending sizing', () => {
   const source = fs.readFileSync(require.resolve('../index'), 'utf8')
     + fs.readFileSync(require.resolve('../fair-value-edge-bot'), 'utf8');
-  assert.match(source, /reversed-side entries and descending sizing/i);
+  assert.match(source, /resetPaperHistory\(savedLedger, null, FairValueEdgeBot\.RESET_REQUEST_ID\)/);
   assert.match(source, /signal-side ask >= \$0\.65 and < \$0\.68/i);
   assert.match(source, /80\/40\/20\/10\/5 shares/i);
   assert.match(source, /800\/400\/200\/100\/50/i);
