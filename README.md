@@ -1,16 +1,19 @@
-# BTC 5-minute fair-value edge paper bot
+# BTC 5-minute reversed band paper bot
 
-The service paper-trades Polymarket BTC five-minute UP/DOWN markets. It estimates settlement probability from recent Binance BTCUSDT movement relative to Polymarket’s official price-to-beat reference, then compares that estimate with fresh CLOB asks, bids, depth, and market fees. Binance is a movement proxy, not Chainlink settlement data. The service never connects to a wallet, signs, or submits live orders.
+The service paper-trades Polymarket BTC five-minute UP/DOWN markets. It never connects to a wallet, signs, or submits live orders.
 
 ## Active strategy
 
-- Recalculate UP and DOWN independently on every fresh Binance tick and CLOB update. Enter only when the conservative settlement estimate exceeds the executable ask plus taker fee by at least $0.05 per share. There is no fixed ask-price band or fixed trade-count limit.
-- Size each buy using 10% Kelly from the estimated probability and all-in cost. Cap a single entry at 2% of settled equity and cumulative spend per five-minute window at 5%. Sizing compounds with settled equity, but never increases to recover a loss.
-- Rearm each side after its estimated edge drops below $0.025. A later return to at least $0.05 can trigger another entry, subject to the exposure limits and visible depth.
-- Sell into visible bids if the estimated advantage disappears, the position loses 35% of entry value, or a trailing stop activates after an 18% gain and gives back 12% from its peak (at least $0.04). Remaining shares settle normally.
-- The requested deployment archives the full previous ledger and starts a clean $20,000 paper account. The active dashboard and ledger begin with no previous trades or open positions; the archive keeps the previous record.
+- Wait 30 seconds after each five-minute window opens.
+- An UP or DOWN signal-side best ask in the `$0.65–<$0.68` band triggers a buy of the opposite token. The band applies to the signal-side quote only; the opposite-side buy uses its current fresh ask without that band. The buy still requires full requested share depth and sufficient paper cash.
+- The first signal can come from either side. After a fill, the just-bought side becomes the next signal side, so purchased sides alternate.
+- Normal sizes descend by entry: `80, 40, 20, 10, 5` shares. A completed window with at least two entries and negative combined net P&L activates recovery sizing of `800, 400, 200, 100, 50` shares in later windows.
+- Keep recovery sizing until realized net P&L since activation covers the triggering loss plus `$20`; normal sizing resumes on the following window.
+- Entries 1 and 2 have a market-simulated stop when best bid reaches `$0.36` or lower. Entries 3–5 have no stop or take-profit and remain open for official resolution.
 
-The mobile dashboard shows current UP/DOWN probabilities and net edges, the window exposure budget, adaptive sizing limits, open-position risk, exits, recent closed trades, and paper equity. The probability estimate is not empirically calibrated or guaranteed; Binance spot is not Chainlink settlement data.
+The dashboard shows the signal-side band, opposite-side buy mapping, descending size ladders, open positions, recovery progress, recent closed trades, and paper equity. Full-size fills depend on visible CLOB depth and current fees. This paper simulation is not a profitability guarantee.
+
+The side-and-sizing update migrates the existing ledger in place. It preserves the balance, closed history, recovery progress, reset marker, and open positions; the new mapping applies only to future entries. A new full window is required before the new entry rule can trade.
 
 ## Run
 

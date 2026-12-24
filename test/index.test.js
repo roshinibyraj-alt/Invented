@@ -23,14 +23,15 @@ function makeStubBot() {
   };
 }
 
-test('paper startup banner describes the band martingale and blocks live orders', () => {
+test('paper startup banner describes reversed sides and descending sizing', () => {
   const source = fs.readFileSync(require.resolve('../index'), 'utf8')
     + fs.readFileSync(require.resolve('../fair-value-edge-bot'), 'utf8');
-  assert.match(source, /alternating band martingale waits 30 seconds/i);
-  assert.match(source, /best ask >= \$0\.65 and < \$0\.68/i);
-  assert.match(source, /5\/10\/20\/40\/80 shares/i);
-  assert.match(source, /best bid <= \$0\.36/i);
-  assert.match(source, /Entries 3–5 have no stop-loss or take-profit/i);
+  assert.match(source, /reversed-side entries and descending sizing/i);
+  assert.match(source, /signal-side ask >= \$0\.65 and < \$0\.68/i);
+  assert.match(source, /80\/40\/20\/10\/5 shares/i);
+  assert.match(source, /800\/400\/200\/100\/50/i);
+  assert.match(source, /best bid reaches \$0\.36/i);
+  assert.match(source, /entries 3–5 hold to settlement/i);
   assert.match(source, /startingCapital: STARTING_CAPITAL/);
   assert.match(source, /no live orders are enabled/i);
   assert.match(source, /const Bot = FairValueEdgeBot/);

@@ -17,6 +17,51 @@ test('state endpoint returns the current strategy with no cache', async t => {
   assert.equal(response.headers.get('cache-control'), 'no-store');
 });
 
+test('compact dashboard exposes reversed sizing and the preserved-ledger migration marker', async t => {
+  const snapshot = {
+    mode: 'PAPER',
+    status: 'RUNNING',
+    strategy: {
+      id: 'invented-btc5m-window-band-martingale-reversed-v2',
+      mode: 'PAPER',
+      liveTradingEnabled: false,
+      normalSizingLadder: [80, 40, 20, 10, 5],
+      recoverySizingLadder: [800, 400, 200, 100, 50],
+      sideMapping: 'UP signal buys DOWN',
+      priceBandAppliesTo: 'signal-side ask only',
+    },
+    historyResetRequestId: 'existing-reset-marker',
+    strategyMigration: { fromStrategyId: 'old', preservedClosed: 17, preservedOpen: 1 },
+    ledgerReset: { requestId: 'existing-reset-marker', permanentlyCleared: true },
+    accounts: { '5m': {
+      settledBalance: 19_500, positions: [], history: [], equityCurve: [],
+    } },
+    currentWindow: {
+      requiredSignalSide: 'DOWN',
+      requiredSide: 'UP',
+      nextEntryShares: 40,
+      sideMapping: 'UP signal buys DOWN',
+      priceBandAppliesTo: 'signal-side ask only',
+    },
+  };
+  const server = startServer({ snapshot: () => snapshot }, 0);
+  await new Promise(resolve => server.once('listening', resolve));
+  t.after(() => new Promise(resolve => server.close(resolve)));
+
+  const response = await fetch(`http://127.0.0.1:${server.address().port}/api/dashboard-state`);
+  const result = await response.json();
+  assert.equal(result.strategy.id, snapshot.strategy.id);
+  assert.deepEqual(result.strategy.normalSizingLadder, [80, 40, 20, 10, 5]);
+  assert.deepEqual(result.strategy.recoverySizingLadder, [800, 400, 200, 100, 50]);
+  assert.equal(result.strategy.liveTradingEnabled, false);
+  assert.equal(result.currentWindow.requiredSignalSide, 'DOWN');
+  assert.equal(result.currentWindow.requiredSide, 'UP');
+  assert.equal(result.currentWindow.nextEntryShares, 40);
+  assert.equal(result.historyResetRequestId, 'existing-reset-marker');
+  assert.deepEqual(result.strategyMigration, snapshot.strategyMigration);
+  assert.deepEqual(result.ledgerReset, snapshot.ledgerReset);
+});
+
 test('dashboard state route serves the same live strategy snapshot', async t => {
   const expected = { mode: 'DEMO ONLY', strategy: { id: 'btc-5m-combined-orderflow-accumulation' } };
   const server = startServer({ snapshot: () => expected }, 0);
@@ -443,7 +488,7 @@ test('history export requires a bearer token and returns paginated no-cache data
   assert.deepEqual(calls, [{ offset: 100, limit: 10 }]);
 });
 
-test('root and paired routes serve the BTC band martingale paper dashboard', async t => {
+test('root and paired routes serve the reversed BTC band martingale paper dashboard', async t => {
   const server = startServer({ snapshot: () => ({}) }, 0);
   await new Promise(resolve => server.once('listening', resolve));
   t.after(() => new Promise(resolve => server.close(resolve)));
@@ -453,14 +498,15 @@ test('root and paired routes serve the BTC band martingale paper dashboard', asy
   const paired = await (await fetch(`${base}/paired`)).text();
   assert.equal(response.status, 200);
   assert.equal(html, paired);
-  assert.match(html, /BTC band martingale/i);
-  assert.match(html, /five alternating entries/i);
+  assert.match(html, /BTC reversed band ladder/i);
+  assert.match(html, /signal one side, buy the other/i);
   assert.match(html, /id="upAsk"/);
   assert.match(html, /id="downAsk"/);
   assert.match(html, /wait 30 seconds after the five-minute window opens/i);
-  assert.match(html, /best ask is at least \$0\.65 and below \$0\.68/i);
+  assert.match(html, /signal-side ask in the \$0\.65–&lt;\$0\.68 band buys the opposite token/i);
   assert.match(html, /id="tradeCount"/);
-  assert.match(html, /doubles the prior size: 10, 20, 40, then 80/i);
+  assert.match(html, /Normal sizing is 80, 40, 20, 10, then 5 shares/i);
+  assert.match(html, /800, 400, 200, 100, then 50 shares/i);
   assert.match(html, /bid reaches \$0\.36 or lower/i);
   assert.match(html, /Entries 3, 4, and 5 have no stop-loss and no take-profit/i);
   assert.match(html, /No three-minute entry cutoff applies/i);

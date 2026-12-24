@@ -42,7 +42,7 @@ test('mobile dashboard renders martingale sizing, band, stops, and paper positio
   const elements = await render({
     status: 'RUNNING',
     mode: 'PAPER',
-    strategy: { name: 'BTC 5m · alternating band martingale' },
+    strategy: { name: 'BTC 5m · reversed band martingale' },
     accounts: { '5m': {
       settledBalance: 20000,
       realizedPnl: 0,
@@ -52,6 +52,7 @@ test('mobile dashboard renders martingale sizing, band, stops, and paper positio
       equity: 19998,
       positions: [{
         side: 'DOWN', entryIndex: 2, shares: 10, initialShares: 10,
+        signalSide: 'UP', signalPrice: 0.66,
         entryPrice: 0.66, cost: 6.6,
         entryFees: 0, openedAt: 1000, slotSecond: 31, riskBudget: 6.6, unrealizedPnl: -3,
         bestBidForExit: 0.35, stopLossBid: 0.36, stopLossActive: true,
@@ -78,6 +79,7 @@ test('mobile dashboard renders martingale sizing, band, stops, and paper positio
       entriesTaken: 2,
       nextEntryShares: 20,
       requiredSide: 'UP',
+      requiredSignalSide: 'DOWN',
       secondsElapsed: 32,
       secondsRemaining: 120,
       phase: 'Bought DOWN shares',
@@ -95,14 +97,14 @@ test('mobile dashboard renders martingale sizing, band, stops, and paper positio
   assert.equal(elements.get('band').textContent, '≥ $0.650 and < $0.680');
   assert.equal(elements.get('entryProgress').textContent, '2 / 5');
   assert.equal(elements.get('nextEntry').textContent, 'UP · 20 shares');
-  assert.equal(elements.get('entrySequence').textContent, '5 → 10 → 20 → 40 → 80 shares');
-  assert.equal(elements.get('recoveryStatus').textContent, 'Normal · 5-share base');
+  assert.equal(elements.get('entrySequence').textContent, '80 → 40 → 20 → 10 → 5 shares');
+  assert.equal(elements.get('recoveryStatus').textContent, 'Normal · 80-share first entry');
   assert.equal(elements.get('upAsk').textContent, '$0.660');
   assert.match(elements.get('upQuoteMeta').textContent, /CLOB WS CONNECTED · quote/);
-  assert.match(elements.get('upSignal').textContent, /IN BAND · next entry 20 shares/);
-  assert.match(elements.get('downSignal').textContent, /Waiting for UP next/);
+  assert.match(elements.get('upSignal').textContent, /Next signal DOWN → buy UP/);
+  assert.match(elements.get('downSignal').textContent, /SIGNAL IN BAND → BUY UP · 20 shares/);
   assert.equal(elements.get('openCount').textContent, '1');
-  assert.match(elements.get('positions').innerHTML, /Entry 2 · DOWN · 10\.00 shares · entry \$0\.660/);
+  assert.match(elements.get('positions').innerHTML, /Entry 2 · signal UP → buy DOWN · 10\.00 shares · entry \$0\.660/);
   assert.match(elements.get('positions').innerHTML, /Stop-loss \$0\.360 · triggered, sweeping bids/);
   assert.doesNotMatch(elements.get('positions').innerHTML, /take-profit|profit-only|cutoff/i);
   assert.match(elements.get('history').innerHTML, /UP · WIN/);
@@ -124,10 +126,11 @@ test('dashboard shows the recovery base, sequence, and remaining net recovery ta
       triggerPriceMaxExclusive: 0.68,
       maxEntriesPerWindow: 5,
       entriesTaken: 1,
-      nextEntryShares: 100,
-      baseShares: 50,
+      nextEntryShares: 400,
+      baseShares: 800,
       recoveryMode: true,
       requiredSide: 'DOWN',
+      requiredSignalSide: 'UP',
       secondsElapsed: 40,
       secondsRemaining: 200,
       quotes: {},
@@ -135,9 +138,9 @@ test('dashboard shows the recovery base, sequence, and remaining net recovery ta
     },
     events: [],
   });
-  assert.equal(elements.get('recoveryStatus').textContent, 'ACTIVE · 50-share base');
+  assert.equal(elements.get('recoveryStatus').textContent, 'ACTIVE · 800-share first entry');
   assert.equal(elements.get('recoveryRemaining').textContent, '$43.25');
-  assert.equal(elements.get('entrySequence').textContent, '50 → 100 → 200 → 400 → 800 shares');
+  assert.equal(elements.get('entrySequence').textContent, '800 → 400 → 200 → 100 → 50 shares');
 });
 
 test('dashboard polls compact CLOB WebSocket quotes every 250ms', () => {
@@ -193,14 +196,15 @@ test('dashboard state refresh matches the quote cadence without overlapping requ
 
 test('dashboard explains the new band, martingale, stops, and settlement rules', () => {
   assert.match(html, /name="viewport"/);
-  assert.match(html, /five-minute UP\/DOWN · paper-only · five alternating entries/i);
+  assert.match(html, /five-minute UP\/DOWN · paper-only · signal one side, buy the other/i);
   assert.match(html, /Wait 30 seconds after the five-minute window opens/i);
-  assert.match(html, /best ask is at least \$0\.65 and below \$0\.68/i);
-  assert.match(html, /doubles the prior size: 10, 20, 40, then 80/i);
+  assert.match(html, /signal-side ask in the \$0\.65–&lt;\$0\.68 band buys the opposite token/i);
+  assert.match(html, /Normal sizing is 80, 40, 20, 10, then 5 shares/i);
+  assert.match(html, /800, 400, 200, 100, then 50 shares/i);
   assert.match(html, /when the best bid reaches \$0\.36 or lower/i);
   assert.match(html, /Entries 3, 4, and 5 have no stop-loss and no take-profit/i);
   assert.match(html, /No three-minute entry cutoff applies/i);
-  assert.match(html, /Visible-book fills are simulated/i);
+  assert.match(html, /simulations based on visible book depth and fees/i);
   assert.doesNotMatch(html, /Shadow test · signals 2 and 3/);
   assert.match(html, /id="nextEntry"/);
   assert.match(html, /PAPER ONLY/i);

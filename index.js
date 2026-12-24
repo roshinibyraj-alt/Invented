@@ -29,6 +29,14 @@ async function restoreOrResetLedger(bot, savedLedger, strategyId) {
         return 'restored';
       }
     }
+    if (savedLedger && savedStrategyId === FairValueEdgeBot.PREVIOUS_STRATEGY_ID
+      && savedLedger.historyResetRequestId === FairValueEdgeBot.RESET_REQUEST_ID) {
+      const migrated = bot.migrateLedger(savedLedger);
+      bot.restoreLedger(migrated);
+      bot.log('Migrated the paper ledger to reversed-side entries and descending sizing; history, balances, recovery progress, and open positions were preserved.');
+      await bot.flushLedger();
+      return 'migrated';
+    }
     if (savedLedger && ![
       strategyId,
       ...FairValueEdgeBot.PREVIOUS_STRATEGY_IDS,
@@ -443,7 +451,7 @@ async function main() {
   bot.start();
   const server = startServer(bot, process.env.PORT || 3000);
 
-  console.log('MODE: PAPER ONLY -- The alternating band martingale waits 30 seconds after each five-minute window opens, then buys the first eligible side at best ask >= $0.65 and < $0.68. It takes five total entries with 5/10/20/40/80 shares, alternating sides after each filled entry. Entries 1 and 2 trigger market-simulated stop-loss sells when best bid <= $0.36; entries 3–5 have no stop-loss or take-profit and remain for official settlement. Full-share fills use visible book depth and current fees. No live orders are enabled.');
+  console.log('MODE: PAPER ONLY -- Wait 30 seconds after each five-minute window opens. A fresh signal-side ask >= $0.65 and < $0.68 buys the opposite token at its current ask; the price band applies only to the signal side. Normal sizes are 80/40/20/10/5 shares; recovery sizes are 800/400/200/100/50 until the loss plus $20 is recovered. Entries 1 and 2 stop at a $0.36 best bid; entries 3–5 hold to settlement. Full-size paper fills use visible depth and fees. No live orders are enabled.');
 
   let stopping = false;
   const shutdown = async () => {

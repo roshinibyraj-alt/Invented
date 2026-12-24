@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#0b1220">
-  <title>BTC Alternating Band Martingale · Paper Bot</title>
+  <title>BTC Reversed Band Martingale · Paper Bot</title>
   <style>
     :root{color-scheme:dark;--bg:#0b1220;--panel:#121e2d;--panel2:#172638;--line:#2a3b50;--text:#f2f6fb;--muted:#9aacc0;--green:#56d5a3;--red:#ff7c89;--amber:#f5ca72;--blue:#8bbaff}
     *{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 18% 0,#182a40 0,var(--bg) 52%);color:var(--text);font:500 14px/1.45 system-ui,-apple-system,Segoe UI,sans-serif}
@@ -28,7 +28,7 @@
 <body>
 <main>
   <header class="top">
-    <div><h1>BTC band martingale</h1><div class="sub">Five-minute UP/DOWN · paper-only · five alternating entries</div></div>
+    <div><h1>BTC reversed band ladder</h1><div class="sub">Five-minute UP/DOWN · paper-only · signal one side, buy the other</div></div>
     <span id="status" class="badge warn">CONNECTING</span>
   </header>
 
@@ -42,11 +42,11 @@
   <section class="card">
     <div class="head"><div><h2 id="windowTitle">Finding current BTC window</h2><div id="clock" class="sub">—</div></div><span id="phase" class="badge">WAITING</span></div>
     <div id="decision" class="notice warn">Waiting for Polymarket CLOB books.</div>
-    <div id="indicatorSummary" class="notice warn" style="margin-top:8px">Wait 30 seconds after open; then follow the price band.</div>
+    <div id="indicatorSummary" class="notice warn" style="margin-top:8px">Wait 30 seconds; a side entering the band signals a buy on the opposite side.</div>
     <div class="grid">
-      <div class="stat"><span>Entry band</span><b id="band">≥ $0.65 and &lt; $0.68</b></div>
+      <div class="stat"><span>Signal-side band</span><b id="band">≥ $0.65 and &lt; $0.68</b></div>
       <div class="stat"><span>Entries this window</span><b id="entryProgress">0 / 5</b></div>
-      <div class="stat"><span>Next side / size</span><b id="nextEntry">Either · 5 shares</b></div>
+      <div class="stat"><span>Next buy / size</span><b id="nextEntry">Opposite side · 80 shares</b></div>
       <div class="stat"><span>Stop-loss</span><b>First 2 only · bid ≤ $0.36</b></div>
     </div>
     <div class="quotes" style="margin-top:9px">
@@ -54,11 +54,11 @@
       <div class="side"><h3>DOWN</h3><div id="downAsk" class="price">—</div><div id="downQuoteMeta" class="detail">Waiting for CLOB WebSocket</div><div id="downSignal" class="detail">Checking entry band</div></div>
     </div>
     <div class="grid">
-      <div class="stat"><span>Entry sequence</span><b id="entrySequence">5 → 10 → 20 → 40 → 80 shares</b></div>
+      <div class="stat"><span>Normal size sequence</span><b id="entrySequence">80 → 40 → 20 → 10 → 5 shares</b></div>
       <div class="stat"><span>Exit plan</span><b>First 2 stop; last 3 settle</b></div>
       <div class="stat"><span>Profit target</span><b>None</b></div>
       <div class="stat"><span>Execution</span><b>Paper market simulation + fees</b></div>
-      <div class="stat"><span>Recovery sizing</span><b id="recoveryStatus">Normal · 5-share base</b></div>
+      <div class="stat"><span>Recovery sizing</span><b id="recoveryStatus">Normal · 80-share first entry</b></div>
       <div class="stat"><span>Recovery remaining</span><b id="recoveryRemaining">—</b></div>
     </div>
     <div id="reset" class="reset"></div>
@@ -85,11 +85,11 @@
   <section class="card">
     <details><summary>Strategy rules</summary>
       <div class="list" style="margin-top:9px">
-        <div class="row"><div class="rowMain"><b>Start and trigger</b><small>Wait 30 seconds after the five-minute window opens. Then enter when the required side's fresh best ask is at least $0.65 and below $0.68. Only the next side in the sequence can enter.</small></div></div>
-        <div class="row"><div class="rowMain"><b>Five-entry sizing</b><small>Entry 1 starts on whichever side qualifies first at 5 shares. Each later entry must be on the opposite side and doubles the prior size: 10, 20, 40, then 80. Five entries total; require the full requested size from visible asks inside the band.</small></div></div>
+        <div class="row"><div class="rowMain"><b>Reversed side entry</b><small>Wait 30 seconds after the five-minute window opens. A fresh UP or DOWN signal-side ask in the $0.65–&lt;$0.68 band buys the opposite token. The band filters the signal-side quote only; the opposite-side buy uses its current ask without that band. After each fill, the just-bought side becomes the next signal side, so purchased sides alternate.</small></div></div>
+        <div class="row"><div class="rowMain"><b>Five-entry sizing</b><small>Normal sizing is 80, 40, 20, 10, then 5 shares. Each tranche must fill fully from visible asks; no partial tranche is recorded. The opposite-side purchase is limited by visible depth and available paper cash.</small></div></div>
         <div class="row"><div class="rowMain"><b>First two stop-losses</b><small>Entries 1 and 2 trigger a market-simulated sell when the best bid reaches $0.36 or lower. The bot sweeps available visible bids, includes exit fees, and keeps retrying any unfilled remainder while the stop remains triggered.</small></div></div>
         <div class="row"><div class="rowMain"><b>Final three entries</b><small>Entries 3, 4, and 5 have no stop-loss and no take-profit. They stay open until official market settlement. No three-minute entry cutoff applies.</small></div></div>
-        <div class="row"><div class="rowMain"><b>Loss recovery sizing</b><small>If a completed window with at least two filled entries ends with negative combined net P&amp;L after fees, later windows use a 50-share base and the same doubling sequence. Keep that base until cumulative net P&amp;L since the loss covers the loss plus $20; normal 5-share sizing resumes the following window.</small></div></div>
+        <div class="row"><div class="rowMain"><b>Loss recovery sizing</b><small>If a completed window with at least two filled entries ends with negative combined net P&amp;L after fees, later windows use 800, 400, 200, 100, then 50 shares. Keep recovery sizing until cumulative net P&amp;L since the loss covers the loss plus $20; normal 80, 40, 20, 10, 5 sizing resumes the following window.</small></div></div>
         <div class="row"><div class="rowMain"><b>Paper-only limitations</b><small>Order fills are simulations based on visible book depth and fees. Settlement may lose the full cost of a position. This strategy is not a profitability guarantee.</small></div></div>
       </div>
     </details>
@@ -98,7 +98,7 @@
   <section class="card">
     <details><summary>Recent activity</summary><div id="events" class="list" style="margin-top:8px"><div class="empty">No activity yet</div></div></details>
   </section>
-  <div class="foot">PAPER ONLY · Visible-book fills are simulated · last 3 entries have no stop or take-profit · no live orders</div>
+  <div class="foot">PAPER ONLY · Signal-side band triggers opposite-side buys · last 3 entries have no stop or take-profit · no live orders</div>
 </main>
 <script>
   const $=id=>document.getElementById(id);
@@ -121,6 +121,8 @@
   function renderSide(side,window){
     const prefix=side.toLowerCase(),quote=window.quotes?.[side]||{};
     const ask=num(quote.bestAsk),required=window.requiredSide||'EITHER';
+    const requiredSignal=window.requiredSignalSide||'EITHER';
+    const buySide=side==='UP'?'DOWN':'UP';
     let text='Checking fresh ask';
     let eligible=false;
     if(window.strategyActiveForWindow===false){
@@ -131,17 +133,17 @@
       text='Waiting for previous window settlement';
     }else if(Number(window.entriesTaken)>=Number(window.maxEntriesPerWindow||5)){
       text='Five entries used for this window';
-    }else if(required!=='EITHER'&&required!==side){
-      text=`Waiting for ${required} next`;
+    }else if(requiredSignal!=='EITHER'&&requiredSignal!==side){
+      text=`Next signal ${requiredSignal} → buy ${required}`;
     }else if(ask==null){
       text='Waiting for fresh CLOB ask';
     }else if(ask<0.65){
-      text='Below $0.65 trigger band';
+      text='Signal ask below $0.65 band';
     }else if(ask>=0.68){
       text='At/above $0.68 ceiling';
     }else{
       eligible=true;
-      text=`IN BAND · next entry ${Number(window.nextEntryShares||5)} shares`;
+      text=`SIGNAL IN BAND → BUY ${buySide} · ${Number(window.nextEntryShares||80)} shares`;
     }
     $(prefix+'Signal').textContent=text;
     $(prefix+'Signal').className='detail '+(eligible?'green':'');
@@ -164,19 +166,19 @@
     $('decision').className='notice '+(action==='TRADED'?'good':'warn');
     $('indicatorSummary').textContent=num(w.entryDelayRemainingSeconds)>0
       ?`Wait ${Number(w.entryDelayRemainingSeconds).toFixed(0)}s after window open before entries are allowed.`
-      :`Entries ${Number(w.entriesTaken||0)} of ${Number(w.maxEntriesPerWindow||5)} · ${w.requiredSide==='EITHER'?'either side starts':`next side is ${w.requiredSide||'either'}`} · ${w.martingaleEntries?.length||0} filled in this window.`;
+      :`Entries ${Number(w.entriesTaken||0)} of ${Number(w.maxEntriesPerWindow||5)} · ${w.requiredSignalSide==='EITHER'?'either side can signal':`${w.requiredSignalSide} signals the ${w.requiredSide} buy`} · ${w.martingaleEntries?.length||0} filled in this window.`;
     $('indicatorSummary').className='notice '+(action==='TRADED'?'good':'warn');
     $('band').textContent=`≥ ${price(w.triggerPriceMin??0.65)} and < ${price(w.triggerPriceMaxExclusive??0.68)}`;
     $('entryProgress').textContent=`${Number(w.entriesTaken||0)} / ${Number(w.maxEntriesPerWindow||5)}`;
     $('nextEntry').textContent=Number(w.entriesTaken)>=Number(w.maxEntriesPerWindow||5)
       ?'Complete'
-      :`${w.requiredSide||'Either'} · ${Number(w.nextEntryShares||5)} shares`;
+      :`${w.requiredSide==='EITHER'?'Opposite side':w.requiredSide||'Opposite side'} · ${Number(w.nextEntryShares||80)} shares`;
     $('entrySequence').textContent=w.recoveryMode
-      ?'50 → 100 → 200 → 400 → 800 shares'
-      :'5 → 10 → 20 → 40 → 80 shares';
+      ?'800 → 400 → 200 → 100 → 50 shares'
+      :'80 → 40 → 20 → 10 → 5 shares';
     $('recoveryStatus').textContent=r.active
-      ?`ACTIVE · ${Number(w.baseShares||50)}-share base`
-      :'Normal · 5-share base';
+      ?'ACTIVE · 800-share first entry'
+      :'Normal · 80-share first entry';
     $('recoveryRemaining').textContent=r.active?money(r.remainingUsd):'—';
     renderSide('UP',w);renderSide('DOWN',w);
     $('positions').innerHTML=(a.positions||[]).length?(a.positions||[]).map(p=>{
@@ -184,7 +186,7 @@
       const stopText=p.stopLossBid==null
         ?'No stop-loss or take-profit · hold to settlement'
         :`Stop-loss ${price(p.stopLossBid)} · ${p.stopLossActive?'triggered, sweeping bids':'waiting for bid'}`;
-      return `<div class="row"><div class="rowMain"><b>Entry ${Number(p.entryIndex||0)} · ${esc(p.side)} · ${Number(p.shares||0).toFixed(2)} shares · entry ${price(p.entryPrice)}</b><small>${when(p.openedAt)} · best bid ${price(p.bestBidForExit)} · cost ${money(p.totalCost)}</small><small>${stopText}</small></div><span class="${pnl==null?'amber':pnl>=0?'green':'red'}">${pnl==null?'Unpriced':money(pnl)}</span></div>`;
+      return `<div class="row"><div class="rowMain"><b>Entry ${Number(p.entryIndex||0)} · signal ${esc(p.signalSide||'—')} → buy ${esc(p.side)} · ${Number(p.shares||0).toFixed(2)} shares · entry ${price(p.entryPrice)}</b><small>${when(p.openedAt)} · signal ask ${price(p.signalPrice)} · best bid ${price(p.bestBidForExit)} · cost ${money(p.totalCost)}</small><small>${stopText}</small></div><span class="${pnl==null?'amber':pnl>=0?'green':'red'}">${pnl==null?'Unpriced':money(pnl)}</span></div>`;
     }).join(''):'<div class="empty">No open positions</div>';
     $('tradeCount').textContent=`${a.totalClosed||0} closed`;
     $('history').innerHTML=(a.history||[]).length?(a.history||[]).slice(0,8).map(p=>{

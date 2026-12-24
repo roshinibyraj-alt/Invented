@@ -8,26 +8,31 @@ const RESET_REQUEST_ID = 'invented-btc5m-window-band-martingale-reset-20261223-v
 const ENTRY_DELAY_SECONDS = 30;
 const TRIGGER_PRICE_MIN = 0.65;
 const TRIGGER_PRICE_MAX = 0.68;
-const FIRST_ENTRY_SHARES = 5;
-const RECOVERY_BASE_SHARES = 50;
+const NORMAL_ENTRY_SIZES = Object.freeze([80, 40, 20, 10, 5]);
+const RECOVERY_ENTRY_SIZES = Object.freeze([800, 400, 200, 100, 50]);
+const FIRST_ENTRY_SHARES = NORMAL_ENTRY_SIZES[0];
+const RECOVERY_BASE_SHARES = RECOVERY_ENTRY_SIZES[0];
+const LEGACY_RECOVERY_BASE_SHARES = 50;
 const RECOVERY_PROFIT_TARGET_USD = 20;
 const MAX_ENTRIES_PER_WINDOW = 5;
 const STOP_LOSS_ENTRIES = 2;
 const STOP_LOSS_BID = 0.36;
-const PREVIOUS_STRATEGY_ID = 'invented-btc5m-fair-value-edge-v2';
+const PREVIOUS_STRATEGY_ID = 'invented-btc5m-window-band-martingale-v1';
+const LEGACY_STRATEGY_ID = 'invented-btc5m-fair-value-edge-v2';
 const PREVIOUS_STRATEGY_IDS = Object.freeze([
   PREVIOUS_STRATEGY_ID,
+  LEGACY_STRATEGY_ID,
   ClobDipStrategyBot.STRATEGY.id,
   ...ClobDipStrategyBot.PREVIOUS_STRATEGY_IDS,
 ]);
 const EPS = 1e-7;
 const SIDES = ['UP', 'DOWN'];
 const STRATEGY = Object.freeze({
-  id: 'invented-btc5m-window-band-martingale-v1',
-  name: 'BTC 5m · alternating band martingale',
+  id: 'invented-btc5m-window-band-martingale-reversed-v2',
+  name: 'BTC 5m · reversed band martingale',
   mode: 'PAPER',
   liveTradingEnabled: false,
-  version: 2,
+  version: 3,
   timeframes: Object.freeze(['5m']),
   windowDurationMs: 5 * 60_000,
   startingCapital: STARTING_CAPITAL,
@@ -36,17 +41,38 @@ const STRATEGY = Object.freeze({
   triggerPriceMaxExclusive: TRIGGER_PRICE_MAX,
   firstEntryShares: FIRST_ENTRY_SHARES,
   recoveryBaseShares: RECOVERY_BASE_SHARES,
+  normalSizingLadder: NORMAL_ENTRY_SIZES,
+  recoverySizingLadder: RECOVERY_ENTRY_SIZES,
   recoveryProfitTargetUsd: RECOVERY_PROFIT_TARGET_USD,
   maxEntriesPerWindow: MAX_ENTRIES_PER_WINDOW,
   stopLossEntries: STOP_LOSS_ENTRIES,
   stopLossBid: STOP_LOSS_BID,
-  entryRule: 'For each BTC five-minute window, wait 30 seconds after open. Then buy the next required side when its fresh best ask is at least $0.65 and below $0.68. Normal sizing starts at 5 shares; after a completed window with at least two entries resolves at a combined net loss, recovery sizing starts at 50 shares. Later entries must be on the opposite side and double the selected base. Recovery sizing remains active until cumulative net P&L since the loss reaches that loss plus $20; normal 5-share sizing resumes on the following window. Stop after five total entries.',
-  sizing: 'Five total tranches per window: normally 5, 10, 20, 40, then 80 shares; recovery mode uses 50, 100, 200, 400, then 800 shares. Each tranche must fill fully from visible asks priced at or above $0.65 and below $0.68; no partial tranche is recorded. Fees reduce paper cash and are included in net P&L.',
-  recoveryRule: 'A completed window with at least two filled entries and negative combined realized P&L after fees activates a 50-share base for subsequent windows. Keep that base (and the existing doubling progression) until cumulative realized net P&L since activation reaches the triggering window loss plus $20; return to the normal 5-share base on the next window. Recovery state is persisted in the existing paper ledger.',
-  execution: 'Paper-only taker simulation against fresh visible asks inside the trigger band, with the market fee schedule. Stop-loss exits for the first two tranches sweep available visible bids and include exit fees. There is no wallet signing or live order submission.',
+  sideMapping: 'An UP-side band signal buys DOWN; a DOWN-side band signal buys UP.',
+  priceBandAppliesTo: 'The signal-side ask only; the opposite-side buy uses its current ask without the $0.65–<$0.68 band.',
+  entryRule: 'For each BTC five-minute window, wait 30 seconds after open. When a fresh signal-side ask is at least $0.65 and below $0.68, buy the opposite side at its current fresh ask; the numeric band applies only to the signal side, not the purchased side. The first eligible signal side may be either side. Later entries signal from the side just bought and purchase the opposite side, so purchased sides alternate. Normal sizing uses 80, 40, 20, 10, then 5 shares; after a completed window with at least two entries resolves at a combined net loss, recovery sizing uses 800, 400, 200, 100, then 50 shares. Recovery sizing remains active until cumulative net P&L since the loss reaches that loss plus $20; normal sizing resumes on the following window. Stop after five total entries.',
+  sizing: 'Five total full-size tranches per window: normally 80, 40, 20, 10, then 5 shares; recovery mode uses 800, 400, 200, 100, then 50 shares. The $0.65–<$0.68 band applies to the signal-side ask only. The opposite-side buy sweeps current visible asks without that band, limited by available cash and depth. Fees reduce paper cash and are included in net P&L.',
+  recoveryRule: 'A completed window with at least two filled entries and negative combined realized P&L after fees activates the descending 800, 400, 200, 100, 50-share recovery ladder for subsequent windows. Keep recovery sizing active until cumulative realized net P&L since activation reaches the triggering window loss plus $20; normal 80, 40, 20, 10, 5-share sizing resumes on the following window. Recovery state is persisted in the existing paper ledger.',
+  execution: 'Paper-only taker simulation against fresh visible asks on the opposite buy side, without applying the signal-side price band to that buy. Fills use the market fee schedule and require the full share amount from available depth and cash. Stop-loss exits for the first two tranches sweep available visible bids and include exit fees. There is no wallet signing or live order submission.',
   exitRule: 'Only entries 1 and 2 have a stop-loss: when the best bid reaches $0.36 or lower, simulate a market sell against available visible bids and retry any remaining shares while the stop condition remains true. Entries 3, 4, and 5 have no stop-loss and no take-profit; hold them for official settlement. No three-minute entry cutoff.',
   warning: 'Paper simulation only; fills depend on visible book depth and fees, and settlement can produce losses. Martingale sizing increases exposure quickly; this strategy is not a profitability guarantee.',
 });
+
+function oppositeSide(side) {
+  return side === 'UP' ? 'DOWN' : side === 'DOWN' ? 'UP' : null;
+}
+
+function sharesForEntry(recoveryMode, entryIndex) {
+  const ladder = recoveryMode ? RECOVERY_ENTRY_SIZES : NORMAL_ENTRY_SIZES;
+  return ladder[entryIndex] ?? null;
+}
+
+function sharesForScheduleEntry(schedule, entryIndex) {
+  if (schedule?.sizingVersion === STRATEGY.version) {
+    return sharesForEntry(Boolean(schedule.recoveryModeAtOpen), entryIndex);
+  }
+  const legacyBase = Number(schedule?.baseShares);
+  return legacyBase > 0 ? legacyBase * (2 ** entryIndex) : sharesForEntry(false, entryIndex);
+}
 
 function feeSchedule(market) {
   if (market?.feesEnabled === false) return { rate: 0, exponent: 1 };
@@ -60,16 +86,9 @@ function unitFee(price, fees) {
   return fees.rate * Math.pow(price * (1 - price), fees.exponent);
 }
 
-function buildEdgeBuyPlan(
-  book, market, cash, budgetUsd, probability,
-  minEdge = 0, minEntryPrice = TRIGGER_PRICE_MIN,
-  requestedShares = FIRST_ENTRY_SHARES,
-) {
+function buildOppositeSideBuyPlan(book, market, cash, requestedShares) {
   const fees = feeSchedule(market);
-  if (!book || !fees || !(cash > 0) || !(budgetUsd > 0)
-    || !Number.isFinite(probability) || probability < 0 || probability > 1
-    || !(requestedShares > 0)) return null;
-  const spendingLimit = Math.min(cash, budgetUsd);
+  if (!book || !fees || !(cash > 0) || !(requestedShares > 0)) return null;
   let shares = 0;
   let remainingShares = requestedShares;
   let cost = 0;
@@ -80,11 +99,9 @@ function buildEdgeBuyPlan(
     const price = Number(level.price);
     const depth = Number(level.size);
     if (!(price > 0 && price < 1) || !(depth > 0)) continue;
-    if (price < minEntryPrice) continue;
     const perShareFee = unitFee(price, fees);
-    if (probability - price - perShareFee + EPS < minEdge) break;
     const roundingBuffer = fees.rate > 0 ? 0.00001 : 0;
-    const affordable = Math.max(0, spendingLimit - cost - totalFees - roundingBuffer)
+    const affordable = Math.max(0, cash - cost - totalFees - roundingBuffer)
       / (price + perShareFee);
     const quantity = Math.floor(Math.min(remainingShares, affordable, depth) * 1_000_000) / 1_000_000;
     if (quantity <= EPS) continue;
@@ -96,7 +113,7 @@ function buildEdgeBuyPlan(
     totalFees += fee;
     if (remainingShares <= EPS) break;
   }
-  if (shares <= EPS || remainingShares > EPS || cost + totalFees > spendingLimit + EPS) return null;
+  if (shares <= EPS || remainingShares > EPS || cost + totalFees > cash + EPS) return null;
   return {
     shares,
     requestedShares,
@@ -107,22 +124,8 @@ function buildEdgeBuyPlan(
     fills,
     feeRate: fees.rate,
     feeExponent: fees.exponent,
-    probability,
-    minimumNetEdge: minEdge,
     averageNetCostPerShare: (cost + totalFees) / shares,
   };
-}
-
-function buildBandBuyPlan(book, market, cash, requestedShares) {
-  const bandBook = {
-    asks: (book?.asks || []).filter(level => {
-      const price = Number(level.price);
-      return Number.isFinite(price) && price >= TRIGGER_PRICE_MIN && price < TRIGGER_PRICE_MAX;
-    }),
-  };
-  return buildEdgeBuyPlan(
-    bandBook, market, cash, cash, 1, -1, TRIGGER_PRICE_MIN, requestedShares,
-  );
 }
 
 function minimumNetProceedsPerShare(position) {
@@ -261,6 +264,8 @@ class FairValueEdgeBot extends ClobDipStrategyBot {
       normalBaseShares: FIRST_ENTRY_SHARES,
       recoveryBaseShares: RECOVERY_BASE_SHARES,
       activeBaseShares: state.active ? RECOVERY_BASE_SHARES : FIRST_ENTRY_SHARES,
+      normalSizingLadder: [...NORMAL_ENTRY_SIZES],
+      recoverySizingLadder: [...RECOVERY_ENTRY_SIZES],
       targetNetPnlUsd: Number(state.targetNetPnlUsd) || 0,
       lossToRecoverUsd: Number(state.lossToRecoverUsd) || 0,
       recoveredSinceStartUsd: Number(recovered.toFixed(5)),
@@ -313,7 +318,7 @@ class FairValueEdgeBot extends ClobDipStrategyBot {
         state.active = false;
         state.completedAt = now;
         state.recoveredNetPnlUsd = Number((realizedThroughWindow - Number(state.realizedBaselineUsd)).toFixed(5));
-        this.log(`Recovery sizing complete: net recovery reached $${state.recoveredNetPnlUsd.toFixed(2)} against a $${Number(state.targetNetPnlUsd).toFixed(2)} target; normal 5-share base resumes next window.`);
+        this.log(`Recovery sizing complete: net recovery reached $${state.recoveredNetPnlUsd.toFixed(2)} against a $${Number(state.targetNetPnlUsd).toFixed(2)} target; normal 80/40/20/10/5 sizing resumes next window.`);
       }
 
       if (!state.active && entriesTaken >= 2 && windowNetPnl < -EPS) {
@@ -326,7 +331,7 @@ class FairValueEdgeBot extends ClobDipStrategyBot {
         state.startedAt = now;
         state.completedAt = null;
         state.recoveredNetPnlUsd = null;
-        this.log(`Double-trigger window resolved at -$${state.lossToRecoverUsd.toFixed(2)} net; next windows use a 50-share base until cumulative net recovery reaches $${state.targetNetPnlUsd.toFixed(2)}.`);
+        this.log(`Double-trigger window resolved at -$${state.lossToRecoverUsd.toFixed(2)} net; next windows use 800/400/200/100/50-share recovery sizing until cumulative net recovery reaches $${state.targetNetPnlUsd.toFixed(2)}.`);
       }
     }
 
@@ -382,7 +387,7 @@ class FairValueEdgeBot extends ClobDipStrategyBot {
       permanentlyCleared: true,
       clearedClosed: savedLedger?.accounts?.['5m']?.history?.length || 0,
       clearedOpen: savedLedger?.accounts?.['5m']?.positions?.length || 0,
-      reason: 'User-requested permanent paper-ledger and position reset for the alternating band martingale strategy.',
+      reason: 'User-requested permanent paper-ledger and position reset for the BTC band martingale strategy.',
     };
     this.historyResetRequestId = requestId;
     this.dirty = true;
@@ -413,6 +418,7 @@ class FairValueEdgeBot extends ClobDipStrategyBot {
         lastEntrySide: null,
         martingaleEntries: [],
         baseShares: this.recoveryState.active ? RECOVERY_BASE_SHARES : FIRST_ENTRY_SHARES,
+        sizingVersion: STRATEGY.version,
         recoveryModeAtOpen: Boolean(this.recoveryState.active),
         recoveryOutcomeProcessed: false,
         windowEquity: settledEquity(this.accounts['5m']),
@@ -435,44 +441,61 @@ class FairValueEdgeBot extends ClobDipStrategyBot {
       ? Number(schedule.baseShares)
       : this.recoveryState.active ? RECOVERY_BASE_SHARES : FIRST_ENTRY_SHARES;
     schedule.recoveryModeAtOpen = Boolean(schedule.recoveryModeAtOpen)
-      || schedule.baseShares === RECOVERY_BASE_SHARES;
+      || schedule.baseShares === RECOVERY_BASE_SHARES
+      || schedule.baseShares === LEGACY_RECOVERY_BASE_SHARES;
+    schedule.sizingVersion = Number(schedule.sizingVersion) || 0;
     schedule.recoveryOutcomeProcessed = Boolean(schedule.recoveryOutcomeProcessed);
     schedule.windowSpentUsd = Math.max(0, Number(schedule.windowSpentUsd) || 0);
     schedule.exitPolicy = STRATEGY.exitRule;
     return schedule;
   }
 
-  attemptEntry(record, market, schedule, side, now) {
+  attemptEntry(record, market, schedule, triggerSide, now) {
     const account = this.accounts['5m'];
+    const side = oppositeSide(triggerSide);
     const state = schedule.triggerStates[side];
     const entryIndex = schedule.entriesTaken;
     if (entryIndex === 0) {
       schedule.baseShares = this.recoveryState.active ? RECOVERY_BASE_SHARES : FIRST_ENTRY_SHARES;
       schedule.recoveryModeAtOpen = Boolean(this.recoveryState.active);
+      schedule.sizingVersion = STRATEGY.version;
     }
-    const requestedShares = schedule.baseShares * (2 ** entryIndex);
+    const requestedShares = sharesForScheduleEntry(schedule, entryIndex);
     const triggerId = `${market.start}-${side}-martingale-${entryIndex + 1}`;
+    if (!side || !this.freshQuote(record, market, triggerSide, now)) {
+      this.recordTriggerAttempt(schedule, {
+        triggerId, status: 'STALE_SIGNAL_QUOTE', at: now, side, signalSide: triggerSide,
+        entryIndex: entryIndex + 1, requestedShares,
+        reason: `Waiting for a fresh CLOB quote on the ${triggerSide} signal side.`,
+      });
+      return false;
+    }
+    const triggerQuote = record.quotes[triggerSide];
+    const triggerAsk = Number(triggerQuote.bestAsk);
+    if (!(triggerAsk >= TRIGGER_PRICE_MIN && triggerAsk < TRIGGER_PRICE_MAX)) {
+      this.recordTriggerAttempt(schedule, {
+        triggerId,
+        status: triggerAsk < TRIGGER_PRICE_MIN ? 'SIGNAL_ASK_BELOW_TRIGGER_BAND' : 'SIGNAL_ASK_ABOVE_TRIGGER_BAND',
+        at: now, side, signalSide: triggerSide, signalAsk: triggerAsk,
+        entryIndex: entryIndex + 1, requestedShares,
+        triggerPriceMin: TRIGGER_PRICE_MIN, triggerPriceMaxExclusive: TRIGGER_PRICE_MAX,
+      });
+      return false;
+    }
     if (!this.freshQuote(record, market, side, now)) {
       this.recordTriggerAttempt(schedule, {
-        triggerId, status: 'STALE_QUOTE', at: now, side, entryIndex: entryIndex + 1,
-        requestedShares, reason: 'Waiting for a fresh CLOB quote on the required side.',
+        triggerId, status: 'STALE_BUY_QUOTE', at: now, side, signalSide: triggerSide,
+        signalAsk: triggerAsk, entryIndex: entryIndex + 1, requestedShares,
+        reason: `Waiting for a fresh CLOB quote on the opposite ${side} buy side.`,
       });
       return false;
     }
     const quoteNow = record.quotes[side];
     const ask = Number(quoteNow.bestAsk);
-    if (!(ask >= TRIGGER_PRICE_MIN && ask < TRIGGER_PRICE_MAX)) {
-      this.recordTriggerAttempt(schedule, {
-        triggerId,
-        status: ask < TRIGGER_PRICE_MIN ? 'ASK_BELOW_TRIGGER_BAND' : 'ASK_ABOVE_TRIGGER_BAND',
-        at: now, side, ask, entryIndex: entryIndex + 1, requestedShares,
-        triggerPriceMin: TRIGGER_PRICE_MIN, triggerPriceMaxExclusive: TRIGGER_PRICE_MAX,
-      });
-      return false;
-    }
     if (!feeSchedule(market)) {
       this.recordTriggerAttempt(schedule, {
-        triggerId, status: 'WAITING_FOR_FEES', at: now, side, ask,
+        triggerId, status: 'WAITING_FOR_FEES', at: now, side, signalSide: triggerSide,
+        signalAsk: triggerAsk, ask,
         entryIndex: entryIndex + 1, requestedShares,
         reason: 'The current Polymarket fee schedule is unavailable.',
       });
@@ -480,20 +503,22 @@ class FairValueEdgeBot extends ClobDipStrategyBot {
     }
     if (!(account.cash > 0)) {
       this.recordTriggerAttempt(schedule, {
-        triggerId, status: 'INSUFFICIENT_CASH', at: now, side, ask,
+        triggerId, status: 'INSUFFICIENT_CASH', at: now, side, signalSide: triggerSide,
+        signalAsk: triggerAsk, ask,
         entryIndex: entryIndex + 1, requestedShares,
       });
       return false;
     }
 
-    const plan = buildBandBuyPlan(
+    const plan = buildOppositeSideBuyPlan(
       this.entryBook(record, market, side), market, account.cash, requestedShares,
     );
     if (!plan) {
       this.recordTriggerAttempt(schedule, {
-        triggerId, status: 'FULL_SIZE_NOT_FILLED', at: now, side, ask,
+        triggerId, status: 'FULL_SIZE_NOT_FILLED', at: now, side, signalSide: triggerSide,
+        signalAsk: triggerAsk, ask,
         entryIndex: entryIndex + 1, requestedShares,
-        reason: `Could not fill all ${requestedShares} shares using available asks inside the $${TRIGGER_PRICE_MIN.toFixed(2)}–<$${TRIGGER_PRICE_MAX.toFixed(2)} band.`,
+        reason: `Could not fill all ${requestedShares} opposite-side shares from the current visible asks within available paper cash.`,
       });
       return false;
     }
@@ -507,9 +532,11 @@ class FairValueEdgeBot extends ClobDipStrategyBot {
       title: market.title,
       tokenId: market.tokens[side],
       side,
+      signalSide: triggerSide,
       entryIndex: entryIndex + 1,
       martingaleIndex: entryIndex,
       baseShares: schedule.baseShares,
+      sizingVersion: STRATEGY.version,
       recoveryMode: Boolean(schedule.recoveryModeAtOpen),
       windowStart: Number(market.start),
       windowEnd: Number(market.end),
@@ -535,10 +562,11 @@ class FairValueEdgeBot extends ClobDipStrategyBot {
       mark: null,
       triggerId,
       signalAt: now,
-      signalPrice: ask,
-      entryModel: 'Alternating fixed-price-band martingale',
+      signalPrice: triggerAsk,
+      buyAsk: ask,
+      entryModel: 'Reversed fixed-price-band martingale',
       riskBudget: plan.totalCost,
-      entryReason: `Entry ${entryIndex + 1}: bought ${plan.shares} ${side} shares in the $${TRIGGER_PRICE_MIN.toFixed(2)}–<$${TRIGGER_PRICE_MAX.toFixed(2)} ask band${schedule.recoveryModeAtOpen ? ' using the 50-share recovery base' : ''}.`,
+      entryReason: `Entry ${entryIndex + 1}: ${triggerSide} signal ask $${triggerAsk.toFixed(3)} entered the $${TRIGGER_PRICE_MIN.toFixed(2)}–<$${TRIGGER_PRICE_MAX.toFixed(2)} band; bought ${plan.shares} ${side} shares at the opposite side's current ask${schedule.recoveryModeAtOpen ? ' using the descending recovery ladder' : ' using the descending normal ladder'}.`,
       peakBid: null,
       stopLossBid: entryIndex < STOP_LOSS_ENTRIES ? STOP_LOSS_BID : null,
       stopLossActive: false,
@@ -562,10 +590,11 @@ class FairValueEdgeBot extends ClobDipStrategyBot {
     schedule.entriesTaken += 1;
     schedule.lastEntrySide = side;
     schedule.martingaleEntries.unshift({
-      entryIndex: entryIndex + 1, side, shares: plan.shares,
-      ask, averageEntryPrice: plan.entryPrice, totalCost: plan.totalCost,
+      entryIndex: entryIndex + 1, side, signalSide: triggerSide, shares: plan.shares,
+      ask, signalAsk: triggerAsk, averageEntryPrice: plan.entryPrice, totalCost: plan.totalCost,
       at: now, positionId: position.id,
       baseShares: schedule.baseShares,
+      sizingVersion: STRATEGY.version,
       recoveryMode: Boolean(schedule.recoveryModeAtOpen),
       stopLossBid: position.stopLossBid,
     });
@@ -574,18 +603,20 @@ class FairValueEdgeBot extends ClobDipStrategyBot {
     this.dirty = true;
 
     this.recordTriggerAttempt(schedule, {
-      triggerId, status: 'TRADED', at: now, side, ask, entryIndex: entryIndex + 1,
+      triggerId, status: 'TRADED', at: now, side, signalSide: triggerSide,
+      signalAsk: triggerAsk, ask, entryIndex: entryIndex + 1,
       shares: plan.shares, averageEntryPrice: plan.entryPrice,
       fees: plan.fees, totalCost: plan.totalCost,
       positionId: position.id,
     });
     this.recordDecision(record, 'TRADED', position.entryReason, {
-      side, ask, entryIndex: entryIndex + 1, shares: plan.shares,
+      side, signalSide: triggerSide, signalAsk: triggerAsk, ask,
+      entryIndex: entryIndex + 1, shares: plan.shares,
       averageEntryPrice: plan.entryPrice, fees: plan.fees, totalCost: plan.totalCost,
       stopLossBid: position.stopLossBid, positionId: position.id,
       triggerId, evaluationAt: now,
     });
-    this.log(`Entry ${entryIndex + 1}/5: bought ${plan.shares} ${side} paper shares at $${plan.entryPrice.toFixed(3)} average; total $${plan.totalCost.toFixed(2)} including fees${position.stopLossBid == null ? '; no stop-loss or take-profit' : `; stop-loss at $${position.stopLossBid.toFixed(2)}`}.`);
+    this.log(`Entry ${entryIndex + 1}/5: ${triggerSide} signal at $${triggerAsk.toFixed(3)} triggered a ${side} buy of ${plan.shares} paper shares at $${plan.entryPrice.toFixed(3)} average; total $${plan.totalCost.toFixed(2)} including fees${position.stopLossBid == null ? '; no stop-loss or take-profit' : `; stop-loss at $${position.stopLossBid.toFixed(2)}`}.`);
     return true;
   }
 
@@ -709,11 +740,6 @@ class FairValueEdgeBot extends ClobDipStrategyBot {
       if (record) this.recordDecision(record, 'WAIT', 'Waiting for the active BTC five-minute market.');
       return;
     }
-    if (Number(market.start) < this.strategyActivatedAt) {
-      this.recordDecision(record, 'WAIT', 'This window opened before the new strategy; entries start next window.');
-      return;
-    }
-
     this.updateRecoveryState(now);
     const pendingPriorResolution = (this.accounts['5m'].positions || [])
       .some(position => position.strategyId === STRATEGY.id && Number(position.windowEnd) <= now);
@@ -728,8 +754,13 @@ class FairValueEdgeBot extends ClobDipStrategyBot {
     if (schedule.entriesTaken === 0) {
       schedule.baseShares = this.recoveryState.active ? RECOVERY_BASE_SHARES : FIRST_ENTRY_SHARES;
       schedule.recoveryModeAtOpen = Boolean(this.recoveryState.active);
+      schedule.sizingVersion = STRATEGY.version;
     }
     this.managePositions(record, market, schedule, null, now);
+    if (Number(market.start) < this.strategyActivatedAt) {
+      this.recordDecision(record, 'WAIT', 'This window opened before the new strategy; existing positions remain managed, and new entries start next window.');
+      return;
+    }
     const secondsElapsed = Math.max(0, (now - Number(market.start)) / 1000);
     if (secondsElapsed < ENTRY_DELAY_SECONDS) {
       const remainingSeconds = Math.max(0, ENTRY_DELAY_SECONDS - secondsElapsed);
@@ -750,28 +781,32 @@ class FairValueEdgeBot extends ClobDipStrategyBot {
       return;
     }
 
-    let eligibleSides = schedule.entriesTaken === 0
+    const requiredSide = schedule.entriesTaken === 0
+      ? 'EITHER'
+      : oppositeSide(schedule.lastEntrySide);
+    const eligibleSignalSides = schedule.entriesTaken === 0
       ? SIDES
-      : [schedule.lastEntrySide === 'UP' ? 'DOWN' : 'UP'];
-    const eligible = eligibleSides.filter(side => this.freshQuote(record, market, side, now)
-      && Number(record.quotes[side].bestAsk) >= TRIGGER_PRICE_MIN
-      && Number(record.quotes[side].bestAsk) < TRIGGER_PRICE_MAX);
+      : [oppositeSide(requiredSide)];
+    const eligible = eligibleSignalSides.filter(signalSide => this.freshQuote(record, market, signalSide, now)
+      && Number(record.quotes[signalSide].bestAsk) >= TRIGGER_PRICE_MIN
+      && Number(record.quotes[signalSide].bestAsk) < TRIGGER_PRICE_MAX);
     if (eligible.length > 1) {
       eligible.sort((left, right) => Number(record.quotes[left].exchangeAt) - Number(record.quotes[right].exchangeAt)
         || SIDES.indexOf(left) - SIDES.indexOf(right));
     }
     if (!eligible.length) {
-      const requiredSide = eligibleSides.length === 1 ? eligibleSides[0] : null;
-      const quotes = Object.fromEntries(eligibleSides.map(side => [side, {
-        fresh: this.freshQuote(record, market, side, now),
-        ask: Number(record.quotes[side]?.bestAsk),
+      const requiredSignalSide = eligibleSignalSides.length === 1 ? eligibleSignalSides[0] : null;
+      const quotes = Object.fromEntries(eligibleSignalSides.map(signalSide => [signalSide, {
+        fresh: this.freshQuote(record, market, signalSide, now),
+        ask: Number(record.quotes[signalSide]?.bestAsk),
       }]));
       const reason = schedule.entriesTaken === 0
-        ? `Waiting for either side to enter the $${TRIGGER_PRICE_MIN.toFixed(2)}–<$${TRIGGER_PRICE_MAX.toFixed(2)} ask band.`
-        : `Entry ${schedule.entriesTaken + 1} waits for ${requiredSide} to enter the $${TRIGGER_PRICE_MIN.toFixed(2)}–<$${TRIGGER_PRICE_MAX.toFixed(2)} ask band.`;
+        ? `Waiting for either signal-side ask to enter the $${TRIGGER_PRICE_MIN.toFixed(2)}–<$${TRIGGER_PRICE_MAX.toFixed(2)} band; a qualifying signal buys the opposite side.`
+        : `Entry ${schedule.entriesTaken + 1} waits for a ${requiredSignalSide} signal in the $${TRIGGER_PRICE_MIN.toFixed(2)}–<$${TRIGGER_PRICE_MAX.toFixed(2)} band to buy ${requiredSide}.`;
       this.recordDecision(record, 'WAIT_FOR_PRICE_BAND', reason, {
-        entriesTaken: schedule.entriesTaken, nextEntryShares: schedule.baseShares * (2 ** schedule.entriesTaken),
-        requiredSide, quotes, entryDelaySeconds: ENTRY_DELAY_SECONDS,
+        entriesTaken: schedule.entriesTaken,
+        nextEntryShares: sharesForScheduleEntry(schedule, schedule.entriesTaken),
+        requiredSide, requiredSignalSide, quotes, entryDelaySeconds: ENTRY_DELAY_SECONDS,
         baseShares: schedule.baseShares, recoveryMode: Boolean(schedule.recoveryModeAtOpen),
         triggerPriceMin: TRIGGER_PRICE_MIN, triggerPriceMaxExclusive: TRIGGER_PRICE_MAX,
         evaluationAt: now,
@@ -779,6 +814,33 @@ class FairValueEdgeBot extends ClobDipStrategyBot {
       return;
     }
     this.attemptEntry(record, market, schedule, eligible[0], now);
+  }
+
+  migrateLedger(saved) {
+    if (saved?.strategyId !== PREVIOUS_STRATEGY_ID
+      || saved?.historyResetRequestId !== RESET_REQUEST_ID
+      || !Array.isArray(saved.accounts?.['5m']?.positions)
+      || !Array.isArray(saved.accounts?.['5m']?.history)) {
+      throw new Error('The existing paper ledger is not eligible for the side-and-sizing migration.');
+    }
+    const migrated = structuredClone(saved);
+    migrated.strategyId = STRATEGY.id;
+    migrated.strategyVersion = STRATEGY.version;
+    migrated.accounts['5m'].positions = migrated.accounts['5m'].positions.map(position => ({
+      ...position,
+      // Keep the already-bought token and its existing stop/settlement rules.
+      // New side mapping applies only to entries made after activation.
+      strategyId: STRATEGY.id,
+    }));
+    migrated.strategyMigration = {
+      at: this.now(),
+      fromStrategyId: PREVIOUS_STRATEGY_ID,
+      toStrategyId: STRATEGY.id,
+      preservedClosed: migrated.accounts['5m'].history.length,
+      preservedOpen: migrated.accounts['5m'].positions.length,
+      note: 'Preserved all ledger balances, history, recovery progress, and open positions; applied reversed side mapping and descending ladders to future entries.',
+    };
+    return migrated;
   }
 
   restoreLedger(saved) {
@@ -832,7 +894,9 @@ class FairValueEdgeBot extends ClobDipStrategyBot {
           ? Number(prior.baseShares)
           : this.recoveryState.active ? RECOVERY_BASE_SHARES : FIRST_ENTRY_SHARES,
         recoveryModeAtOpen: Boolean(prior.recoveryModeAtOpen)
-          || Number(prior.baseShares) === RECOVERY_BASE_SHARES,
+          || Number(prior.baseShares) === RECOVERY_BASE_SHARES
+          || Number(prior.baseShares) === LEGACY_RECOVERY_BASE_SHARES,
+        sizingVersion: Number(prior.sizingVersion) || 0,
         recoveryOutcomeProcessed: Boolean(prior.recoveryOutcomeProcessed),
         windowEquity: Number.isFinite(Number(prior.windowEquity))
           ? Number(prior.windowEquity) : settledEquity(account),
@@ -891,10 +955,12 @@ class FairValueEdgeBot extends ClobDipStrategyBot {
     return {
       ...state,
       strategy: STRATEGY,
+      historyResetRequestId: RESET_REQUEST_ID,
+      strategyMigration: this.strategyMigration || null,
       recovery: this.recoverySnapshot(),
       model: {
         status: market ? 'PRICE_BAND' : 'WAITING_FOR_MARKET',
-        type: 'Alternating five-entry price-band martingale',
+        type: 'Reversed five-entry price-band martingale',
         source: 'Polymarket CLOB books only',
         reason: currentWindow.decision?.reason || 'Waiting for the first qualifying price-band entry.',
       },
@@ -923,10 +989,16 @@ class FairValueEdgeBot extends ClobDipStrategyBot {
         recoveryMode: Boolean(schedule?.recoveryModeAtOpen ?? this.recoveryState.active),
         recoveryRemainingUsd: this.recoverySnapshot().remainingUsd,
         nextEntryShares: schedule && schedule.entriesTaken < MAX_ENTRIES_PER_WINDOW
-          ? schedule.baseShares * (2 ** schedule.entriesTaken) : null,
+          ? sharesForScheduleEntry(schedule, schedule.entriesTaken)
+          : this.recoveryState.active ? RECOVERY_ENTRY_SIZES[0] : NORMAL_ENTRY_SIZES[0],
         requiredSide: !schedule || schedule.entriesTaken === 0
           ? 'EITHER'
-          : schedule.lastEntrySide === 'UP' ? 'DOWN' : 'UP',
+          : oppositeSide(schedule.lastEntrySide),
+        requiredSignalSide: !schedule || schedule.entriesTaken === 0
+          ? 'EITHER'
+          : schedule.lastEntrySide,
+        sideMapping: STRATEGY.sideMapping,
+        priceBandAppliesTo: STRATEGY.priceBandAppliesTo,
         martingaleEntries: schedule?.martingaleEntries || [],
         windowSpentUsd: schedule?.windowSpentUsd ?? 0,
         exitPolicy: STRATEGY.exitRule,
@@ -986,8 +1058,6 @@ FairValueEdgeBot.STARTING_CAPITAL = STARTING_CAPITAL;
 FairValueEdgeBot.RESET_REQUEST_ID = RESET_REQUEST_ID;
 FairValueEdgeBot.PREVIOUS_STRATEGY_ID = PREVIOUS_STRATEGY_ID;
 FairValueEdgeBot.PREVIOUS_STRATEGY_IDS = PREVIOUS_STRATEGY_IDS;
-FairValueEdgeBot.buildEdgeBuyPlan = buildEdgeBuyPlan;
-FairValueEdgeBot.buildBandBuyPlan = buildBandBuyPlan;
 FairValueEdgeBot.buildSellPlan = buildSellPlan;
 FairValueEdgeBot.minimumNetProceedsPerShare = minimumNetProceedsPerShare;
 FairValueEdgeBot.minimumProfitableBid = minimumProfitableBid;
