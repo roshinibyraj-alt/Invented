@@ -8,6 +8,8 @@ const RESET_REQUEST_ID = 'invented-btc5m-window-band-martingale-reversed-reset-2
 const ENTRY_DELAY_SECONDS = 30;
 const TRIGGER_PRICE_MIN = 0.65;
 const TRIGGER_PRICE_MAX = 0.68;
+const TAKE_PROFIT_BID = 0.99;
+const TAKE_PROFIT_CREDIT_PER_SHARE = 1;
 const NORMAL_ENTRY_SIZES = Object.freeze([80, 40, 20, 10, 5]);
 const RECOVERY_ENTRY_SIZES = Object.freeze([800, 400, 200, 100, 50]);
 const FIRST_ENTRY_SHARES = NORMAL_ENTRY_SIZES[0];
@@ -32,7 +34,7 @@ const STRATEGY = Object.freeze({
   name: 'BTC 5m · reversed band martingale',
   mode: 'PAPER',
   liveTradingEnabled: false,
-  version: 3,
+  version: 4,
   timeframes: Object.freeze(['5m']),
   windowDurationMs: 5 * 60_000,
   startingCapital: STARTING_CAPITAL,
@@ -47,13 +49,18 @@ const STRATEGY = Object.freeze({
   maxEntriesPerWindow: MAX_ENTRIES_PER_WINDOW,
   stopLossEntries: 0,
   stopLossBid: null,
+  takeProfitPrice: TAKE_PROFIT_BID,
+  takeProfitCreditPerShare: TAKE_PROFIT_CREDIT_PER_SHARE,
+  expiryFallbackPayoutPerShare: 0,
+  reconcileAtOfficialSettlement: true,
+  continueWhileSettlementPending: true,
   sideMapping: 'An UP-side band signal buys DOWN; a DOWN-side band signal buys UP.',
   priceBandAppliesTo: 'The signal-side ask only; the opposite-side buy uses its current ask without the $0.65–<$0.68 band.',
-  entryRule: 'For each BTC five-minute window, wait 30 seconds after open. When a fresh signal-side ask is at least $0.65 and below $0.68, buy the opposite side at its current fresh ask; the numeric band applies only to the signal side, not the purchased side. The first eligible signal side may be either side. Later entries signal from the side just bought and purchase the opposite side, so purchased sides alternate. Normal sizing uses 80, 40, 20, 10, then 5 shares; after a completed window with at least two entries resolves at a combined net loss, recovery sizing uses 800, 400, 200, 100, then 50 shares. Recovery sizing remains active until cumulative net P&L since the loss reaches that loss plus $20; normal sizing resumes on the following window. Stop after five total entries. There is no stop-loss.',
+  entryRule: 'For each BTC five-minute window, wait 30 seconds after open. When a fresh signal-side ask is at least $0.65 and below $0.68, buy the opposite side at its current fresh ask; the numeric band applies only to the signal side, not the purchased side. The first eligible signal side may be either side. Later entries signal from the side just bought and purchase the opposite side, so purchased sides alternate. Normal sizing uses 80, 40, 20, 10, then 5 shares; after a completed window with at least two entries has negative combined net P&L, including provisional $0 expiry outcomes, recovery sizing uses 800, 400, 200, 100, then 50 shares. Recovery sizing remains active until cumulative net P&L since the loss reaches that loss plus $20; normal sizing resumes on the following window. Stop after five total entries. There is no stop-loss.',
   sizing: 'Five total full-size tranches per window: normally 80, 40, 20, 10, then 5 shares; recovery mode uses 800, 400, 200, 100, then 50 shares. The $0.65–<$0.68 band applies to the signal-side ask only. The opposite-side buy sweeps current visible asks without that band, limited by available cash and depth. Fees reduce paper cash and are included in net P&L.',
-  recoveryRule: 'A completed window with at least two filled entries and negative combined realized P&L after fees activates the descending 800, 400, 200, 100, 50-share recovery ladder for subsequent windows. Keep recovery sizing active until cumulative realized net P&L since activation reaches the triggering window loss plus $20; normal 80, 40, 20, 10, 5-share sizing resumes on the following window. Recovery state is persisted in the existing paper ledger.',
-  execution: 'Paper-only taker simulation against fresh visible asks on the opposite buy side, without applying the signal-side price band to that buy. Fills use the market fee schedule and require the full share amount from available depth and cash. No stop-loss or take-profit exits; positions are held for official market resolution. There is no wallet signing or live order submission.',
-  exitRule: 'No stop-loss and no take-profit. Hold every filled position through official market resolution. No three-minute entry cutoff.',
+  recoveryRule: 'A completed window with at least two filled entries and negative combined net P&L activates the descending 800, 400, 200, 100, 50-share recovery ladder. If official settlement is still pending at window end, use the provisional $0 payout loss for sizing immediately; reconcile the recovery state when the official result arrives. Keep recovery sizing until cumulative net P&L reaches the triggering loss plus $20; normal sizing resumes on the following window.',
+  execution: 'Paper-only taker simulation against fresh visible asks on the opposite buy side, without applying the signal-side price band to that buy. Full requested shares must fill from visible depth and cash. A fresh bid at or above $0.99 triggers a synthetic $1-per-share take-profit. Shares that miss take-profit receive a provisional $0 payout at window end, remain pending official resolution, and are reconciled when the market result arrives. New windows can proceed using the provisional loss. No wallet signing or live order submission.',
+  exitRule: 'Synthetic take-profit when a fresh bid reaches $0.99, credited as $1 per share. Otherwise count a provisional $0 payout at window end and send the position to official resolution; reconcile to the official payout when it arrives. Continue new windows using the provisional loss. No stop-loss.',
   warning: 'Paper simulation only; fills depend on visible book depth and fees, and settlement can produce losses. Martingale sizing increases exposure quickly; this strategy is not a profitability guarantee.',
 });
 
@@ -67,7 +74,7 @@ function sharesForEntry(recoveryMode, entryIndex) {
 }
 
 function sharesForScheduleEntry(schedule, entryIndex) {
-  if (schedule?.sizingVersion === STRATEGY.version) {
+  if (Number(schedule?.sizingVersion) >= 3) {
     return sharesForEntry(Boolean(schedule.recoveryModeAtOpen), entryIndex);
   }
   const legacyBase = Number(schedule?.baseShares);
@@ -197,7 +204,20 @@ function buildSellPlan(
 
 function settledEquity(account) {
   const realized = (account.history || []).reduce((sum, trade) => sum + (Number(trade.pnl) || 0), 0);
-  return Math.max(0, Number(account.initialCapital) + realized);
+  const provisional = (account.positions || [])
+    .filter(position => position.provisionalLossRecorded)
+    .reduce((sum, position) => sum + (Number(position.provisionalPnl) || 0), 0);
+  return Math.max(0, Number(account.initialCapital) + realized + provisional);
+}
+
+function ledgerPnlThrough(account, windowStart = Infinity) {
+  const realized = (account.history || [])
+    .filter(trade => Number(trade.windowStart) <= windowStart)
+    .reduce((sum, trade) => sum + (Number(trade.pnl) || 0), 0);
+  const provisional = (account.positions || [])
+    .filter(position => position.provisionalLossRecorded && Number(position.windowStart) <= windowStart)
+    .reduce((sum, position) => sum + (Number(position.provisionalPnl) || 0), 0);
+  return realized + provisional;
 }
 
 class FairValueEdgeBot extends ClobDipStrategyBot {
@@ -255,7 +275,7 @@ class FairValueEdgeBot extends ClobDipStrategyBot {
   recoverySnapshot() {
     const state = this.recoveryState || this.defaultRecoveryState();
     const account = this.accounts['5m'];
-    const realized = (account.history || []).reduce((sum, trade) => sum + (Number(trade.pnl) || 0), 0);
+    const realized = ledgerPnlThrough(account);
     const recovered = state.active && Number.isFinite(Number(state.realizedBaselineUsd))
       ? realized - Number(state.realizedBaselineUsd)
       : Number(state.recoveredNetPnlUsd) || 0;
@@ -284,9 +304,12 @@ class FairValueEdgeBot extends ClobDipStrategyBot {
     const account = this.accounts['5m'];
     const state = this.recoveryState;
     let changed = false;
+    const pendingProvisionalStarts = [];
     const schedules = Object.values(this.windowSchedules || {})
       .filter(schedule => schedule && Number.isFinite(Number(schedule.windowStart)))
       .sort((left, right) => Number(left.windowStart) - Number(right.windowStart));
+    const historyById = new Map((account.history || []).map(trade => [trade.id, trade]));
+    const positionsById = new Map((account.positions || []).map(position => [position.id, position]));
 
     for (const schedule of schedules) {
       const windowStart = Number(schedule.windowStart);
@@ -297,21 +320,113 @@ class FairValueEdgeBot extends ClobDipStrategyBot {
       const entriesTaken = Math.max(0, Number(schedule.entriesTaken) || 0);
       const entries = Array.isArray(schedule.martingaleEntries) ? schedule.martingaleEntries : [];
       const entryIds = [...new Set(entries.map(entry => entry?.positionId).filter(Boolean))];
-      const openIds = new Set((account.positions || []).map(position => position.id));
-      const historyById = new Map((account.history || []).map(trade => [trade.id, trade]));
-      if (entriesTaken > 0 && (entryIds.length < entriesTaken
-        || entryIds.some(id => openIds.has(id) || !historyById.has(id)))) continue;
+      if (entriesTaken > 0 && entryIds.length < entriesTaken) continue;
+      const allEntriesAccounted = entryIds.every(id => historyById.has(id)
+        || positionsById.get(id)?.provisionalLossRecorded);
+      if (!allEntriesAccounted) continue;
 
-      const closedTrades = entryIds.map(id => historyById.get(id)).filter(Boolean);
-      const windowNetPnl = closedTrades.reduce((sum, trade) => sum + (Number(trade.pnl) || 0), 0);
+      const provisionalEntries = entryIds
+        .map(id => positionsById.get(id))
+        .filter(position => position?.provisionalLossRecorded);
+      const hasProvisionalEntries = provisionalEntries.length > 0;
+      const earlierPending = pendingProvisionalStarts.some(start => start < windowStart);
+      const pnlForEntry = (id) => {
+        const settled = historyById.get(id);
+        if (settled) return Number(settled.pnl) || 0;
+        return Number(positionsById.get(id)?.provisionalPnl) || 0;
+      };
+      const windowNetPnl = entryIds.reduce((sum, id) => sum + pnlForEntry(id), 0);
+
+      if (hasProvisionalEntries) {
+        if (!schedule.provisionalOutcomeProcessed) {
+          schedule.provisionalOutcomeProcessed = true;
+          schedule.provisionalWindowNetPnl = Number(windowNetPnl.toFixed(5));
+          changed = true;
+        }
+        if (!earlierPending && !schedule.provisionalRecoveryApplied) {
+          schedule.provisionalRecoveryApplied = true;
+          schedule.provisionalRecoveryActivated = false;
+          const realizedThroughWindow = ledgerPnlThrough(account, windowStart);
+          if (state.active
+            && realizedThroughWindow - Number(state.realizedBaselineUsd) + EPS >= Number(state.targetNetPnlUsd)) {
+            state.active = false;
+            state.completedAt = now;
+            state.recoveredNetPnlUsd = Number((realizedThroughWindow - Number(state.realizedBaselineUsd)).toFixed(5));
+            this.log(`Recovery sizing complete using provisional expiry losses: net recovery reached $${state.recoveredNetPnlUsd.toFixed(2)} against a $${Number(state.targetNetPnlUsd).toFixed(2)} target.`);
+          }
+          if (!state.active && entriesTaken >= 2 && windowNetPnl < -EPS) {
+            state.active = true;
+            state.sourceWindowStart = windowStart;
+            state.sourceWindowNetPnl = Number(windowNetPnl.toFixed(5));
+            state.lossToRecoverUsd = Number(Math.abs(windowNetPnl).toFixed(5));
+            state.targetNetPnlUsd = Number((Math.abs(windowNetPnl) + RECOVERY_PROFIT_TARGET_USD).toFixed(5));
+            state.realizedBaselineUsd = realizedThroughWindow;
+            state.startedAt = now;
+            state.completedAt = null;
+            state.recoveredNetPnlUsd = null;
+            schedule.provisionalRecoveryActivated = true;
+            this.log(`Window provisionally counted at -$${state.lossToRecoverUsd.toFixed(2)}; next windows use 800/400/200/100/50-share recovery sizing until the loss plus $20 is recovered.`);
+          }
+          state.lastProcessedWindowStart = windowStart;
+          changed = true;
+        }
+        pendingProvisionalStarts.push(windowStart);
+        continue;
+      }
+
+      if (earlierPending) continue;
+      const realizedThroughWindow = ledgerPnlThrough(account, windowStart);
+
+      if (schedule.provisionalOutcomeProcessed) {
+        schedule.provisionalSettlementAdjustment = Number((windowNetPnl
+          - Number(schedule.provisionalWindowNetPnl || 0)).toFixed(5));
+        schedule.provisionalOutcomeReconciledAt = now;
+        schedule.windowNetPnl = Number(windowNetPnl.toFixed(5));
+        schedule.recoveryOutcomeProcessed = true;
+        state.lastProcessedWindowStart = windowStart;
+
+        if (schedule.provisionalRecoveryActivated && state.sourceWindowStart === windowStart) {
+          if (windowNetPnl < -EPS) {
+            state.sourceWindowNetPnl = Number(windowNetPnl.toFixed(5));
+            state.lossToRecoverUsd = Number(Math.abs(windowNetPnl).toFixed(5));
+            state.targetNetPnlUsd = Number((Math.abs(windowNetPnl) + RECOVERY_PROFIT_TARGET_USD).toFixed(5));
+            state.realizedBaselineUsd = realizedThroughWindow;
+            state.active = true;
+            state.completedAt = null;
+            const recovered = ledgerPnlThrough(account) - realizedThroughWindow;
+            if (recovered + EPS >= state.targetNetPnlUsd) {
+              state.active = false;
+              state.completedAt = now;
+              state.recoveredNetPnlUsd = Number(recovered.toFixed(5));
+            }
+          } else {
+            state.active = false;
+            state.sourceWindowStart = null;
+            state.sourceWindowNetPnl = Number(windowNetPnl.toFixed(5));
+            state.lossToRecoverUsd = 0;
+            state.targetNetPnlUsd = 0;
+            state.realizedBaselineUsd = null;
+            state.completedAt = now;
+            state.recoveredNetPnlUsd = 0;
+          }
+        }
+        if (state.active
+          && ledgerPnlThrough(account) - Number(state.realizedBaselineUsd) + EPS >= Number(state.targetNetPnlUsd)) {
+          state.active = false;
+          state.completedAt = now;
+          state.recoveredNetPnlUsd = Number((ledgerPnlThrough(account)
+            - Number(state.realizedBaselineUsd)).toFixed(5));
+          this.log(`Recovery sizing complete after official settlement reconciliation: net recovery reached $${state.recoveredNetPnlUsd.toFixed(2)} against a $${Number(state.targetNetPnlUsd).toFixed(2)} target.`);
+        }
+        changed = true;
+        this.log(`Window official result reconciled its provisional $${Number(schedule.provisionalWindowNetPnl || 0).toFixed(2)} net to $${windowNetPnl.toFixed(2)}.`);
+        continue;
+      }
+
       schedule.recoveryOutcomeProcessed = true;
       schedule.windowNetPnl = Number(windowNetPnl.toFixed(5));
       state.lastProcessedWindowStart = windowStart;
       changed = true;
-
-      const realizedThroughWindow = (account.history || [])
-        .filter(trade => Number(trade.windowStart) <= windowStart)
-        .reduce((sum, trade) => sum + (Number(trade.pnl) || 0), 0);
 
       if (state.active
         && realizedThroughWindow - Number(state.realizedBaselineUsd) + EPS >= Number(state.targetNetPnlUsd)) {
@@ -340,8 +455,48 @@ class FairValueEdgeBot extends ClobDipStrategyBot {
   }
 
   async settle(now) {
+    this.markExpiredPositionsAsProvisional(now);
     await super.settle(now);
+    this.reconcileProvisionalSettlement(now);
     this.updateRecoveryState(now);
+  }
+
+  account(timeframe, now) {
+    const snapshot = super.account(timeframe, now);
+    if (timeframe !== '5m') return snapshot;
+    const account = this.accounts['5m'];
+    const provisionalPositions = (account.positions || [])
+      .filter(position => position.provisionalLossRecorded);
+    const provisionalLossPnl = provisionalPositions
+      .reduce((sum, position) => sum + (Number(position.provisionalPnl) || 0), 0);
+    const valuationComplete = snapshot.positions.every(position => position.provisionalLossRecorded
+      || position.mark?.value != null);
+    const positions = snapshot.positions.map(position => position.provisionalLossRecorded
+      ? {
+        ...position,
+        mark: { value: 0, at: position.provisionalLossAt, source: 'PROVISIONAL_ZERO_PAYOUT' },
+        unrealizedPnl: null,
+      }
+      : position);
+    const realizedPnl = Number((snapshot.realizedPnl + provisionalLossPnl).toFixed(5));
+    const losses = snapshot.losses + provisionalPositions
+      .filter(position => Number(position.provisionalPnl) < -EPS).length;
+    const unrealizedPnl = valuationComplete
+      ? positions.filter(position => !position.provisionalLossRecorded)
+        .reduce((sum, position) => sum + (Number(position.unrealizedPnl) || 0), 0)
+      : null;
+    return {
+      ...snapshot,
+      positions,
+      settledBalance: Number((snapshot.initialCapital + realizedPnl).toFixed(5)),
+      realizedPnl,
+      provisionalLossPnl: Number(provisionalLossPnl.toFixed(5)),
+      provisionalLossCount: provisionalPositions.length,
+      losses,
+      valuationComplete,
+      equity: valuationComplete ? Number((snapshot.cash + snapshot.knownPositionValue).toFixed(5)) : null,
+      unrealizedPnl,
+    };
   }
 
   start() {
@@ -421,6 +576,11 @@ class FairValueEdgeBot extends ClobDipStrategyBot {
         sizingVersion: STRATEGY.version,
         recoveryModeAtOpen: Boolean(this.recoveryState.active),
         recoveryOutcomeProcessed: false,
+        provisionalOutcomeProcessed: false,
+        provisionalRecoveryApplied: false,
+        provisionalRecoveryActivated: false,
+        provisionalWindowNetPnl: null,
+        provisionalOutcomeReconciledAt: null,
         windowEquity: settledEquity(this.accounts['5m']),
         windowSpentUsd: 0,
         exitPolicy: STRATEGY.exitRule,
@@ -445,6 +605,11 @@ class FairValueEdgeBot extends ClobDipStrategyBot {
       || schedule.baseShares === LEGACY_RECOVERY_BASE_SHARES;
     schedule.sizingVersion = Number(schedule.sizingVersion) || 0;
     schedule.recoveryOutcomeProcessed = Boolean(schedule.recoveryOutcomeProcessed);
+    schedule.provisionalOutcomeProcessed = Boolean(schedule.provisionalOutcomeProcessed);
+    schedule.provisionalRecoveryApplied = Boolean(schedule.provisionalRecoveryApplied);
+    schedule.provisionalRecoveryActivated = Boolean(schedule.provisionalRecoveryActivated);
+    schedule.provisionalWindowNetPnl = Number.isFinite(Number(schedule.provisionalWindowNetPnl))
+      ? Number(schedule.provisionalWindowNetPnl) : null;
     schedule.windowSpentUsd = Math.max(0, Number(schedule.windowSpentUsd) || 0);
     schedule.exitPolicy = STRATEGY.exitRule;
     return schedule;
@@ -570,8 +735,8 @@ class FairValueEdgeBot extends ClobDipStrategyBot {
       peakBid: null,
       stopLossBid: null,
       stopLossActive: false,
-      takeProfitPrice: null,
-      takeProfitOrderActive: false,
+      takeProfitPrice: TAKE_PROFIT_BID,
+      takeProfitOrderActive: true,
       takeProfitPending: false,
       lastExitEvaluationAt: null,
       slotSecond: Math.floor((now - Number(market.start)) / 1000),
@@ -616,7 +781,7 @@ class FairValueEdgeBot extends ClobDipStrategyBot {
       stopLossBid: null, positionId: position.id,
       triggerId, evaluationAt: now,
     });
-    this.log(`Entry ${entryIndex + 1}/5: ${triggerSide} signal at $${triggerAsk.toFixed(3)} triggered a ${side} buy of ${plan.shares} paper shares at $${plan.entryPrice.toFixed(3)} average; total $${plan.totalCost.toFixed(2)} including fees; no stop-loss or take-profit.`);
+    this.log(`Entry ${entryIndex + 1}/5: ${triggerSide} signal at $${triggerAsk.toFixed(3)} triggered a ${side} buy of ${plan.shares} paper shares at $${plan.entryPrice.toFixed(3)} average; total $${plan.totalCost.toFixed(2)} including fees; take-profit armed at a $0.99 bid for a synthetic $1/share credit; no stop-loss.`);
     return true;
   }
 
@@ -695,25 +860,115 @@ class FairValueEdgeBot extends ClobDipStrategyBot {
     return true;
   }
 
-  managePositions(record, market, schedule, _indicator, now) {
+  closeAtSyntheticTakeProfit(position, now) {
+    const account = this.accounts['5m'];
+    const remainingShares = Math.max(0, Number(position.shares) || 0);
+    if (remainingShares <= EPS) return false;
+    const credit = Number((remainingShares * TAKE_PROFIT_CREDIT_PER_SHARE).toFixed(5));
+    const reason = 'SYNTHETIC_TAKE_PROFIT_BID_0.99_CREDIT_1.00';
+    position.proceeds = Number((Number(position.proceeds || 0) + credit).toFixed(5));
+    position.payout = position.proceeds;
+    position.exitReason = reason;
+    position.closedAt = now;
+    position.status = 'CLOSED_BY_TAKE_PROFIT';
+    position.takeProfitPrice = TAKE_PROFIT_BID;
+    position.takeProfitOrderActive = false;
+    position.takeProfitPending = false;
+    position.sales = [...(position.sales || []), {
+      price: TAKE_PROFIT_BID,
+      creditPerShare: TAKE_PROFIT_CREDIT_PER_SHARE,
+      shares: remainingShares,
+      at: now,
+      reason,
+      synthetic: true,
+    }];
+    position.pnl = Number((position.payout - position.cost - position.entryFees).toFixed(5));
+    position.exitPrice = (position.payout + Number(position.exitFees || 0))
+      / (Number(position.initialShares) || remainingShares);
+    position.shares = Number(position.initialShares) || remainingShares;
+    position.mark = null;
+    account.cash += credit;
+    account.positions = account.positions.filter(item => item.id !== position.id);
+    account.history.unshift(position);
+    this.dirty = true;
+    this.log(`${position.side}: fresh bid reached $0.99; synthetic take-profit credited $1.00 per remaining share and realized ${position.pnl >= 0 ? '+' : ''}$${position.pnl.toFixed(2)} net.`);
+    return true;
+  }
+
+  markExpiredPositionsAsProvisional(now) {
+    let changed = false;
     for (const position of this.accounts['5m'].positions || []) {
+      if (position.strategyId !== STRATEGY.id
+        || !(Number(position.windowEnd) <= now)
+        || position.provisionalLossRecorded) continue;
+      const priorProceeds = Number(position.proceeds) || 0;
+      position.provisionalPayout = Number(priorProceeds.toFixed(5));
+      position.provisionalPnl = Number((position.provisionalPayout
+        - (Number(position.cost) || 0)
+        - (Number(position.entryFees ?? position.fees) || 0)).toFixed(5));
+      position.provisionalLossRecorded = true;
+      position.provisionalLossAt = Number(position.windowEnd);
+      position.provisionalUnpaidShares = Math.max(0, Number(position.shares) || 0);
+      position.provisionalLossReason = 'NO_TAKE_PROFIT_BEFORE_WINDOW_END';
+      position.status = 'AWAITING_RESOLUTION';
+      position.takeProfitPrice = TAKE_PROFIT_BID;
+      position.takeProfitOrderActive = false;
+      position.takeProfitPending = false;
+      position.mark = null;
+      changed = true;
+      this.log(`${position.side}: window ended without the $0.99 take-profit; provisionally counted remaining shares at $0 and sent for official resolution.`);
+    }
+    if (changed) this.dirty = true;
+    return changed;
+  }
+
+  reconcileProvisionalSettlement(now) {
+    let changed = false;
+    for (const trade of this.accounts['5m'].history || []) {
+      if (!trade.provisionalLossRecorded || trade.provisionalReconciledAt != null) continue;
+      trade.provisionalSettlementAdjustment = Number((Number(trade.pnl || 0)
+        - Number(trade.provisionalPnl || 0)).toFixed(5));
+      trade.provisionalFinalPayout = Number(trade.payout || 0);
+      trade.provisionalReconciledAt = now;
+      changed = true;
+      this.log(`${trade.side}: official settlement reconciled provisional $${Number(trade.provisionalPayout || 0).toFixed(2)} payout to $${Number(trade.payout || 0).toFixed(2)}; final net P&L ${Number(trade.pnl || 0) >= 0 ? '+' : ''}$${Number(trade.pnl || 0).toFixed(2)}.`);
+    }
+    if (changed) this.dirty = true;
+    return changed;
+  }
+
+  managePositions(record, market, schedule, _indicator, now) {
+    for (const position of [...(this.accounts['5m'].positions || [])]) {
       const hadLegacyExitMarker = position.stopLossBid != null || position.stopLossActive
         || position.activeStopBid != null;
+      const hadTakeProfitActive = Boolean(position.takeProfitOrderActive);
+      const hadTakeProfitPrice = Number(position.takeProfitPrice);
       position.stopLossBid = null;
       position.stopLossActive = false;
       position.stopLossCooldownRemainingMs = 0;
       position.activeStopBid = null;
       position.stopDistance = null;
       position.minimumProfitableBid = null;
-      position.takeProfitPrice = null;
-      position.takeProfitOrderActive = false;
+      const takeProfitEligible = Number(position.windowStart) === Number(market.start)
+        && now < Number(position.windowEnd) && !position.provisionalLossRecorded;
+      position.takeProfitPrice = TAKE_PROFIT_BID;
+      position.takeProfitOrderActive = takeProfitEligible;
       position.takeProfitPending = false;
-      if (hadLegacyExitMarker) this.dirty = true;
+      if (hadLegacyExitMarker || takeProfitEligible !== hadTakeProfitActive
+        || hadTakeProfitPrice !== TAKE_PROFIT_BID) {
+        this.dirty = true;
+      }
+      if (!takeProfitEligible || !this.freshQuote(record, market, position.side, now)) continue;
+      const bid = Number(record.quotes[position.side]?.bestBid);
+      if (Number.isFinite(bid) && bid >= TAKE_PROFIT_BID) {
+        this.closeAtSyntheticTakeProfit(position, now);
+      }
     }
     schedule.exitPolicy = STRATEGY.exitRule;
   }
 
   consider(timeframe, now) {
+    if (timeframe === '5m') this.markExpiredPositionsAsProvisional(now);
     const record = this.records[timeframe];
     const market = record?.market;
     if (timeframe !== '5m' || !record || !market || now < Number(market.start)
@@ -723,7 +978,8 @@ class FairValueEdgeBot extends ClobDipStrategyBot {
     }
     this.updateRecoveryState(now);
     const pendingPriorResolution = (this.accounts['5m'].positions || [])
-      .some(position => position.strategyId === STRATEGY.id && Number(position.windowEnd) <= now);
+      .some(position => position.strategyId === STRATEGY.id
+        && Number(position.windowEnd) <= now && !position.provisionalLossRecorded);
     if (pendingPriorResolution) {
       this.recordDecision(record, 'WAIT_FOR_PRIOR_RESOLUTION',
         'Waiting for the previous window to resolve before choosing this window’s recovery base.', {
@@ -860,6 +1116,15 @@ class FairValueEdgeBot extends ClobDipStrategyBot {
           || Number(prior.baseShares) === LEGACY_RECOVERY_BASE_SHARES,
         sizingVersion: Number(prior.sizingVersion) || 0,
         recoveryOutcomeProcessed: Boolean(prior.recoveryOutcomeProcessed),
+        provisionalOutcomeProcessed: Boolean(prior.provisionalOutcomeProcessed),
+        provisionalRecoveryApplied: Boolean(prior.provisionalRecoveryApplied),
+        provisionalRecoveryActivated: Boolean(prior.provisionalRecoveryActivated),
+        provisionalWindowNetPnl: prior.provisionalWindowNetPnl != null
+          && Number.isFinite(Number(prior.provisionalWindowNetPnl))
+          ? Number(prior.provisionalWindowNetPnl) : null,
+        provisionalOutcomeReconciledAt: prior.provisionalOutcomeReconciledAt != null
+          && Number.isFinite(Number(prior.provisionalOutcomeReconciledAt))
+          ? Number(prior.provisionalOutcomeReconciledAt) : null,
         windowEquity: Number.isFinite(Number(prior.windowEquity))
           ? Number(prior.windowEquity) : settledEquity(account),
         windowBudgetUsd: Number.isFinite(Number(prior.windowBudgetUsd))
@@ -998,8 +1263,6 @@ class FairValueEdgeBot extends ClobDipStrategyBot {
               stopLossCooldownRemainingMs: 0,
               stopLossBid: null,
               minimumProfitableBid: null,
-              takeProfitPrice: null,
-              takeProfitOrderActive: false,
               takeProfitPending: false,
               activeStopBid: null,
               stopDistance: null,

@@ -29,12 +29,26 @@ test('compact dashboard exposes reversed sizing and the preserved-ledger migrati
       recoverySizingLadder: [800, 400, 200, 100, 50],
       sideMapping: 'UP signal buys DOWN',
       priceBandAppliesTo: 'signal-side ask only',
+      takeProfitPrice: 0.99,
+      takeProfitCreditPerShare: 1,
+      expiryFallbackPayoutPerShare: 0,
+      reconcileAtOfficialSettlement: true,
+      continueWhileSettlementPending: true,
     },
     historyResetRequestId: 'existing-reset-marker',
     strategyMigration: { fromStrategyId: 'old', preservedClosed: 17, preservedOpen: 1 },
     ledgerReset: { requestId: 'existing-reset-marker', permanentlyCleared: true },
     accounts: { '5m': {
-      settledBalance: 19_500, positions: [], history: [], equityCurve: [],
+      settledBalance: 19_488, provisionalLossCount: 1, provisionalLossPnl: -12,
+      positions: [{
+        id: 'pending-loss', status: 'AWAITING_RESOLUTION',
+        provisionalLossRecorded: true, provisionalPayout: 0, provisionalPnl: -12,
+      }],
+      history: [{
+        id: 'settled-loss', provisionalLossRecorded: true, provisionalPayout: 0,
+        provisionalPnl: -12, provisionalSettlementAdjustment: 40, provisionalFinalPayout: 40,
+      }],
+      equityCurve: [],
     } },
     currentWindow: {
       requiredSignalSide: 'DOWN',
@@ -53,10 +67,17 @@ test('compact dashboard exposes reversed sizing and the preserved-ledger migrati
   assert.equal(result.strategy.id, snapshot.strategy.id);
   assert.deepEqual(result.strategy.normalSizingLadder, [80, 40, 20, 10, 5]);
   assert.deepEqual(result.strategy.recoverySizingLadder, [800, 400, 200, 100, 50]);
+  assert.equal(result.strategy.takeProfitPrice, 0.99);
+  assert.equal(result.strategy.takeProfitCreditPerShare, 1);
+  assert.equal(result.strategy.continueWhileSettlementPending, true);
   assert.equal(result.strategy.liveTradingEnabled, false);
   assert.equal(result.currentWindow.requiredSignalSide, 'DOWN');
   assert.equal(result.currentWindow.requiredSide, 'UP');
   assert.equal(result.currentWindow.nextEntryShares, 40);
+  assert.equal(result.accounts['5m'].provisionalLossCount, 1);
+  assert.equal(result.accounts['5m'].provisionalLossPnl, -12);
+  assert.equal(result.accounts['5m'].positions[0].provisionalLossRecorded, true);
+  assert.equal(result.accounts['5m'].history[0].provisionalSettlementAdjustment, 40);
   assert.equal(result.historyResetRequestId, 'existing-reset-marker');
   assert.deepEqual(result.strategyMigration, snapshot.strategyMigration);
   assert.deepEqual(result.ledgerReset, snapshot.ledgerReset);
@@ -508,7 +529,8 @@ test('root and paired routes serve the reversed BTC band martingale paper dashbo
   assert.match(html, /Normal sizing is 80, 40, 20, 10, then 5 shares/i);
   assert.match(html, /800, 400, 200, 100, then 50 shares/i);
   assert.doesNotMatch(html, /bid reaches \$0\.36 or lower/i);
-  assert.match(html, /No stop-loss or take-profit/i);
+  assert.match(html, /fresh bid at or above \$0\.99/i);
+  assert.match(html, /provisionally as a \$0 payout/i);
   assert.match(html, /No three-minute entry cutoff applies/i);
   assert.match(html, /PAPER ONLY/i);
   assert.match(html, /color-scheme:\s*dark/i);

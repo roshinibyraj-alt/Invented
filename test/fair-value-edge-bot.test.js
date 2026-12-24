@@ -51,14 +51,14 @@ function makeFixture() {
     return bot.records['5m'].decision;
   }
   setBooks();
-  return { bot, market, tick, setBooks, getNow: () => now };
+  return { bot, market, tick, setBooks, getNow: () => now, setNow: value => { now = value; } };
 }
 
-test('strategy metadata states reversed sides, descending ladders, and paper-only execution', () => {
+test('strategy metadata states reversed sides, synthetic take-profit, and paper-only execution', () => {
   const strategy = FairValueEdgeBot.STRATEGY;
   assert.equal(strategy.liveTradingEnabled, false);
   assert.equal(strategy.mode, 'PAPER');
-  assert.equal(strategy.version, 3);
+  assert.equal(strategy.version, 4);
   assert.equal(strategy.entryDelaySeconds, 30);
   assert.equal(strategy.triggerPriceMin, 0.65);
   assert.equal(strategy.triggerPriceMaxExclusive, 0.68);
@@ -70,13 +70,18 @@ test('strategy metadata states reversed sides, descending ladders, and paper-onl
   assert.equal(strategy.maxEntriesPerWindow, 5);
   assert.equal(strategy.stopLossEntries, 0);
   assert.equal(strategy.stopLossBid, null);
+  assert.equal(strategy.takeProfitPrice, 0.99);
+  assert.equal(strategy.takeProfitCreditPerShare, 1);
+  assert.equal(strategy.expiryFallbackPayoutPerShare, 0);
+  assert.equal(strategy.continueWhileSettlementPending, true);
   assert.match(strategy.entryRule, /wait 30 seconds/i);
   assert.match(strategy.sideMapping, /UP-side band signal buys DOWN/);
   assert.match(strategy.sizing, /80, 40, 20, 10, then 5/);
   assert.match(strategy.sizing, /800, 400, 200, 100, then 50/);
   assert.match(strategy.priceBandAppliesTo, /signal-side ask only/);
-  assert.match(strategy.recoveryRule, /combined realized P&L after fees/i);
-  assert.match(strategy.exitRule, /no stop-loss and no take-profit/i);
+  assert.match(strategy.recoveryRule, /negative combined net P&L/i);
+  assert.match(strategy.exitRule, /bid reaches \$0\.99/i);
+  assert.match(strategy.exitRule, /provisional \$0 payout/i);
   assert.doesNotMatch(strategy.entryRule, /probability|edge|cooldown|three-minute/i);
 });
 
@@ -130,7 +135,7 @@ test('five entries reverse sides and descend from 80 to 5 shares, then stop', ()
   assert.deepEqual(positions.map(p => p.side), ['DOWN', 'UP', 'DOWN', 'UP', 'DOWN']);
   assert.deepEqual(positions.map(p => p.initialShares), [80, 40, 20, 10, 5]);
   assert.ok(positions.every(p => p.stopLossBid == null && p.stopLossActive === false));
-  assert.ok(positions.every(p => p.takeProfitPrice == null && p.takeProfitOrderActive === false));
+  assert.ok(positions.every(p => p.takeProfitPrice === 0.99 && p.takeProfitOrderActive === true));
   assert.equal(f.bot.windowSchedules[String(START)].entriesTaken, 5);
 
   f.tick(36);
@@ -165,7 +170,7 @@ test('first two entries remain open when the bid falls below $0.36', () => {
     p.stopLossBid == null && p.stopLossActive === false && p.status === 'OPEN'));
 });
 
-test('all entries have no stop or take-profit and remain open below $0.36', () => {
+test('all entries remain open below $0.36 with the synthetic $0.99 target armed', () => {
   const f = makeFixture();
   for (let i = 0; i < 5; i += 1) f.tick(30 + i);
   f.tick(36, { upAsk: 0.70, downAsk: 0.70, upBid: 0.30, downBid: 0.30 });
@@ -173,7 +178,86 @@ test('all entries have no stop or take-profit and remain open below $0.36', () =
   assert.equal(positions.length, 5);
   assert.equal(f.bot.accounts['5m'].history.length, 0);
   assert.ok(positions.every(p =>
-    p.stopLossBid == null && p.takeProfitPrice == null && p.status === 'OPEN'));
+    p.stopLossBid == null && p.takeProfitPrice === 0.99
+      && p.takeProfitOrderActive === true && p.status === 'OPEN'));
+});
+
+test('a fresh $0.99 bid closes the position with a synthetic $1-per-share credit', () => {
+  const f = makeFixture();
+  f.tick(30);
+  assert.equal(f.bot.accounts['5m'].positions.length, 1);
+  assert.equal(f.bot.accounts['5m'].positions[0].takeProfitOrderActive, true);
+
+  f.tick(31, { upAsk: 0.66, downAsk: 0.995, downBid: 0.99 });
+  assert.equal(f.bot.accounts['5m'].positions.length, 0);
+  const [trade] = f.bot.accounts['5m'].history;
+  assert.equal(trade.status, 'CLOSED_BY_TAKE_PROFIT');
+  assert.equal(trade.exitReason, 'SYNTHETIC_TAKE_PROFIT_BID_0.99_CREDIT_1.00');
+  assert.equal(trade.payout, 80);
+  assert.equal(trade.exitPrice, 1);
+  assert.ok(Math.abs(trade.pnl - (80 - trade.cost - trade.entryFees)) < 0.00001);
+  assert.equal(trade.sales.at(-1).price, 0.99);
+  assert.equal(trade.sales.at(-1).creditPerShare, 1);
+});
+
+test('missed take-profit counts provisionally at $0, permits the next window, and reconciles official payout', async () => {
+  const f = makeFixture();
+  f.tick(30, { upAsk: 0.66, downAsk: 0.10, downBid: 0.09 });
+  f.tick(31, { upAsk: 0.10, upBid: 0.09, downAsk: 0.66 });
+  assert.equal(f.bot.accounts['5m'].positions.length, 2);
+
+  f.bot.data = {
+    getMarket: async (id) => ({ id }),
+    resolvedWinner: () => null,
+  };
+  await f.bot.settle(START + 300_000);
+
+  const provisional = f.bot.accounts['5m'].positions;
+  assert.equal(provisional.length, 2);
+  assert.ok(provisional.every(position => position.status === 'AWAITING_RESOLUTION'
+    && position.provisionalLossRecorded && position.provisionalPayout === 0));
+  const counted = f.bot.account('5m', START + 300_000);
+  assert.equal(counted.provisionalLossCount, 2);
+  assert.equal(counted.losses, 2);
+  assert.equal(counted.totalClosed, 0);
+  assert.ok(Math.abs(counted.provisionalLossPnl + 12) < 0.00001);
+  assert.ok(Math.abs(counted.settledBalance - 19_988) < 0.00001);
+  assert.equal(f.bot.recoveryState.active, true);
+  assert.equal(f.bot.recoveryState.targetNetPnlUsd, 32);
+
+  const nextMarket = { ...f.market, start: START + 300_000, end: START + 600_000 };
+  const record = f.bot.records['5m'];
+  record.market = nextMarket;
+  const nextNow = nextMarket.start + 30_000;
+  for (const [side, ask, bid] of [['UP', 0.66, 0.65], ['DOWN', 0.10, 0.09]]) {
+    record.quotes[side] = quote({
+      asset_id: nextMarket.tokens[side], timestamp: nextNow,
+      asks: [{ price: String(ask), size: '10000' }],
+      bids: [{ price: String(bid), size: '10000' }],
+    }, nextMarket, side, nextNow);
+  }
+  f.bot.consider('5m', nextNow);
+  assert.notEqual(record.decision.action, 'WAIT_FOR_PRIOR_RESOLUTION');
+  const recoveryEntry = f.bot.accounts['5m'].positions.find(position =>
+    Number(position.windowStart) === nextMarket.start);
+  assert.equal(recoveryEntry.initialShares, 800);
+  assert.equal(recoveryEntry.recoveryMode, true);
+
+  f.setNow(START + 450_000);
+  f.bot.data = {
+    getMarket: async (id) => ({ id }),
+    resolvedWinner: () => 'UP',
+  };
+  await f.bot.settle(START + 450_000);
+  assert.equal(f.bot.recoveryState.active, false);
+  assert.equal(f.bot.accounts['5m'].positions.some(position =>
+    position.provisionalLossRecorded && Number(position.windowStart) === START), false);
+  const reconciled = f.bot.accounts['5m'].history.filter(trade =>
+    Number(trade.windowStart) === START);
+  assert.equal(reconciled.length, 2);
+  assert.ok(Math.abs(reconciled.reduce((sum, trade) => sum + trade.pnl, 0) - 28) < 0.00001);
+  assert.ok(reconciled.some(trade => trade.provisionalSettlementAdjustment === 40));
+  assert.ok(reconciled.every(trade => trade.provisionalReconciledAt != null));
 });
 
 test('there is no old three-minute entry cutoff', () => {
@@ -274,7 +358,16 @@ test('recovery state and current paper ledger restore without resetting marker o
   f.bot.accounts['5m'].positions.push({
     id: 'preserved-open', side: 'UP', initialShares: 50, shares: 50,
     cost: 33, entryFees: 0, proceeds: 0, stopLossBid: 0.36, stopLossActive: true,
+    status: 'AWAITING_RESOLUTION', provisionalLossRecorded: true,
+    provisionalPayout: 0, provisionalPnl: -33, provisionalLossAt: START,
+    provisionalUnpaidShares: 50, provisionalLossReason: 'NO_TAKE_PROFIT_BEFORE_WINDOW_END',
   });
+  f.bot.windowSchedules[String(START)] = {
+    windowStart: START, entriesTaken: 2, martingaleEntries: [],
+    sizingVersion: 3, recoveryOutcomeProcessed: false,
+    provisionalOutcomeProcessed: true, provisionalRecoveryApplied: true,
+    provisionalRecoveryActivated: true, provisionalWindowNetPnl: -33,
+  };
   f.bot.ledgerReset = { requestId: FairValueEdgeBot.RESET_REQUEST_ID, permanentlyCleared: true };
   let saved;
   f.bot.ledgerStore = { async save(value) { saved = structuredClone(value); } };
@@ -288,6 +381,10 @@ test('recovery state and current paper ledger restore without resetting marker o
   assert.equal(restarted.accounts['5m'].positions[0].id, 'preserved-open');
   assert.equal(restarted.accounts['5m'].positions[0].stopLossBid, null);
   assert.equal(restarted.accounts['5m'].positions[0].stopLossActive, false);
+  assert.equal(restarted.accounts['5m'].positions[0].provisionalLossRecorded, true);
+  assert.equal(restarted.accounts['5m'].positions[0].provisionalPnl, -33);
+  assert.equal(restarted.windowSchedules[String(START)].provisionalOutcomeProcessed, true);
+  assert.equal(restarted.windowSchedules[String(START)].provisionalRecoveryActivated, true);
   assert.equal(restarted.ledgerReset.requestId, FairValueEdgeBot.RESET_REQUEST_ID);
 });
 

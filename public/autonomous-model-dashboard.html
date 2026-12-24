@@ -33,10 +33,10 @@
   </header>
 
   <section class="metrics">
-    <div class="metric"><label>Settled balance</label><strong id="balance">—</strong></div>
-    <div class="metric"><label>Realized P&amp;L</label><strong id="realized">—</strong></div>
-    <div class="metric"><label>Wins / losses</label><strong id="record">—</strong></div>
-    <div class="metric"><label>Open positions</label><strong id="openCount">0</strong></div>
+    <div class="metric"><label>Balance incl. provisional</label><strong id="balance">—</strong></div>
+    <div class="metric"><label>Net P&amp;L incl. provisional</label><strong id="realized">—</strong></div>
+    <div class="metric"><label>Wins / losses incl. provisional</label><strong id="record">—</strong></div>
+    <div class="metric"><label>Open / resolving</label><strong id="openCount">0</strong></div>
   </section>
 
   <section class="card">
@@ -55,8 +55,8 @@
     </div>
     <div class="grid">
       <div class="stat"><span>Normal size sequence</span><b id="entrySequence">80 → 40 → 20 → 10 → 5 shares</b></div>
-      <div class="stat"><span>Exit plan</span><b>All entries settle</b></div>
-      <div class="stat"><span>Profit target</span><b>None</b></div>
+      <div class="stat"><span>Exit plan</span><b>Bid ≥ $0.99 → $1/share</b></div>
+      <div class="stat"><span>Missed TP</span><b>$0 provisional at expiry</b></div>
       <div class="stat"><span>Execution</span><b>Paper market simulation + fees</b></div>
       <div class="stat"><span>Recovery sizing</span><b id="recoveryStatus">Normal · 80-share first entry</b></div>
       <div class="stat"><span>Recovery remaining</span><b id="recoveryRemaining">—</b></div>
@@ -65,7 +65,7 @@
   </section>
 
   <section class="card">
-    <div class="head"><h2>Open positions</h2><span id="openLabel" class="badge">0</span></div>
+    <div class="head"><h2>Open / resolving positions</h2><span id="openLabel" class="badge">0</span></div>
     <div id="positions" class="list"><div class="empty">No open positions</div></div>
   </section>
 
@@ -85,10 +85,11 @@
   <section class="card">
     <details><summary>Strategy rules</summary>
       <div class="list" style="margin-top:9px">
-        <div class="row"><div class="rowMain"><b>Reversed side entry</b><small>Wait 30 seconds after the five-minute window opens. A fresh UP or DOWN signal-side ask in the $0.65–&lt;$0.68 band buys the opposite token. The band filters the signal-side quote only; the opposite-side buy uses its current ask without that band. After each fill, the just-bought side becomes the next signal side, so purchased sides alternate.</small></div></div>
+        <div class="row"><div class="rowMain"><b>Reversed side entry</b><small>Wait 30 seconds after the five-minute window opens. A fresh UP or DOWN signal-side ask in the $0.65–&lt;$0.68 band buys the opposite token. The band filters the signal-side quote only; the opposite-side buy uses its current ask without that band. After each fill, the just-bought side becomes the next signal side, so purchased sides alternate. No three-minute entry cutoff applies.</small></div></div>
         <div class="row"><div class="rowMain"><b>Five-entry sizing</b><small>Normal sizing is 80, 40, 20, 10, then 5 shares. Each tranche must fill fully from visible asks; no partial tranche is recorded. The opposite-side purchase is limited by visible depth and available paper cash.</small></div></div>
-        <div class="row"><div class="rowMain"><b>No stop-loss or take-profit</b><small>All five entries remain open through price drops and stay in the paper account until official market settlement. No early sell is triggered by the bid price. No three-minute entry cutoff applies.</small></div></div>
-        <div class="row"><div class="rowMain"><b>Loss recovery sizing</b><small>If a completed window with at least two filled entries ends with negative combined net P&amp;L after fees, later windows use 800, 400, 200, 100, then 50 shares. Keep recovery sizing until cumulative net P&amp;L since the loss covers the loss plus $20; normal 80, 40, 20, 10, 5 sizing resumes the following window.</small></div></div>
+        <div class="row"><div class="rowMain"><b>$0.99 take-profit</b><small>A fresh bid at or above $0.99 closes the paper position and credits $1 for each remaining share. No stop-loss is used.</small></div></div>
+        <div class="row"><div class="rowMain"><b>Expiry and settlement</b><small>If take-profit has not hit by window end, count the remaining shares provisionally as a $0 payout and send the position for official resolution. The next window may proceed using that provisional loss. When the official result arrives, reconcile the payout, account P&amp;L, and recovery state.</small></div></div>
+        <div class="row"><div class="rowMain"><b>Loss recovery sizing</b><small>If a completed window with at least two filled entries ends with negative combined net P&amp;L, later windows use 800, 400, 200, 100, then 50 shares. Keep recovery sizing until cumulative net P&amp;L since the loss covers the loss plus $20; normal 80, 40, 20, 10, 5 sizing resumes the following window. Provisional expiry losses count until official settlement reconciles them.</small></div></div>
         <div class="row"><div class="rowMain"><b>Paper-only limitations</b><small>Order fills are simulations based on visible book depth and fees. Settlement may lose the full cost of a position. This strategy is not a profitability guarantee.</small></div></div>
       </div>
     </details>
@@ -97,7 +98,7 @@
   <section class="card">
     <details><summary>Recent activity</summary><div id="events" class="list" style="margin-top:8px"><div class="empty">No activity yet</div></div></details>
   </section>
-  <div class="foot">PAPER ONLY · Signal-side band triggers opposite-side buys · every entry holds to official resolution · no live orders</div>
+  <div class="foot">PAPER ONLY · $0.99 TP credits $1/share · missed TP is provisional $0 until official settlement · no live orders</div>
 </main>
 <script>
   const $=id=>document.getElementById(id);
@@ -181,14 +182,17 @@
     $('recoveryRemaining').textContent=r.active?money(r.remainingUsd):'—';
     renderSide('UP',w);renderSide('DOWN',w);
     $('positions').innerHTML=(a.positions||[]).length?(a.positions||[]).map(p=>{
-      const pnl=num(p.unrealizedPnl);
-      const stopText='No stop-loss or take-profit · hold to settlement';
-      return `<div class="row"><div class="rowMain"><b>Entry ${Number(p.entryIndex||0)} · signal ${esc(p.signalSide||'—')} → buy ${esc(p.side)} · ${Number(p.shares||0).toFixed(2)} shares · entry ${price(p.entryPrice)}</b><small>${when(p.openedAt)} · signal ask ${price(p.signalPrice)} · best bid ${price(p.bestBidForExit)} · cost ${money(p.totalCost)}</small><small>${stopText}</small></div><span class="${pnl==null?'amber':pnl>=0?'green':'red'}">${pnl==null?'Unpriced':money(pnl)}</span></div>`;
+      const pnl=p.provisionalLossRecorded?num(p.provisionalPnl):num(p.unrealizedPnl);
+      const exitText=p.provisionalLossRecorded
+        ?`PROVISIONAL LOSS · payout ${money(p.provisionalPayout)} · awaiting official result`
+        :`TP bid ≥ ${price(p.takeProfitPrice??0.99)} · credits $1/share`;
+      return `<div class="row"><div class="rowMain"><b>Entry ${Number(p.entryIndex||0)} · signal ${esc(p.signalSide||'—')} → buy ${esc(p.side)} · ${Number(p.shares||0).toFixed(2)} shares · entry ${price(p.entryPrice)}</b><small>${when(p.openedAt)} · signal ask ${price(p.signalPrice)} · best bid ${price(p.bestBidForExit)} · cost ${money(p.totalCost)}</small><small>${exitText}</small></div><span class="${pnl==null?'amber':pnl>=0?'green':'red'}">${pnl==null?'Unpriced':money(pnl)}</span></div>`;
     }).join(''):'<div class="empty">No open positions</div>';
     $('tradeCount').textContent=`${a.totalClosed||0} closed`;
     $('history').innerHTML=(a.history||[]).length?(a.history||[]).slice(0,8).map(p=>{
       const outcome=(num(p.pnl)||0)>0?'WIN':(num(p.pnl)||0)<0?'LOSS':'BREAK-EVEN';
-      return `<div class="row"><div class="rowMain"><b>${esc(p.side)} · ${outcome} · ${money(p.pnl)}</b><small>${when(p.closedAt)} · ${Number(p.initialShares||p.shares||0).toFixed(2)} shares · entry ${price(p.entryPrice)} · ${esc(p.exitReason||p.status||'settlement')}</small></div><span class="${(num(p.pnl)||0)>=0?'green':'red'}">${money(p.pnl)}</span></div>`;
+      const adjustment=p.provisionalLossRecorded?` · provisional settlement adjustment ${money(p.provisionalSettlementAdjustment)}`:'';
+      return `<div class="row"><div class="rowMain"><b>${esc(p.side)} · ${outcome} · ${money(p.pnl)}</b><small>${when(p.closedAt)} · ${Number(p.initialShares||p.shares||0).toFixed(2)} shares · entry ${price(p.entryPrice)} · ${esc(p.exitReason||p.status||'settlement')}${adjustment}</small></div><span class="${(num(p.pnl)||0)>=0?'green':'red'}">${money(p.pnl)}</span></div>`;
     }).join(''):'<div class="empty">No settled trades yet</div>';
     $('equityLabel').textContent=money(a.equity);draw(a.equityCurve||[]);
     $('reset').textContent=s.ledgerReset
