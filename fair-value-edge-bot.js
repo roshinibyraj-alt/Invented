@@ -34,7 +34,7 @@ const STRATEGY = Object.freeze({
   name: 'BTC 5m · reversed band martingale',
   mode: 'PAPER',
   liveTradingEnabled: false,
-  version: 4,
+  version: 5,
   timeframes: Object.freeze(['5m']),
   windowDurationMs: 5 * 60_000,
   startingCapital: STARTING_CAPITAL,
@@ -51,6 +51,7 @@ const STRATEGY = Object.freeze({
   stopLossBid: null,
   takeProfitPrice: TAKE_PROFIT_BID,
   takeProfitCreditPerShare: TAKE_PROFIT_CREDIT_PER_SHARE,
+  takeProfitTriggerSources: Object.freeze(['BEST_BID', 'LAST_TRADE']),
   expiryFallbackPayoutPerShare: 0,
   reconcileAtOfficialSettlement: true,
   continueWhileSettlementPending: true,
@@ -59,13 +60,19 @@ const STRATEGY = Object.freeze({
   entryRule: 'For each BTC five-minute window, wait 30 seconds after open. When a fresh signal-side ask is at least $0.65 and below $0.68, buy the opposite side at its current fresh ask; the numeric band applies only to the signal side, not the purchased side. The first eligible signal side may be either side. Later entries signal from the side just bought and purchase the opposite side, so purchased sides alternate. Normal sizing uses 80, 40, 20, 10, then 5 shares; after a completed window with at least two entries has negative combined net P&L, including provisional $0 expiry outcomes, recovery sizing uses 800, 400, 200, 100, then 50 shares. Recovery sizing remains active until cumulative net P&L since the loss reaches that loss plus $20; normal sizing resumes on the following window. Stop after five total entries. There is no stop-loss.',
   sizing: 'Five total full-size tranches per window: normally 80, 40, 20, 10, then 5 shares; recovery mode uses 800, 400, 200, 100, then 50 shares. The $0.65–<$0.68 band applies to the signal-side ask only. The opposite-side buy sweeps current visible asks without that band, limited by available cash and depth. Fees reduce paper cash and are included in net P&L.',
   recoveryRule: 'A completed window with at least two filled entries and negative combined net P&L activates the descending 800, 400, 200, 100, 50-share recovery ladder. If official settlement is still pending at window end, use the provisional $0 payout loss for sizing immediately; reconcile the recovery state when the official result arrives. Keep recovery sizing until cumulative net P&L reaches the triggering loss plus $20; normal sizing resumes on the following window.',
-  execution: 'Paper-only taker simulation against fresh visible asks on the opposite buy side, without applying the signal-side price band to that buy. Full requested shares must fill from visible depth and cash. A fresh bid at or above $0.99 triggers a synthetic $1-per-share take-profit. Shares that miss take-profit receive a provisional $0 payout at window end, remain pending official resolution, and are reconciled when the market result arrives. New windows can proceed using the provisional loss. No wallet signing or live order submission.',
-  exitRule: 'Synthetic take-profit when a fresh bid reaches $0.99, credited as $1 per share. Otherwise count a provisional $0 payout at window end and send the position to official resolution; reconcile to the official payout when it arrives. Continue new windows using the provisional loss. No stop-loss.',
+  execution: 'Paper-only taker simulation against fresh visible asks on the opposite buy side, without applying the signal-side price band to that buy. Full requested shares must fill from visible depth and cash. A fresh held-side best bid or confirmed last trade at or above $0.99 triggers a synthetic $1-per-share take-profit. Shares that miss take-profit receive a provisional $0 payout at window end, remain pending official resolution, and are reconciled when the market result arrives. New windows can proceed using the provisional loss. No wallet signing or live order submission.',
+  exitRule: 'Synthetic take-profit when the held-side fresh best bid or a confirmed last trade reaches $0.99, credited as $1 per share. Otherwise count a provisional $0 payout at window end and send the position to official resolution; reconcile to the official payout when it arrives. Continue new windows using the provisional loss. No stop-loss.',
   warning: 'Paper simulation only; fills depend on visible book depth and fees, and settlement can produce losses. Martingale sizing increases exposure quickly; this strategy is not a profitability guarantee.',
 });
 
 function oppositeSide(side) {
   return side === 'UP' ? 'DOWN' : side === 'DOWN' ? 'UP' : null;
+}
+
+function eventTimestampMs(value) {
+  const timestamp = Number(value);
+  if (!Number.isFinite(timestamp) || timestamp <= 0) return null;
+  return timestamp < 1e12 ? timestamp * 1000 : timestamp;
 }
 
 function sharesForEntry(recoveryMode, entryIndex) {
@@ -419,7 +426,7 @@ class FairValueEdgeBot extends ClobDipStrategyBot {
           this.log(`Recovery sizing complete after official settlement reconciliation: net recovery reached $${state.recoveredNetPnlUsd.toFixed(2)} against a $${Number(state.targetNetPnlUsd).toFixed(2)} target.`);
         }
         changed = true;
-        this.log(`Window official result reconciled its provisional $${Number(schedule.provisionalWindowNetPnl || 0).toFixed(2)} net to $${windowNetPnl.toFixed(2)}.`);
+        this.log(`Window final result reconciled its provisional $${Number(schedule.provisionalWindowNetPnl || 0).toFixed(2)} net to $${windowNetPnl.toFixed(2)}.`);
         continue;
       }
 
@@ -615,6 +622,15 @@ class FairValueEdgeBot extends ClobDipStrategyBot {
     return schedule;
   }
 
+  freshExitQuote(record, market, side, now) {
+    const current = record?.quotes?.[side];
+    return Boolean(current
+      && String(current.tokenId) === String(market?.tokens?.[side])
+      && current.bestBid != null && Number.isFinite(Number(current.bestBid))
+      && current.updatedAt <= now && now - current.updatedAt <= 3000
+      && current.exchangeAt <= now && now - current.exchangeAt <= 3000);
+  }
+
   attemptEntry(record, market, schedule, triggerSide, now) {
     const account = this.accounts['5m'];
     const side = oppositeSide(triggerSide);
@@ -738,6 +754,17 @@ class FairValueEdgeBot extends ClobDipStrategyBot {
       takeProfitPrice: TAKE_PROFIT_BID,
       takeProfitOrderActive: true,
       takeProfitPending: false,
+      lastObservedBid: null,
+      lastObservedBidAt: null,
+      peakBid: null,
+      peakBidAt: null,
+      lastTradePrice: null,
+      lastTradeAt: null,
+      peakTradePrice: null,
+      peakTradeAt: null,
+      takeProfitTriggerPrice: null,
+      takeProfitTriggerSource: null,
+      takeProfitTriggeredAt: null,
       lastExitEvaluationAt: null,
       slotSecond: Math.floor((now - Number(market.start)) / 1000),
     };
@@ -860,15 +887,18 @@ class FairValueEdgeBot extends ClobDipStrategyBot {
     return true;
   }
 
-  closeAtSyntheticTakeProfit(position, now) {
+  closeAtSyntheticTakeProfit(position, now, triggerSource = 'BID', triggerPrice = TAKE_PROFIT_BID) {
     const account = this.accounts['5m'];
     const remainingShares = Math.max(0, Number(position.shares) || 0);
     if (remainingShares <= EPS) return false;
     const credit = Number((remainingShares * TAKE_PROFIT_CREDIT_PER_SHARE).toFixed(5));
-    const reason = 'SYNTHETIC_TAKE_PROFIT_BID_0.99_CREDIT_1.00';
+    const reason = `SYNTHETIC_TAKE_PROFIT_${triggerSource}_0.99_CREDIT_1.00`;
     position.proceeds = Number((Number(position.proceeds || 0) + credit).toFixed(5));
     position.payout = position.proceeds;
     position.exitReason = reason;
+    position.takeProfitTriggerPrice = Number(triggerPrice);
+    position.takeProfitTriggerSource = triggerSource;
+    position.takeProfitTriggeredAt = now;
     position.closedAt = now;
     position.status = 'CLOSED_BY_TAKE_PROFIT';
     position.takeProfitPrice = TAKE_PROFIT_BID;
@@ -887,12 +917,67 @@ class FairValueEdgeBot extends ClobDipStrategyBot {
       / (Number(position.initialShares) || remainingShares);
     position.shares = Number(position.initialShares) || remainingShares;
     position.mark = null;
+    if (position.provisionalLossRecorded) {
+      position.provisionalSettlementAdjustment = Number((position.pnl
+        - Number(position.provisionalPnl || 0)).toFixed(5));
+      position.provisionalFinalPayout = Number(position.payout || 0);
+      position.provisionalReconciledAt = this.now();
+      position.provisionalReconciliationSource = 'LATE_LAST_TRADE_TAKE_PROFIT';
+      position.provisionalLossReason = 'LATE_CONFIRMED_TAKE_PROFIT_TRADE';
+    }
     account.cash += credit;
     account.positions = account.positions.filter(item => item.id !== position.id);
     account.history.unshift(position);
     this.dirty = true;
-    this.log(`${position.side}: fresh bid reached $0.99; synthetic take-profit credited $1.00 per remaining share and realized ${position.pnl >= 0 ? '+' : ''}$${position.pnl.toFixed(2)} net.`);
+    this.log(`${position.side}: ${triggerSource === 'LAST_TRADE' ? 'confirmed last trade' : 'fresh best bid'} reached $${Number(triggerPrice).toFixed(3)}; synthetic take-profit credited $1.00 per remaining share and realized ${position.pnl >= 0 ? '+' : ''}$${position.pnl.toFixed(2)} net.`);
     return true;
+  }
+
+  handleClobQuoteMessage(message, market = this.records['5m']?.market) {
+    if (Array.isArray(message)) {
+      for (const item of message) this.handleClobQuoteMessage(item, market);
+      return;
+    }
+    super.handleClobQuoteMessage(message, market);
+    if (!message || typeof message !== 'object'
+      || String(message.event_type || message.eventType || '') !== 'last_trade_price'
+      || !market) return;
+
+    const tokenId = String(message.asset_id || message.assetId || '');
+    const side = SIDES.find(candidate => String(market.tokens?.[candidate]) === tokenId);
+    const price = Number(message.price);
+    const shares = Number(message.size);
+    const at = eventTimestampMs(message.timestamp);
+    const now = this.now();
+    if (!side || !(price > 0 && price < 1) || !(shares > 0)
+      || at == null || at < Number(market.start) || at >= Number(market.end)
+      || at > now + 1000 || now - at > 10_000) return;
+
+    this.clobQuoteWebSocket.lastMessageAt = now;
+    this.clobQuoteWebSocket.lastTradeAt = now;
+    this.clobQuoteWebSocket.error = null;
+    let closedOnTrade = false;
+    for (const position of [...(this.accounts['5m'].positions || [])]) {
+      if (position.marketId !== market.id || position.side !== side
+        || String(position.tokenId) !== tokenId || at + 1000 < Number(position.openedAt || 0)) continue;
+      let tradeChanged = false;
+      if (position.lastTradeAt == null || at - Number(position.lastTradeAt) >= 1000) {
+        position.lastTradePrice = price;
+        position.lastTradeAt = at;
+        tradeChanged = true;
+      }
+      if (position.peakTradePrice == null || price > Number(position.peakTradePrice)) {
+        position.peakTradePrice = price;
+        position.peakTradeAt = at;
+        tradeChanged = true;
+      }
+      if (tradeChanged) this.dirty = true;
+      if (price >= TAKE_PROFIT_BID) {
+        closedOnTrade = this.closeAtSyntheticTakeProfit(position, at, 'LAST_TRADE', price)
+          || closedOnTrade;
+      }
+    }
+    if (closedOnTrade) this.updateRecoveryState(now);
   }
 
   markExpiredPositionsAsProvisional(now) {
@@ -930,6 +1015,7 @@ class FairValueEdgeBot extends ClobDipStrategyBot {
         - Number(trade.provisionalPnl || 0)).toFixed(5));
       trade.provisionalFinalPayout = Number(trade.payout || 0);
       trade.provisionalReconciledAt = now;
+      trade.provisionalReconciliationSource = 'OFFICIAL_SETTLEMENT';
       changed = true;
       this.log(`${trade.side}: official settlement reconciled provisional $${Number(trade.provisionalPayout || 0).toFixed(2)} payout to $${Number(trade.payout || 0).toFixed(2)}; final net P&L ${Number(trade.pnl || 0) >= 0 ? '+' : ''}$${Number(trade.pnl || 0).toFixed(2)}.`);
     }
@@ -958,10 +1044,24 @@ class FairValueEdgeBot extends ClobDipStrategyBot {
         || hadTakeProfitPrice !== TAKE_PROFIT_BID) {
         this.dirty = true;
       }
-      if (!takeProfitEligible || !this.freshQuote(record, market, position.side, now)) continue;
+      if (!takeProfitEligible || !this.freshExitQuote(record, market, position.side, now)) continue;
       const bid = Number(record.quotes[position.side]?.bestBid);
-      if (Number.isFinite(bid) && bid >= TAKE_PROFIT_BID) {
-        this.closeAtSyntheticTakeProfit(position, now);
+      if (!Number.isFinite(bid)) continue;
+      const bidAt = Number(record.quotes[position.side]?.exchangeAt);
+      let bidChanged = false;
+      if (position.lastObservedBid == null || bid !== Number(position.lastObservedBid)) {
+        position.lastObservedBid = bid;
+        position.lastObservedBidAt = Number.isFinite(bidAt) ? bidAt : now;
+        bidChanged = true;
+      }
+      if (position.peakBid == null || bid > Number(position.peakBid)) {
+        position.peakBid = bid;
+        position.peakBidAt = Number.isFinite(bidAt) ? bidAt : now;
+        bidChanged = true;
+      }
+      if (bidChanged) this.dirty = true;
+      if (bid >= TAKE_PROFIT_BID) {
+        this.closeAtSyntheticTakeProfit(position, now, 'BID', bid);
       }
     }
     schedule.exitPolicy = STRATEGY.exitRule;
@@ -1252,7 +1352,7 @@ class FairValueEdgeBot extends ClobDipStrategyBot {
             const marketNow = record.market;
             const quoteNow = marketNow
               && Number(marketNow.start) === Number(position.windowStart)
-              && this.freshQuote(record, marketNow, position.side, now)
+              && this.freshExitQuote(record, marketNow, position.side, now)
               ? record.quotes[position.side] : null;
             const bestBid = quoteNow?.bestBid != null && Number.isFinite(Number(quoteNow.bestBid))
               ? Number(quoteNow.bestBid) : null;

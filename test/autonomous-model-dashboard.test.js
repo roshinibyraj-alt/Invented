@@ -105,7 +105,7 @@ test('mobile dashboard renders martingale sizing, band, stops, and paper positio
   assert.match(elements.get('downSignal').textContent, /SIGNAL IN BAND → BUY UP · 20 shares/);
   assert.equal(elements.get('openCount').textContent, '1');
   assert.match(elements.get('positions').innerHTML, /Entry 2 · signal UP → buy DOWN · 10\.00 shares · entry \$0\.660/);
-  assert.match(elements.get('positions').innerHTML, /TP bid ≥ \$0\.990 · credits \$1\/share/);
+  assert.match(elements.get('positions').innerHTML, /TP held-side bid\/trade ≥ \$0\.990 · credits \$1\/share/);
   assert.doesNotMatch(elements.get('positions').innerHTML, /profit-only|cutoff/i);
   assert.match(elements.get('history').innerHTML, /UP · WIN/);
 });
@@ -201,7 +201,7 @@ test('dashboard explains the new band, martingale, take-profit, and settlement r
   assert.match(html, /signal-side ask in the \$0\.65–&lt;\$0\.68 band buys the opposite token/i);
   assert.match(html, /Normal sizing is 80, 40, 20, 10, then 5 shares/i);
   assert.match(html, /800, 400, 200, 100, then 50 shares/i);
-  assert.match(html, /fresh bid at or above \$0\.99/i);
+  assert.match(html, /fresh held-side bid or confirmed trade at or above \$0\.99/i);
   assert.match(html, /provisionally as a \$0 payout/i);
   assert.match(html, /reconcile the payout, account P&amp;L, and recovery state/i);
   assert.match(html, /no stop-loss is used/i);

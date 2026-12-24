@@ -31,6 +31,7 @@ test('compact dashboard exposes reversed sizing and the preserved-ledger migrati
       priceBandAppliesTo: 'signal-side ask only',
       takeProfitPrice: 0.99,
       takeProfitCreditPerShare: 1,
+      takeProfitTriggerSources: ['BEST_BID', 'LAST_TRADE'],
       expiryFallbackPayoutPerShare: 0,
       reconcileAtOfficialSettlement: true,
       continueWhileSettlementPending: true,
@@ -69,6 +70,7 @@ test('compact dashboard exposes reversed sizing and the preserved-ledger migrati
   assert.deepEqual(result.strategy.recoverySizingLadder, [800, 400, 200, 100, 50]);
   assert.equal(result.strategy.takeProfitPrice, 0.99);
   assert.equal(result.strategy.takeProfitCreditPerShare, 1);
+  assert.deepEqual(result.strategy.takeProfitTriggerSources, ['BEST_BID', 'LAST_TRADE']);
   assert.equal(result.strategy.continueWhileSettlementPending, true);
   assert.equal(result.strategy.liveTradingEnabled, false);
   assert.equal(result.currentWindow.requiredSignalSide, 'DOWN');
@@ -529,7 +531,7 @@ test('root and paired routes serve the reversed BTC band martingale paper dashbo
   assert.match(html, /Normal sizing is 80, 40, 20, 10, then 5 shares/i);
   assert.match(html, /800, 400, 200, 100, then 50 shares/i);
   assert.doesNotMatch(html, /bid reaches \$0\.36 or lower/i);
-  assert.match(html, /fresh bid at or above \$0\.99/i);
+  assert.match(html, /fresh held-side bid or confirmed trade at or above \$0\.99/i);
   assert.match(html, /provisionally as a \$0 payout/i);
   assert.match(html, /No three-minute entry cutoff applies/i);
   assert.match(html, /PAPER ONLY/i);

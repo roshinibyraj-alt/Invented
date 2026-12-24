@@ -58,7 +58,7 @@ test('strategy metadata states reversed sides, synthetic take-profit, and paper-
   const strategy = FairValueEdgeBot.STRATEGY;
   assert.equal(strategy.liveTradingEnabled, false);
   assert.equal(strategy.mode, 'PAPER');
-  assert.equal(strategy.version, 4);
+  assert.equal(strategy.version, 5);
   assert.equal(strategy.entryDelaySeconds, 30);
   assert.equal(strategy.triggerPriceMin, 0.65);
   assert.equal(strategy.triggerPriceMaxExclusive, 0.68);
@@ -72,6 +72,7 @@ test('strategy metadata states reversed sides, synthetic take-profit, and paper-
   assert.equal(strategy.stopLossBid, null);
   assert.equal(strategy.takeProfitPrice, 0.99);
   assert.equal(strategy.takeProfitCreditPerShare, 1);
+  assert.deepEqual([...strategy.takeProfitTriggerSources], ['BEST_BID', 'LAST_TRADE']);
   assert.equal(strategy.expiryFallbackPayoutPerShare, 0);
   assert.equal(strategy.continueWhileSettlementPending, true);
   assert.match(strategy.entryRule, /wait 30 seconds/i);
@@ -80,7 +81,7 @@ test('strategy metadata states reversed sides, synthetic take-profit, and paper-
   assert.match(strategy.sizing, /800, 400, 200, 100, then 50/);
   assert.match(strategy.priceBandAppliesTo, /signal-side ask only/);
   assert.match(strategy.recoveryRule, /negative combined net P&L/i);
-  assert.match(strategy.exitRule, /bid reaches \$0\.99/i);
+  assert.match(strategy.exitRule, /best bid or a confirmed last trade reaches \$0\.99/i);
   assert.match(strategy.exitRule, /provisional \$0 payout/i);
   assert.doesNotMatch(strategy.entryRule, /probability|edge|cooldown|three-minute/i);
 });
@@ -198,6 +199,94 @@ test('a fresh $0.99 bid closes the position with a synthetic $1-per-share credit
   assert.ok(Math.abs(trade.pnl - (80 - trade.cost - trade.entryFees)) < 0.00001);
   assert.equal(trade.sales.at(-1).price, 0.99);
   assert.equal(trade.sales.at(-1).creditPerShare, 1);
+});
+
+test('a fresh bid-only book can trigger take-profit even when the ask side is empty', () => {
+  const f = makeFixture();
+  f.tick(30);
+  const now = START + 31_000;
+  f.setNow(now);
+  const record = f.bot.records['5m'];
+  record.quotes.DOWN = quote({
+    asset_id: f.market.tokens.DOWN,
+    timestamp: now,
+    asks: [],
+    bids: [{ price: '0.99', size: '100' }],
+  }, f.market, 'DOWN', now);
+  assert.equal(f.bot.freshQuote(record, f.market, 'DOWN', now), false);
+  assert.equal(f.bot.snapshot(now).accounts['5m'].positions[0].bestBidForExit, 0.99);
+
+  f.bot.managePositions(record, f.market, f.bot.scheduleFor(f.market), null, now);
+  const [trade] = f.bot.accounts['5m'].history;
+  assert.equal(trade.status, 'CLOSED_BY_TAKE_PROFIT');
+  assert.equal(trade.takeProfitTriggerSource, 'BID');
+  assert.equal(trade.takeProfitTriggerPrice, 0.99);
+  assert.equal(trade.payout, 80);
+});
+
+test('a confirmed held-side last trade above $0.99 triggers synthetic take-profit without a book quote', () => {
+  const f = makeFixture();
+  f.tick(30);
+  const now = START + 31_000;
+  f.setNow(now);
+  f.bot.records['5m'].quotes.DOWN = quote({
+    asset_id: f.market.tokens.DOWN,
+    timestamp: now,
+    asks: [],
+    bids: [],
+  }, f.market, 'DOWN', now);
+
+  f.bot.handleClobQuoteMessage({
+    event_type: 'last_trade_price',
+    asset_id: f.market.tokens.DOWN,
+    price: '0.9995',
+    size: '12',
+    side: 'BUY',
+    timestamp: now,
+  }, f.market);
+
+  assert.equal(f.bot.accounts['5m'].positions.length, 0);
+  const [trade] = f.bot.accounts['5m'].history;
+  assert.equal(trade.status, 'CLOSED_BY_TAKE_PROFIT');
+  assert.equal(trade.takeProfitTriggerSource, 'LAST_TRADE');
+  assert.equal(trade.takeProfitTriggerPrice, 0.9995);
+  assert.equal(trade.payout, 80);
+  assert.equal(trade.exitPrice, 1);
+  assert.equal(trade.pnl, 27.2);
+});
+
+test('a delayed pre-expiry last trade corrects the provisional $0 loss instead of waiting for settlement', async () => {
+  const f = makeFixture();
+  f.tick(30);
+  f.bot.data = {
+    getMarket: async id => ({ id }),
+    resolvedWinner: () => null,
+  };
+  await f.bot.settle(START + 300_000);
+  assert.equal(f.bot.accounts['5m'].positions[0].provisionalLossRecorded, true);
+
+  const receivedAt = START + 302_000;
+  f.setNow(receivedAt);
+  f.bot.handleClobQuoteMessage({
+    event_type: 'last_trade_price',
+    asset_id: f.market.tokens.DOWN,
+    price: '0.9995',
+    size: '12',
+    side: 'BUY',
+    timestamp: START + 299_000,
+  }, f.market);
+
+  assert.equal(f.bot.accounts['5m'].positions.length, 0);
+  const [trade] = f.bot.accounts['5m'].history;
+  assert.equal(trade.status, 'CLOSED_BY_TAKE_PROFIT');
+  assert.equal(trade.provisionalLossRecorded, true);
+  assert.equal(trade.provisionalPayout, 0);
+  assert.equal(trade.provisionalFinalPayout, 80);
+  assert.equal(trade.provisionalSettlementAdjustment, 80);
+  assert.equal(trade.provisionalReconciledAt, receivedAt);
+  assert.equal(trade.provisionalReconciliationSource, 'LATE_LAST_TRADE_TAKE_PROFIT');
+  assert.equal(trade.provisionalLossReason, 'LATE_CONFIRMED_TAKE_PROFIT_TRADE');
+  assert.equal(trade.pnl, 27.2);
 });
 
 test('missed take-profit counts provisionally at $0, permits the next window, and reconciles official payout', async () => {

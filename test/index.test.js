@@ -30,7 +30,7 @@ test('paper startup banner describes reversed sides and descending sizing', () =
   assert.match(source, /signal-side ask >= \$0\.65 and < \$0\.68/i);
   assert.match(source, /80\/40\/20\/10\/5 shares/i);
   assert.match(source, /800\/400\/200\/100\/50/i);
-  assert.match(source, /fresh \$0\.99 bid triggers synthetic \$1\/share take-profit/i);
+  assert.match(source, /fresh held-side best bid or confirmed last trade >= \$0\.99 triggers synthetic \$1\/share take-profit/i);
   assert.match(source, /provisional \$0 payout at window end and reconcile at official resolution/i);
   assert.match(source, /startingCapital: STARTING_CAPITAL/);
   assert.match(source, /no live orders are enabled/i);
