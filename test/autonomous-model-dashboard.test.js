@@ -105,8 +105,8 @@ test('mobile dashboard renders martingale sizing, band, stops, and paper positio
   assert.match(elements.get('downSignal').textContent, /SIGNAL IN BAND → BUY UP · 20 shares/);
   assert.equal(elements.get('openCount').textContent, '1');
   assert.match(elements.get('positions').innerHTML, /Entry 2 · signal UP → buy DOWN · 10\.00 shares · entry \$0\.660/);
-  assert.match(elements.get('positions').innerHTML, /Stop-loss \$0\.360 · triggered, sweeping bids/);
-  assert.doesNotMatch(elements.get('positions').innerHTML, /take-profit|profit-only|cutoff/i);
+  assert.match(elements.get('positions').innerHTML, /No stop-loss or take-profit · hold to settlement/);
+  assert.doesNotMatch(elements.get('positions').innerHTML, /profit-only|cutoff/i);
   assert.match(elements.get('history').innerHTML, /UP · WIN/);
 });
 
@@ -201,8 +201,8 @@ test('dashboard explains the new band, martingale, stops, and settlement rules',
   assert.match(html, /signal-side ask in the \$0\.65–&lt;\$0\.68 band buys the opposite token/i);
   assert.match(html, /Normal sizing is 80, 40, 20, 10, then 5 shares/i);
   assert.match(html, /800, 400, 200, 100, then 50 shares/i);
-  assert.match(html, /when the best bid reaches \$0\.36 or lower/i);
-  assert.match(html, /Entries 3, 4, and 5 have no stop-loss and no take-profit/i);
+  assert.match(html, /All five entries remain open through price drops/i);
+  assert.match(html, /No stop-loss or take-profit/i);
   assert.match(html, /No three-minute entry cutoff applies/i);
   assert.match(html, /simulations based on visible book depth and fees/i);
   assert.doesNotMatch(html, /Shadow test · signals 2 and 3/);

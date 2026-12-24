@@ -47,7 +47,7 @@
       <div class="stat"><span>Signal-side band</span><b id="band">≥ $0.65 and &lt; $0.68</b></div>
       <div class="stat"><span>Entries this window</span><b id="entryProgress">0 / 5</b></div>
       <div class="stat"><span>Next buy / size</span><b id="nextEntry">Opposite side · 80 shares</b></div>
-      <div class="stat"><span>Stop-loss</span><b>First 2 only · bid ≤ $0.36</b></div>
+      <div class="stat"><span>Stop-loss</span><b>None · hold to resolution</b></div>
     </div>
     <div class="quotes" style="margin-top:9px">
       <div class="side"><h3>UP</h3><div id="upAsk" class="price">—</div><div id="upQuoteMeta" class="detail">Waiting for CLOB WebSocket</div><div id="upSignal" class="detail">Checking entry band</div></div>
@@ -55,7 +55,7 @@
     </div>
     <div class="grid">
       <div class="stat"><span>Normal size sequence</span><b id="entrySequence">80 → 40 → 20 → 10 → 5 shares</b></div>
-      <div class="stat"><span>Exit plan</span><b>First 2 stop; last 3 settle</b></div>
+      <div class="stat"><span>Exit plan</span><b>All entries settle</b></div>
       <div class="stat"><span>Profit target</span><b>None</b></div>
       <div class="stat"><span>Execution</span><b>Paper market simulation + fees</b></div>
       <div class="stat"><span>Recovery sizing</span><b id="recoveryStatus">Normal · 80-share first entry</b></div>
@@ -87,8 +87,7 @@
       <div class="list" style="margin-top:9px">
         <div class="row"><div class="rowMain"><b>Reversed side entry</b><small>Wait 30 seconds after the five-minute window opens. A fresh UP or DOWN signal-side ask in the $0.65–&lt;$0.68 band buys the opposite token. The band filters the signal-side quote only; the opposite-side buy uses its current ask without that band. After each fill, the just-bought side becomes the next signal side, so purchased sides alternate.</small></div></div>
         <div class="row"><div class="rowMain"><b>Five-entry sizing</b><small>Normal sizing is 80, 40, 20, 10, then 5 shares. Each tranche must fill fully from visible asks; no partial tranche is recorded. The opposite-side purchase is limited by visible depth and available paper cash.</small></div></div>
-        <div class="row"><div class="rowMain"><b>First two stop-losses</b><small>Entries 1 and 2 trigger a market-simulated sell when the best bid reaches $0.36 or lower. The bot sweeps available visible bids, includes exit fees, and keeps retrying any unfilled remainder while the stop remains triggered.</small></div></div>
-        <div class="row"><div class="rowMain"><b>Final three entries</b><small>Entries 3, 4, and 5 have no stop-loss and no take-profit. They stay open until official market settlement. No three-minute entry cutoff applies.</small></div></div>
+        <div class="row"><div class="rowMain"><b>No stop-loss or take-profit</b><small>All five entries remain open through price drops and stay in the paper account until official market settlement. No early sell is triggered by the bid price. No three-minute entry cutoff applies.</small></div></div>
         <div class="row"><div class="rowMain"><b>Loss recovery sizing</b><small>If a completed window with at least two filled entries ends with negative combined net P&amp;L after fees, later windows use 800, 400, 200, 100, then 50 shares. Keep recovery sizing until cumulative net P&amp;L since the loss covers the loss plus $20; normal 80, 40, 20, 10, 5 sizing resumes the following window.</small></div></div>
         <div class="row"><div class="rowMain"><b>Paper-only limitations</b><small>Order fills are simulations based on visible book depth and fees. Settlement may lose the full cost of a position. This strategy is not a profitability guarantee.</small></div></div>
       </div>
@@ -98,7 +97,7 @@
   <section class="card">
     <details><summary>Recent activity</summary><div id="events" class="list" style="margin-top:8px"><div class="empty">No activity yet</div></div></details>
   </section>
-  <div class="foot">PAPER ONLY · Signal-side band triggers opposite-side buys · last 3 entries have no stop or take-profit · no live orders</div>
+  <div class="foot">PAPER ONLY · Signal-side band triggers opposite-side buys · every entry holds to official resolution · no live orders</div>
 </main>
 <script>
   const $=id=>document.getElementById(id);
@@ -183,9 +182,7 @@
     renderSide('UP',w);renderSide('DOWN',w);
     $('positions').innerHTML=(a.positions||[]).length?(a.positions||[]).map(p=>{
       const pnl=num(p.unrealizedPnl);
-      const stopText=p.stopLossBid==null
-        ?'No stop-loss or take-profit · hold to settlement'
-        :`Stop-loss ${price(p.stopLossBid)} · ${p.stopLossActive?'triggered, sweeping bids':'waiting for bid'}`;
+      const stopText='No stop-loss or take-profit · hold to settlement';
       return `<div class="row"><div class="rowMain"><b>Entry ${Number(p.entryIndex||0)} · signal ${esc(p.signalSide||'—')} → buy ${esc(p.side)} · ${Number(p.shares||0).toFixed(2)} shares · entry ${price(p.entryPrice)}</b><small>${when(p.openedAt)} · signal ask ${price(p.signalPrice)} · best bid ${price(p.bestBidForExit)} · cost ${money(p.totalCost)}</small><small>${stopText}</small></div><span class="${pnl==null?'amber':pnl>=0?'green':'red'}">${pnl==null?'Unpriced':money(pnl)}</span></div>`;
     }).join(''):'<div class="empty">No open positions</div>';
     $('tradeCount').textContent=`${a.totalClosed||0} closed`;

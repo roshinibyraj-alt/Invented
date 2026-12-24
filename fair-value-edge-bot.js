@@ -15,8 +15,8 @@ const RECOVERY_BASE_SHARES = RECOVERY_ENTRY_SIZES[0];
 const LEGACY_RECOVERY_BASE_SHARES = 50;
 const RECOVERY_PROFIT_TARGET_USD = 20;
 const MAX_ENTRIES_PER_WINDOW = 5;
-const STOP_LOSS_ENTRIES = 2;
-const STOP_LOSS_BID = 0.36;
+const STOP_LOSS_ENTRIES = 0;
+const STOP_LOSS_BID = null;
 const PREVIOUS_STRATEGY_ID = 'invented-btc5m-window-band-martingale-v1';
 const LEGACY_STRATEGY_ID = 'invented-btc5m-fair-value-edge-v2';
 const PREVIOUS_STRATEGY_IDS = Object.freeze([
@@ -45,15 +45,15 @@ const STRATEGY = Object.freeze({
   recoverySizingLadder: RECOVERY_ENTRY_SIZES,
   recoveryProfitTargetUsd: RECOVERY_PROFIT_TARGET_USD,
   maxEntriesPerWindow: MAX_ENTRIES_PER_WINDOW,
-  stopLossEntries: STOP_LOSS_ENTRIES,
-  stopLossBid: STOP_LOSS_BID,
+  stopLossEntries: 0,
+  stopLossBid: null,
   sideMapping: 'An UP-side band signal buys DOWN; a DOWN-side band signal buys UP.',
   priceBandAppliesTo: 'The signal-side ask only; the opposite-side buy uses its current ask without the $0.65–<$0.68 band.',
-  entryRule: 'For each BTC five-minute window, wait 30 seconds after open. When a fresh signal-side ask is at least $0.65 and below $0.68, buy the opposite side at its current fresh ask; the numeric band applies only to the signal side, not the purchased side. The first eligible signal side may be either side. Later entries signal from the side just bought and purchase the opposite side, so purchased sides alternate. Normal sizing uses 80, 40, 20, 10, then 5 shares; after a completed window with at least two entries resolves at a combined net loss, recovery sizing uses 800, 400, 200, 100, then 50 shares. Recovery sizing remains active until cumulative net P&L since the loss reaches that loss plus $20; normal sizing resumes on the following window. Stop after five total entries.',
+  entryRule: 'For each BTC five-minute window, wait 30 seconds after open. When a fresh signal-side ask is at least $0.65 and below $0.68, buy the opposite side at its current fresh ask; the numeric band applies only to the signal side, not the purchased side. The first eligible signal side may be either side. Later entries signal from the side just bought and purchase the opposite side, so purchased sides alternate. Normal sizing uses 80, 40, 20, 10, then 5 shares; after a completed window with at least two entries resolves at a combined net loss, recovery sizing uses 800, 400, 200, 100, then 50 shares. Recovery sizing remains active until cumulative net P&L since the loss reaches that loss plus $20; normal sizing resumes on the following window. Stop after five total entries. There is no stop-loss.',
   sizing: 'Five total full-size tranches per window: normally 80, 40, 20, 10, then 5 shares; recovery mode uses 800, 400, 200, 100, then 50 shares. The $0.65–<$0.68 band applies to the signal-side ask only. The opposite-side buy sweeps current visible asks without that band, limited by available cash and depth. Fees reduce paper cash and are included in net P&L.',
   recoveryRule: 'A completed window with at least two filled entries and negative combined realized P&L after fees activates the descending 800, 400, 200, 100, 50-share recovery ladder for subsequent windows. Keep recovery sizing active until cumulative realized net P&L since activation reaches the triggering window loss plus $20; normal 80, 40, 20, 10, 5-share sizing resumes on the following window. Recovery state is persisted in the existing paper ledger.',
-  execution: 'Paper-only taker simulation against fresh visible asks on the opposite buy side, without applying the signal-side price band to that buy. Fills use the market fee schedule and require the full share amount from available depth and cash. Stop-loss exits for the first two tranches sweep available visible bids and include exit fees. There is no wallet signing or live order submission.',
-  exitRule: 'Only entries 1 and 2 have a stop-loss: when the best bid reaches $0.36 or lower, simulate a market sell against available visible bids and retry any remaining shares while the stop condition remains true. Entries 3, 4, and 5 have no stop-loss and no take-profit; hold them for official settlement. No three-minute entry cutoff.',
+  execution: 'Paper-only taker simulation against fresh visible asks on the opposite buy side, without applying the signal-side price band to that buy. Fills use the market fee schedule and require the full share amount from available depth and cash. No stop-loss or take-profit exits; positions are held for official market resolution. There is no wallet signing or live order submission.',
+  exitRule: 'No stop-loss and no take-profit. Hold every filled position through official market resolution. No three-minute entry cutoff.',
   warning: 'Paper simulation only; fills depend on visible book depth and fees, and settlement can produce losses. Martingale sizing increases exposure quickly; this strategy is not a profitability guarantee.',
 });
 
@@ -568,7 +568,7 @@ class FairValueEdgeBot extends ClobDipStrategyBot {
       riskBudget: plan.totalCost,
       entryReason: `Entry ${entryIndex + 1}: ${triggerSide} signal ask $${triggerAsk.toFixed(3)} entered the $${TRIGGER_PRICE_MIN.toFixed(2)}–<$${TRIGGER_PRICE_MAX.toFixed(2)} band; bought ${plan.shares} ${side} shares at the opposite side's current ask${schedule.recoveryModeAtOpen ? ' using the descending recovery ladder' : ' using the descending normal ladder'}.`,
       peakBid: null,
-      stopLossBid: entryIndex < STOP_LOSS_ENTRIES ? STOP_LOSS_BID : null,
+      stopLossBid: null,
       stopLossActive: false,
       takeProfitPrice: null,
       takeProfitOrderActive: false,
@@ -596,7 +596,7 @@ class FairValueEdgeBot extends ClobDipStrategyBot {
       baseShares: schedule.baseShares,
       sizingVersion: STRATEGY.version,
       recoveryMode: Boolean(schedule.recoveryModeAtOpen),
-      stopLossBid: position.stopLossBid,
+      stopLossBid: null,
     });
     schedule.martingaleEntries = schedule.martingaleEntries.slice(0, MAX_ENTRIES_PER_WINDOW);
     schedule.signals[side] = { side, at: now };
@@ -613,10 +613,10 @@ class FairValueEdgeBot extends ClobDipStrategyBot {
       side, signalSide: triggerSide, signalAsk: triggerAsk, ask,
       entryIndex: entryIndex + 1, shares: plan.shares,
       averageEntryPrice: plan.entryPrice, fees: plan.fees, totalCost: plan.totalCost,
-      stopLossBid: position.stopLossBid, positionId: position.id,
+      stopLossBid: null, positionId: position.id,
       triggerId, evaluationAt: now,
     });
-    this.log(`Entry ${entryIndex + 1}/5: ${triggerSide} signal at $${triggerAsk.toFixed(3)} triggered a ${side} buy of ${plan.shares} paper shares at $${plan.entryPrice.toFixed(3)} average; total $${plan.totalCost.toFixed(2)} including fees${position.stopLossBid == null ? '; no stop-loss or take-profit' : `; stop-loss at $${position.stopLossBid.toFixed(2)}`}.`);
+    this.log(`Entry ${entryIndex + 1}/5: ${triggerSide} signal at $${triggerAsk.toFixed(3)} triggered a ${side} buy of ${plan.shares} paper shares at $${plan.entryPrice.toFixed(3)} average; total $${plan.totalCost.toFixed(2)} including fees; no stop-loss or take-profit.`);
     return true;
   }
 
@@ -696,38 +696,19 @@ class FairValueEdgeBot extends ClobDipStrategyBot {
   }
 
   managePositions(record, market, schedule, _indicator, now) {
-    const account = this.accounts['5m'];
-    const fees = feeSchedule(market);
-    if (!fees) return;
-    for (const position of [...account.positions]) {
-      if (position.windowStart !== Number(market.start)
-        || position.strategyId !== STRATEGY.id
-        || !this.freshQuote(record, market, position.side, now)) continue;
-      const quoteNow = record.quotes[position.side];
-      const bid = Number(quoteNow.bestBid);
-      if (!Number.isFinite(bid)) continue;
-      const hasStopLoss = Number(position.entryIndex) <= STOP_LOSS_ENTRIES;
-      position.stopLossBid = hasStopLoss ? STOP_LOSS_BID : null;
-      position.stopLossActive = Boolean(hasStopLoss && bid <= STOP_LOSS_BID + EPS);
+    for (const position of this.accounts['5m'].positions || []) {
+      const hadLegacyExitMarker = position.stopLossBid != null || position.stopLossActive
+        || position.activeStopBid != null;
+      position.stopLossBid = null;
+      position.stopLossActive = false;
       position.stopLossCooldownRemainingMs = 0;
+      position.activeStopBid = null;
+      position.stopDistance = null;
       position.minimumProfitableBid = null;
       position.takeProfitPrice = null;
       position.takeProfitOrderActive = false;
       position.takeProfitPending = false;
-      if (position.stopLossActive) {
-        const closed = this.closePosition(
-          position, record, market, now, '$0.36 stop-loss market sell', { allowLoss: true },
-        );
-        if (!closed) {
-          this.recordTriggerAttempt(schedule, {
-            triggerId: position.triggerId,
-            status: 'STOP_LOSS_WAITING_FOR_BID_DEPTH',
-            at: now, side: position.side, entryIndex: position.entryIndex,
-            bid, stopLossBid: STOP_LOSS_BID, remainingShares: position.shares,
-          });
-        }
-      }
-      position.lastExitEvaluationAt = now;
+      if (hadLegacyExitMarker) this.dirty = true;
     }
     schedule.exitPolicy = STRATEGY.exitRule;
   }
@@ -834,6 +815,13 @@ class FairValueEdgeBot extends ClobDipStrategyBot {
       }
     }
     this.accounts = saved.accounts;
+    for (const position of this.accounts['5m'].positions) {
+      position.stopLossBid = null;
+      position.stopLossActive = false;
+      position.stopLossCooldownRemainingMs = 0;
+      position.activeStopBid = null;
+      position.stopDistance = null;
+    }
     this.events = Array.isArray(saved.events) ? saved.events : [];
     this.tradeSequence = Number(saved.tradeSequence) || 0;
     this.ledgerReset = saved.ledgerReset || null;
@@ -862,7 +850,8 @@ class FairValueEdgeBot extends ClobDipStrategyBot {
         entriesTaken: Math.max(0, Math.min(MAX_ENTRIES_PER_WINDOW, Number(prior.entriesTaken) || 0)),
         lastEntrySide: SIDES.includes(prior.lastEntrySide) ? prior.lastEntrySide : null,
         martingaleEntries: Array.isArray(prior.martingaleEntries)
-          ? prior.martingaleEntries.slice(0, MAX_ENTRIES_PER_WINDOW) : [],
+          ? prior.martingaleEntries.slice(0, MAX_ENTRIES_PER_WINDOW)
+            .map(entry => ({ ...entry, stopLossBid: null })) : [],
         baseShares: Number(prior.baseShares) > 0
           ? Number(prior.baseShares)
           : this.recoveryState.active ? RECOVERY_BASE_SHARES : FIRST_ENTRY_SHARES,
@@ -972,7 +961,8 @@ class FairValueEdgeBot extends ClobDipStrategyBot {
           : schedule.lastEntrySide,
         sideMapping: STRATEGY.sideMapping,
         priceBandAppliesTo: STRATEGY.priceBandAppliesTo,
-        martingaleEntries: schedule?.martingaleEntries || [],
+        martingaleEntries: (schedule?.martingaleEntries || [])
+          .map(entry => ({ ...entry, stopLossBid: null })),
         windowSpentUsd: schedule?.windowSpentUsd ?? 0,
         exitPolicy: STRATEGY.exitRule,
         triggerStates: schedule?.triggerStates || currentWindow.triggerStates,
@@ -984,7 +974,7 @@ class FairValueEdgeBot extends ClobDipStrategyBot {
             positionId: position.id, side: position.side, shares: position.initialShares,
             ask: position.entryPrice, openedAt: position.openedAt, status: position.status,
             entrySecond: position.slotSecond, totalCost: position.totalCost,
-            entryIndex: position.entryIndex, stopLossBid: position.stopLossBid,
+            entryIndex: position.entryIndex, stopLossBid: null,
             exitReason: position.exitReason,
           })),
       },
@@ -1004,19 +994,15 @@ class FairValueEdgeBot extends ClobDipStrategyBot {
             return {
               ...position,
               bestBidForExit: bestBid,
-              stopLossActive: Number(position.entryIndex) <= STOP_LOSS_ENTRIES
-                && bestBid != null && bestBid <= STOP_LOSS_BID + EPS,
+              stopLossActive: false,
               stopLossCooldownRemainingMs: 0,
-              stopLossBid: Number(position.entryIndex) <= STOP_LOSS_ENTRIES
-                ? STOP_LOSS_BID : null,
+              stopLossBid: null,
               minimumProfitableBid: null,
               takeProfitPrice: null,
               takeProfitOrderActive: false,
               takeProfitPending: false,
-              activeStopBid: Number(position.entryIndex) <= STOP_LOSS_ENTRIES
-                ? STOP_LOSS_BID : null,
-              stopDistance: Number(position.entryIndex) <= STOP_LOSS_ENTRIES && bestBid != null
-                ? Number(Math.max(0, bestBid - STOP_LOSS_BID).toFixed(5)) : null,
+              activeStopBid: null,
+              stopDistance: null,
               takeProfitDistance: null,
             };
           }),

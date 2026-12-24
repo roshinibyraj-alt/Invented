@@ -68,8 +68,8 @@ test('strategy metadata states reversed sides, descending ladders, and paper-onl
   assert.deepEqual([...strategy.recoverySizingLadder], [800, 400, 200, 100, 50]);
   assert.equal(strategy.recoveryProfitTargetUsd, 20);
   assert.equal(strategy.maxEntriesPerWindow, 5);
-  assert.equal(strategy.stopLossEntries, 2);
-  assert.equal(strategy.stopLossBid, 0.36);
+  assert.equal(strategy.stopLossEntries, 0);
+  assert.equal(strategy.stopLossBid, null);
   assert.match(strategy.entryRule, /wait 30 seconds/i);
   assert.match(strategy.sideMapping, /UP-side band signal buys DOWN/);
   assert.match(strategy.sizing, /80, 40, 20, 10, then 5/);
@@ -129,7 +129,7 @@ test('five entries reverse sides and descend from 80 to 5 shares, then stop', ()
   assert.deepEqual(positions.map(p => p.entryIndex), [1, 2, 3, 4, 5]);
   assert.deepEqual(positions.map(p => p.side), ['DOWN', 'UP', 'DOWN', 'UP', 'DOWN']);
   assert.deepEqual(positions.map(p => p.initialShares), [80, 40, 20, 10, 5]);
-  assert.deepEqual(positions.map(p => p.stopLossBid), [0.36, 0.36, null, null, null]);
+  assert.ok(positions.every(p => p.stopLossBid == null && p.stopLossActive === false));
   assert.ok(positions.every(p => p.takeProfitPrice == null && p.takeProfitOrderActive === false));
   assert.equal(f.bot.windowSchedules[String(START)].entriesTaken, 5);
 
@@ -154,31 +154,26 @@ test('each follow-on entry waits for the opposite side', () => {
   assert.equal(f.bot.accounts['5m'].positions[0].initialShares, 40);
 });
 
-test('first two entries stop at or below a $0.36 bid using available bid depth', () => {
+test('first two entries remain open when the bid falls below $0.36', () => {
   const f = makeFixture();
   f.tick(30, { upAsk: 0.66, downAsk: 0.66 });
   f.tick(31, { upAsk: 0.66, downAsk: 0.66, downBid: 0.65 });
-  const second = f.bot.accounts['5m'].positions.find(p => p.entryIndex === 2);
-  assert.ok(second);
-  f.tick(32, { upAsk: 0.66, downAsk: 0.66, upBid: 0.35, downBid: 0.35 });
-  const first = f.bot.accounts['5m'].history.find(p => p.entryIndex === 1);
-  const stoppedSecond = f.bot.accounts['5m'].history.find(p => p.entryIndex === 2);
-  assert.ok(first);
-  assert.ok(stoppedSecond);
-  assert.equal(first.exitReason, '$0.36 stop-loss market sell');
-  assert.equal(stoppedSecond.exitReason, '$0.36 stop-loss market sell');
-  assert.equal(stoppedSecond.sales[0].price, 0.35);
-  assert.ok(Number.isFinite(stoppedSecond.pnl));
+  f.tick(32, { upAsk: 0.50, downAsk: 0.50, upBid: 0.35, downBid: 0.35 });
+  assert.equal(f.bot.accounts['5m'].positions.length, 2);
+  assert.equal(f.bot.accounts['5m'].history.length, 0);
+  assert.ok(f.bot.accounts['5m'].positions.every(p =>
+    p.stopLossBid == null && p.stopLossActive === false && p.status === 'OPEN'));
 });
 
-test('entries three through five have no stop or take-profit even below $0.36', () => {
+test('all entries have no stop or take-profit and remain open below $0.36', () => {
   const f = makeFixture();
   for (let i = 0; i < 5; i += 1) f.tick(30 + i);
   f.tick(36, { upAsk: 0.70, downAsk: 0.70, upBid: 0.30, downBid: 0.30 });
-  const later = f.bot.accounts['5m'].positions.filter(p => p.entryIndex >= 3);
-  assert.equal(later.length, 3);
-  assert.ok(later.every(p => p.stopLossBid == null && p.takeProfitPrice == null));
-  assert.ok(later.every(p => p.status === 'OPEN'));
+  const positions = f.bot.accounts['5m'].positions;
+  assert.equal(positions.length, 5);
+  assert.equal(f.bot.accounts['5m'].history.length, 0);
+  assert.ok(positions.every(p =>
+    p.stopLossBid == null && p.takeProfitPrice == null && p.status === 'OPEN'));
 });
 
 test('there is no old three-minute entry cutoff', () => {
@@ -278,7 +273,7 @@ test('recovery state and current paper ledger restore without resetting marker o
   };
   f.bot.accounts['5m'].positions.push({
     id: 'preserved-open', side: 'UP', initialShares: 50, shares: 50,
-    cost: 33, entryFees: 0, proceeds: 0,
+    cost: 33, entryFees: 0, proceeds: 0, stopLossBid: 0.36, stopLossActive: true,
   });
   f.bot.ledgerReset = { requestId: FairValueEdgeBot.RESET_REQUEST_ID, permanentlyCleared: true };
   let saved;
@@ -291,6 +286,8 @@ test('recovery state and current paper ledger restore without resetting marker o
   assert.equal(restarted.recoveryState.active, true);
   assert.equal(restarted.recoveryState.targetNetPnlUsd, 40);
   assert.equal(restarted.accounts['5m'].positions[0].id, 'preserved-open');
+  assert.equal(restarted.accounts['5m'].positions[0].stopLossBid, null);
+  assert.equal(restarted.accounts['5m'].positions[0].stopLossActive, false);
   assert.equal(restarted.ledgerReset.requestId, FairValueEdgeBot.RESET_REQUEST_ID);
 });
 

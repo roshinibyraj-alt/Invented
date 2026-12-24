@@ -507,8 +507,8 @@ test('root and paired routes serve the reversed BTC band martingale paper dashbo
   assert.match(html, /id="tradeCount"/);
   assert.match(html, /Normal sizing is 80, 40, 20, 10, then 5 shares/i);
   assert.match(html, /800, 400, 200, 100, then 50 shares/i);
-  assert.match(html, /bid reaches \$0\.36 or lower/i);
-  assert.match(html, /Entries 3, 4, and 5 have no stop-loss and no take-profit/i);
+  assert.doesNotMatch(html, /bid reaches \$0\.36 or lower/i);
+  assert.match(html, /No stop-loss or take-profit/i);
   assert.match(html, /No three-minute entry cutoff applies/i);
   assert.match(html, /PAPER ONLY/i);
   assert.match(html, /color-scheme:\s*dark/i);

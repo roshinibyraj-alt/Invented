@@ -443,7 +443,7 @@ async function main() {
   bot.start();
   const server = startServer(bot, process.env.PORT || 3000);
 
-  console.log('MODE: PAPER ONLY -- Wait 30 seconds after each five-minute window opens. A fresh signal-side ask >= $0.65 and < $0.68 buys the opposite token at its current ask; the price band applies only to the signal side. Normal sizes are 80/40/20/10/5 shares; recovery sizes are 800/400/200/100/50 until the loss plus $20 is recovered. Entries 1 and 2 stop at a $0.36 best bid; entries 3–5 hold to settlement. Full-size paper fills use visible depth and fees. No live orders are enabled.');
+  console.log('MODE: PAPER ONLY -- Wait 30 seconds after each five-minute window opens. A fresh signal-side ask >= $0.65 and < $0.68 buys the opposite token at its current ask; the price band applies only to the signal side. Normal sizes are 80/40/20/10/5 shares; recovery sizes are 800/400/200/100/50 until the loss plus $20 is recovered. All positions hold to official market resolution with no stop-loss or take-profit. Full-size paper fills use visible depth and fees. No live orders are enabled.');
 
   let stopping = false;
   const shutdown = async () => {

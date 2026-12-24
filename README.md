@@ -9,7 +9,7 @@ The service paper-trades Polymarket BTC five-minute UP/DOWN markets. It never co
 - The first signal can come from either side. After a fill, the just-bought side becomes the next signal side, so purchased sides alternate.
 - Normal sizes descend by entry: `80, 40, 20, 10, 5` shares. A completed window with at least two entries and negative combined net P&L activates recovery sizing of `800, 400, 200, 100, 50` shares in later windows.
 - Keep recovery sizing until realized net P&L since activation covers the triggering loss plus `$20`; normal sizing resumes on the following window.
-- Entries 1 and 2 have a market-simulated stop when best bid reaches `$0.36` or lower. Entries 3–5 have no stop or take-profit and remain open for official resolution.
+- No entry has a stop-loss or take-profit. Every filled position remains open until official market resolution.
 
 The dashboard shows the signal-side band, opposite-side buy mapping, descending size ladders, open positions, recovery progress, recent closed trades, and paper equity. Full-size fills depend on visible CLOB depth and current fees. This paper simulation is not a profitability guarantee.
 
