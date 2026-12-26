@@ -523,7 +523,8 @@ test('root and paired routes serve the mobile 15-minute EMA crossover dashboard'
   assert.equal(html, paired);
   assert.match(html, /BTC 15m EMA crossover/i);
   assert.match(html, /Binance 1-minute closed candles/i);
-  assert.match(html, /A 9 EMA crossing above the 21 EMA signals BUY \/ UP/i);
+  assert.match(html, /At each new Polymarket 15-minute open/i);
+  assert.match(html, /Buy exactly 300 shares on the active EMA side at each new window open/i);
   assert.match(html, /id="upAsk"/);
   assert.match(html, /id="downAsk"/);
   assert.match(html, /id="indicatorChart"/);

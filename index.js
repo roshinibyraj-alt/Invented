@@ -477,7 +477,7 @@ async function main() {
   bot.start();
   const server = startServer(bot, process.env.PORT || 3000);
 
-  console.log('MODE: PAPER ONLY -- Binance BTCUSDT one-minute closed candles drive 9/21 EMA crosses for the current Polymarket 15-minute BTC market. BUY cross enters UP; SELL cross enters DOWN, 300 shares per cross. On an opposite cross, exit only with full visible bid depth and positive net P&L after fees; otherwise hold. Unclosed positions settle against the official market result. No wallet signing or live orders.');
+  console.log('MODE: PAPER ONLY -- Binance BTCUSDT one-minute closed candles drive the 9/21 EMA bias for the Polymarket 15-minute BTC market. At each new window open, enter 300 shares on the active bias (UP above, DOWN below); each later cross can add 300 more. On an opposite cross, exit only with full visible bid depth and positive net P&L after fees; otherwise hold. Unclosed positions settle against the official market result. No wallet signing or live orders.');
 
   let stopping = false;
   const shutdown = async () => {

@@ -56,7 +56,8 @@ test('real process permanently clears the confirmed prior ledger and restores th
     assert.ok(state, `HTTP startup timed out: ${output}`);
     assert.equal(state.strategy.id, Bot.STRATEGY.id);
     assert.match(state.strategy.name, /15m.*9\/21 EMA crossover/i);
-    assert.match(state.strategy.entryRule, /closed one-minute candles/i);
+    assert.match(state.strategy.entryRule, /new 15-minute Polymarket window open/i);
+    assert.match(state.strategy.entryRule, /each new closed-candle 9\/21 crossover/i);
     assert.match(state.strategy.exitRule, /fresh visible bid depth can fill all its shares/i);
     assert.match(state.strategy.exitRule, /still enter 300 shares on the new signal/i);
     assert.equal(state.strategy.targetShares, 300);

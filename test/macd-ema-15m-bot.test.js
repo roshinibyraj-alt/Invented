@@ -153,6 +153,191 @@ test('a crossover candle closing exactly when a 15-minute market opens belongs t
   assert.equal(schedule.pendingSignals[0].side, 'UP');
 });
 
+test('each new 15-minute window enters once on the latest closed-candle EMA bias', () => {
+  const marketStart = 1_800_000_900_000;
+  let now = marketStart - 1_000;
+  const bot = new MacdEma15mBot({ now: () => now, feed: emptyFeed(), marketData: {} });
+  const market = {
+    ...makeMarket(marketStart + 1_000),
+    start: marketStart,
+    end: marketStart + 15 * ONE_MINUTE,
+  };
+  const record = bot.records['15m'];
+  record.market = market;
+  const candles = shiftCandlesToSignalEnd(
+    makeCandles([...Array(30).fill(100), 102, 104, 106, 108]),
+    marketStart - 4 * ONE_MINUTE,
+  );
+  bot.feed.candles = candles;
+
+  now = marketStart + 1_000;
+  record.quotes = {
+    UP: quoteFor('up-token', now, { ask: 0.42, bid: 0.41 }),
+    DOWN: quoteFor('down-token', now, { ask: 0.58, bid: 0.57 }),
+  };
+  bot.consider('15m', now);
+
+  const account = bot.accounts['15m'];
+  const schedule = bot.windowSchedules[String(marketStart)];
+  assert.equal(account.positions.length, 1);
+  assert.equal(account.positions[0].side, 'UP');
+  assert.equal(account.positions[0].shares, 300);
+  assert.equal(account.positions[0].signalCandle.trigger, 'WINDOW_OPEN_ACTIVE_BIAS');
+  assert.equal(schedule.entriesOpened, 1);
+  assert.equal(schedule.signalEvents[0].entryType, 'WINDOW_OPEN_BIAS');
+  assert.equal(schedule.lastDecision.status, 'TRADED');
+
+  now += 1_000;
+  bot.consider('15m', now);
+  assert.equal(account.positions.length, 1);
+  assert.equal(schedule.entriesOpened, 1);
+});
+
+test('a boundary crossover is counted as the opening entry only once', () => {
+  const marketStart = 1_800_000_900_000;
+  let now = marketStart - 1_000;
+  const bot = new MacdEma15mBot({ now: () => now, feed: emptyFeed(), marketData: {} });
+  const market = {
+    ...makeMarket(marketStart + 1_000),
+    start: marketStart,
+    end: marketStart + 15 * ONE_MINUTE,
+  };
+  const record = bot.records['15m'];
+  record.market = market;
+  const candles = shiftCandlesToSignalEnd(
+    makeCandles([...Array(30).fill(100), 102, 104, 106, 108]),
+    marketStart,
+  );
+  bot.feed.candles = candles;
+  now = marketStart + 1_000;
+  record.quotes = {
+    UP: quoteFor('up-token', now),
+    DOWN: quoteFor('down-token', now, { ask: 0.58, bid: 0.57 }),
+  };
+
+  bot.consider('15m', now);
+  const schedule = bot.windowSchedules[String(marketStart)];
+  assert.equal(bot.accounts['15m'].positions.length, 1);
+  assert.equal(bot.accounts['15m'].positions[0].side, 'UP');
+  assert.equal(schedule.entriesOpened, 1);
+  assert.equal(schedule.signalEvents.filter(event => event.outcome?.status === 'TRADED').length, 1);
+  assert.equal(schedule.signalEvents.filter(event => event.entryType === 'CROSSOVER').length, 0);
+});
+
+test('a stale closed candle cannot carry an old EMA bias into a new window', () => {
+  const marketStart = 1_800_000_900_000;
+  let now = marketStart - 1_000;
+  const bot = new MacdEma15mBot({ now: () => now, feed: emptyFeed(), marketData: {} });
+  const market = {
+    ...makeMarket(marketStart + 1_000),
+    start: marketStart,
+    end: marketStart + 15 * ONE_MINUTE,
+  };
+  const record = bot.records['15m'];
+  record.market = market;
+  bot.feed.candles = shiftCandlesToSignalEnd(
+    makeCandles([...Array(30).fill(100), 102, 104, 106, 108]),
+    marketStart - 6 * ONE_MINUTE,
+  );
+  now = marketStart + 1_000;
+  record.quotes = {
+    UP: quoteFor('up-token', now),
+    DOWN: quoteFor('down-token', now, { ask: 0.58, bid: 0.57 }),
+  };
+
+  bot.consider('15m', now);
+  const schedule = bot.windowSchedules[String(marketStart)];
+  assert.equal(bot.accounts['15m'].positions.length, 0);
+  assert.equal(schedule.openBiasStatus, 'STALE_CLOSED_CANDLE_BIAS');
+  assert.equal(schedule.windowOpenBiasProcessed, true);
+});
+
+test('a running deployment does not backfill an opening-bias buy mid-window', () => {
+  const marketStart = 1_800_000_900_000;
+  let now = marketStart + 2 * ONE_MINUTE;
+  const bot = new MacdEma15mBot({ now: () => now, feed: emptyFeed(), marketData: {} });
+  const market = {
+    ...makeMarket(now),
+    start: marketStart,
+    end: marketStart + 15 * ONE_MINUTE,
+  };
+  const record = bot.records['15m'];
+  record.market = market;
+  bot.feed.candles = shiftCandlesToSignalEnd(
+    makeCandles([...Array(30).fill(100), 102, 104, 106, 108]),
+    marketStart - 4 * ONE_MINUTE,
+  );
+  record.quotes = {
+    UP: quoteFor('up-token', now, { ask: 0.42, bid: 0.41 }),
+    DOWN: quoteFor('down-token', now, { ask: 0.58, bid: 0.57 }),
+  };
+
+  bot.consider('15m', now);
+  assert.equal(bot.accounts['15m'].positions.length, 0);
+  assert.equal(bot.windowSchedules[String(marketStart)].windowOpenBiasProcessed, true);
+  assert.equal(bot.windowSchedules[String(marketStart)].entriesOpened, 0);
+});
+
+test('same-version restart keeps the original activation time for window-open entries', () => {
+  const marketStart = 1_800_000_900_000;
+  const activatedAt = marketStart - 5 * ONE_MINUTE;
+  const saved = {
+    strategyId: MacdEma15mBot.STRATEGY.id,
+    historyResetRequestId: MacdEma15mBot.RESET_REQUEST_ID,
+    strategyVersion: MacdEma15mBot.STRATEGY.version,
+    strategyActivatedAt: activatedAt,
+    accounts: { '15m': {
+      initialCapital: 10_000,
+      cash: 10_000,
+      positions: [],
+      history: [],
+      equityCurve: [],
+    } },
+    events: [],
+    windowSchedules: {},
+    tradeSequence: 0,
+  };
+  const restarted = new MacdEma15mBot({
+    now: () => marketStart + 2 * ONE_MINUTE,
+    feed: emptyFeed(),
+    marketData: {},
+  });
+  restarted.restoreLedger(saved);
+  const schedule = restarted.scheduleFor({
+    start: marketStart,
+    end: marketStart + 15 * ONE_MINUTE,
+  });
+  assert.equal(restarted.strategyActivatedAt, activatedAt);
+  assert.equal(schedule.windowOpenBiasProcessed, false);
+});
+
+test('a strategy-version deployment does not backfill the already-open window', () => {
+  const marketStart = 1_800_000_900_000;
+  const now = marketStart + 2 * ONE_MINUTE;
+  const saved = {
+    strategyId: MacdEma15mBot.STRATEGY.id,
+    historyResetRequestId: MacdEma15mBot.RESET_REQUEST_ID,
+    strategyVersion: MacdEma15mBot.STRATEGY.version - 1,
+    strategyActivatedAt: marketStart - 15 * ONE_MINUTE,
+    accounts: { '15m': {
+      initialCapital: 10_000,
+      cash: 10_000,
+      positions: [],
+      history: [],
+      equityCurve: [],
+    } },
+    events: [],
+  };
+  const restarted = new MacdEma15mBot({ now: () => now, feed: emptyFeed(), marketData: {} });
+  restarted.restoreLedger(saved);
+  const schedule = restarted.scheduleFor({
+    start: marketStart,
+    end: marketStart + 15 * ONE_MINUTE,
+  });
+  assert.equal(restarted.strategyActivatedAt, now);
+  assert.equal(schedule.windowOpenBiasProcessed, true);
+});
+
 test('a crossover older than its freshness window is logged but never traded', () => {
   const marketStart = 1_800_000_900_000;
   const now = marketStart + 3 * ONE_MINUTE;

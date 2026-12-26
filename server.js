@@ -276,14 +276,18 @@ function compactDashboardState(state) {
       entriesOpened: sourceWindow.entriesOpened,
       exitsClosed: sourceWindow.exitsClosed,
       pendingSignals: sourceWindow.pendingSignals,
+      windowOpenBiasProcessed: sourceWindow.windowOpenBiasProcessed,
+      openBiasStatus: sourceWindow.openBiasStatus,
       marketAcceptingOrders: sourceWindow.marketAcceptingOrders,
       lastSignal: sourceWindow.lastSignal ? {
         id: sourceWindow.lastSignal.id,
         side: sourceWindow.lastSignal.side,
+        entryType: sourceWindow.lastSignal.entryType,
         audit: pick(sourceWindow.lastSignal.audit, [
           'source', 'interval', 'candleStart', 'candleEnd', 'candleCloseAt',
           'feedReceivedAt', 'fastPeriod', 'slowPeriod', 'emaFast', 'emaSlow',
-          'previousEmaFast', 'previousEmaSlow', 'signal', 'side', 'detectedAt', 'candle',
+          'previousEmaFast', 'previousEmaSlow', 'signal', 'side', 'detectedAt',
+          'trigger', 'biasAtOpen', 'windowStart', 'candle',
         ]),
         outcome: pick(sourceWindow.lastSignal.outcome, [
           'status', 'reason', 'at', 'signalAt', 'side',
@@ -292,10 +296,12 @@ function compactDashboardState(state) {
       signalEvents: (sourceWindow.signalEvents || []).slice(-20).map(event => ({
         id: event.id,
         side: event.side,
+        entryType: event.entryType,
         audit: pick(event.audit, [
           'source', 'interval', 'candleStart', 'candleEnd', 'candleCloseAt',
           'feedReceivedAt', 'fastPeriod', 'slowPeriod', 'emaFast', 'emaSlow',
-          'previousEmaFast', 'previousEmaSlow', 'signal', 'side', 'detectedAt', 'candle',
+          'previousEmaFast', 'previousEmaSlow', 'signal', 'side', 'detectedAt',
+          'trigger', 'biasAtOpen', 'windowStart', 'candle',
         ]),
         outcome: pick(event.outcome, [
           'status', 'reason', 'at', 'signalAt', 'side',
