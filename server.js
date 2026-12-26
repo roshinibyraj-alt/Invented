@@ -5,7 +5,7 @@ const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 
-const PAIRED_HTML = fs.readFileSync(path.join(__dirname, 'public', 'autonomous-model-dashboard.html'));
+const PAIRED_HTML = fs.readFileSync(path.join(__dirname, 'public', 'macd-ema-15m-dashboard.html'));
 function hasValidBearerToken(req, expectedToken) {
   const header = req.headers.authorization || '';
   const match = /^Bearer ([^\s]+)$/i.exec(header);
@@ -74,7 +74,10 @@ function pick(source, fields) {
 }
 
 function compactDashboardState(state) {
-  const sourceAccount = state.accounts?.['5m'] || state.account || {};
+  const timeframe = state.strategy?.timeframes?.[0]
+    || Object.keys(state.accounts || {})[0]
+    || '5m';
+  const sourceAccount = state.accounts?.[timeframe] || state.account || {};
   const compactAccount = {
     ...pick(sourceAccount, [
       'initialCapital', 'cash', 'settledBalance', 'realizedPnl', 'equity',
@@ -85,6 +88,7 @@ function compactDashboardState(state) {
     ]),
     positions: (sourceAccount.positions || []).map(position => pick(position, [
       'id', 'side', 'signalSide', 'triggerPrice', 'rungId', 'orderId',
+      'timeframe', 'marketId', 'marketSlug', 'title', 'tokenId',
       'shares', 'initialShares', 'requestedShares', 'entryPrice', 'cost', 'totalCost', 'grossCost',
       'entryFees', 'exitFees', 'unrealizedPnl', 'mark',
       'minimumProfitableBid', 'takeProfitOrderActive', 'takeProfitPending', 'takeProfitPrice',
@@ -96,6 +100,8 @@ function compactDashboardState(state) {
       'lastTradePrice', 'lastTradeAt', 'peakTradePrice', 'peakTradeAt',
       'takeProfitTriggerPrice', 'takeProfitTriggerSource', 'takeProfitTriggeredAt',
       'status', 'windowStart', 'exitPrice', 'exitReason',
+      'openedAt', 'closedAt', 'signalAt', 'signalCandle', 'exitSignal', 'exitFills',
+      'entryModel', 'entryReason', 'fees',
       'windowEnd', 'signalAt', 'signalPrice', 'buyAsk', 'signalMinimumPrice', 'slotIndex', 'slotSecond', 'fills',
       'entryIndex', 'martingaleIndex',
       'baseShares', 'sizingVersion', 'recoveryMode', 'signalPrice',
@@ -120,8 +126,11 @@ function compactDashboardState(state) {
     ])),
     history: (sourceAccount.history || []).slice(0, 12).map(trade => pick(trade, [
       'id', 'side', 'signalSide', 'triggerPrice', 'rungId', 'status',
+      'timeframe', 'marketId', 'marketSlug', 'title', 'tokenId',
       'pnl', 'initialShares', 'shares',
+      'cost', 'totalCost', 'grossCost', 'entryFees', 'exitFees', 'fees', 'proceeds', 'payout',
       'entryPrice', 'exitPrice', 'winner', 'closedAt', 'exitReason', 'signalMinute', 'signalStage', 'isRecovery',
+      'openedAt', 'signalAt', 'signalCandle', 'exitSignal', 'exitFills', 'entryModel', 'entryReason',
       'provisionalLossRecorded', 'provisionalPayout', 'provisionalPnl', 'provisionalLossAt',
       'provisionalSettlementAdjustment', 'provisionalFinalPayout', 'provisionalReconciledAt',
       'provisionalReconciliationSource',
@@ -207,6 +216,8 @@ function compactDashboardState(state) {
       'allowOverlappingPositions', 'sellOnlyAtNonLoss',
       'triggerBudgetUsd', 'minTriggerAsk', 'maxSweepAsk',
       'minimumWinProbability',
+      'fastEmaPeriod', 'slowEmaPeriod', 'candleInterval', 'targetShares',
+      'entryBehavior', 'signalFreshnessMs', 'emaInitialization',
       'entryWindowStartsAfterSecondsElapsed', 'entryThresholds', 'version',
     ]),
     model: pick(state.model, [
@@ -230,12 +241,28 @@ function compactDashboardState(state) {
       'candidateBrierScore', 'comparisonRawBrierScore',
        'priceSource', 'settlementBasis',
     ]),
+    indicator: state.indicator ? {
+      ...pick(state.indicator, [
+        'source', 'interval', 'status', 'historyStatus', 'streamStatus',
+        'historyCandles', 'historyUpdatedAt', 'lastCandleAt',
+        'fastPeriod', 'slowPeriod', 'fastLabel', 'slowLabel',
+        'emaFast', 'emaSlow', 'bias', 'tickAgeMs', 'error',
+        'currentCandle', 'latestSignal',
+      ]),
+      candles: (state.indicator.candles || []).slice(-120).map(candle => pick(candle, [
+        'start', 'end', 'open', 'high', 'low', 'close', 'volume',
+        'emaFast', 'emaSlow', 'signal', 'signalSide', 'signalAt',
+      ])),
+      signals: (state.indicator.signals || []).slice(-30).map(signal => pick(signal, [
+        'at', 'candleStart', 'signal', 'side', 'emaFast', 'emaSlow',
+      ])),
+    } : null,
     status: state.status,
     lastError: state.lastError || null,
     historyResetRequestId: state.historyResetRequestId || null,
     strategyMigration: state.strategyMigration || null,
     ledgerReset: state.ledgerReset || null,
-    accounts: { '5m': compactAccount },
+    accounts: { [timeframe]: compactAccount },
     currentWindow: {
       title: sourceWindow.title,
       marketId: sourceWindow.marketId,
@@ -246,6 +273,34 @@ function compactDashboardState(state) {
       entryDelayRemainingSeconds: sourceWindow.entryDelayRemainingSeconds,
       triggerPriceMin: sourceWindow.triggerPriceMin,
       triggerPriceMaxExclusive: sourceWindow.triggerPriceMaxExclusive,
+      entriesOpened: sourceWindow.entriesOpened,
+      exitsClosed: sourceWindow.exitsClosed,
+      pendingSignals: sourceWindow.pendingSignals,
+      marketAcceptingOrders: sourceWindow.marketAcceptingOrders,
+      lastSignal: sourceWindow.lastSignal ? {
+        id: sourceWindow.lastSignal.id,
+        side: sourceWindow.lastSignal.side,
+        audit: pick(sourceWindow.lastSignal.audit, [
+          'source', 'interval', 'candleStart', 'candleEnd', 'candleCloseAt',
+          'feedReceivedAt', 'fastPeriod', 'slowPeriod', 'emaFast', 'emaSlow',
+          'previousEmaFast', 'previousEmaSlow', 'signal', 'side', 'detectedAt', 'candle',
+        ]),
+        outcome: pick(sourceWindow.lastSignal.outcome, [
+          'status', 'reason', 'at', 'signalAt', 'side',
+        ]),
+      } : null,
+      signalEvents: (sourceWindow.signalEvents || []).slice(-20).map(event => ({
+        id: event.id,
+        side: event.side,
+        audit: pick(event.audit, [
+          'source', 'interval', 'candleStart', 'candleEnd', 'candleCloseAt',
+          'feedReceivedAt', 'fastPeriod', 'slowPeriod', 'emaFast', 'emaSlow',
+          'previousEmaFast', 'previousEmaSlow', 'signal', 'side', 'detectedAt', 'candle',
+        ]),
+        outcome: pick(event.outcome, [
+          'status', 'reason', 'at', 'signalAt', 'side',
+        ]),
+      })),
       maxEntriesPerWindow: sourceWindow.maxEntriesPerWindow,
       entriesTaken: sourceWindow.entriesTaken,
       baseShares: sourceWindow.baseShares,

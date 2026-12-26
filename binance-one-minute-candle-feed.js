@@ -2,7 +2,7 @@
 
 const CANDLE_MS = 60_000;
 const STREAM_URL = 'wss://data-stream.binance.vision/ws/btcusdt@kline_1m';
-const HISTORY_URL = 'https://data-api.binance.vision/api/v3/klines?symbol=BTCUSDT&interval=1m&limit=20';
+const HISTORY_URL = 'https://data-api.binance.vision/api/v3/klines?symbol=BTCUSDT&interval=1m&limit=200';
 
 function candleColor(candle) {
   if (!candle || !Number.isFinite(Number(candle.open)) || !Number.isFinite(Number(candle.close))) return null;
@@ -107,6 +107,7 @@ class BinanceOneMinuteCandleFeed {
           high: Number(row[2]),
           low: Number(row[3]),
           close: Number(row[4]),
+          volume: Number(row[5]),
           closeAt,
           source: 'BINANCE_SPOT_1M',
           receivedAt: now,
@@ -179,6 +180,7 @@ class BinanceOneMinuteCandleFeed {
         high: Number(kline.h),
         low: Number(kline.l),
         close: Number(kline.c),
+        volume: Number(kline.v),
         closeAt: Number(kline.T),
         source: 'BINANCE_SPOT_1M',
         receivedAt: Number(this.now()),

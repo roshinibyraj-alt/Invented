@@ -23,18 +23,16 @@ function makeStubBot() {
   };
 }
 
-test('paper startup banner describes reversed sides and descending sizing', () => {
+test('production startup selects the paper-only 15-minute EMA crossover bot', () => {
   const source = fs.readFileSync(require.resolve('../index'), 'utf8')
-    + fs.readFileSync(require.resolve('../fair-value-edge-bot'), 'utf8');
-  assert.match(source, /resetPaperHistory\(savedLedger, null, FairValueEdgeBot\.RESET_REQUEST_ID\)/);
-  assert.match(source, /signal-side ask >= \$0\.65 and < \$0\.68/i);
-  assert.match(source, /80\/40\/20\/10\/5 shares/i);
-  assert.match(source, /800\/400\/200\/100\/50/i);
-  assert.match(source, /fresh held-side best bid or confirmed last trade >= \$0\.99 triggers synthetic \$1\/share take-profit/i);
-  assert.match(source, /provisional \$0 payout at window end and reconcile at official resolution/i);
-  assert.match(source, /startingCapital: STARTING_CAPITAL/);
-  assert.match(source, /no live orders are enabled/i);
-  assert.match(source, /const Bot = FairValueEdgeBot/);
+    + fs.readFileSync(require.resolve('../macd-ema-15m-bot'), 'utf8');
+  assert.match(source, /const Bot = MacdEma15mBot/);
+  assert.match(source, /Binance BTCUSDT one-minute closed candles/i);
+  assert.match(source, /15-minute BTC market/i);
+  assert.match(source, /9\/21 EMA crossover/i);
+  assert.match(source, /300 shares/i);
+  assert.match(source, /full visible bid depth and positive net P&L after fees/i);
+  assert.match(source, /No wallet signing or live orders/i);
 });
 
 test('one-minute pattern archives the old ledger, resets to $5,000 once, then restores', async () => {

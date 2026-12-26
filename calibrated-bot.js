@@ -57,14 +57,21 @@ function buyPlan(q, cash, feeRate, exponent = 1) {
 }
 
 class CalibratedBot {
-  constructor({ marketData = data, worker, ledgerStore = null, now = Date.now } = {}) {
+  constructor({
+    marketData = data,
+    worker,
+    ledgerStore = null,
+    now = Date.now,
+    timeframes = STRATEGY.timeframes,
+  } = {}) {
     this.data = marketData; this.worker = worker; this.ledgerStore = ledgerStore; this.now = now;
+    this.timeframes = [...timeframes];
     this.status = 'STARTING'; this.running = false; this.busy = false; this.saveChain = Promise.resolve();
     this.events = []; this.lastError = null; this.lastSavedAt = null; this.persistenceError = null; this.dirty = false;
-    this.accounts = Object.fromEntries(STRATEGY.timeframes.map(tf => [tf, {
+    this.accounts = Object.fromEntries(this.timeframes.map(tf => [tf, {
       initialCapital: 1500, cash: 1500, positions: [], history: [], equityCurve: [],
     }]));
-    this.records = Object.fromEntries(STRATEGY.timeframes.map(tf => [tf, {
+    this.records = Object.fromEntries(this.timeframes.map(tf => [tf, {
       timeframe: tf, market: null, quotes: {}, nextLookup: 0, status: 'Discovering current market', pending: null,
     }]));
     this.lastSettlement = 0; this.lastSample = 0;
@@ -90,7 +97,7 @@ class CalibratedBot {
   }
   restoreLedger(saved) {
     if (saved.strategyId !== STRATEGY.id || !saved.accounts) throw new Error('Wrong paper strategy ledger');
-    for (const tf of STRATEGY.timeframes) {
+    for (const tf of this.timeframes) {
       const a = saved.accounts[tf];
       if (!a || !Number.isFinite(a.cash) || !Array.isArray(a.positions) || !Array.isArray(a.history)) {
         throw new Error(`Invalid ${tf} saved account`);
@@ -226,7 +233,10 @@ class CalibratedBot {
     const token = String(tokenId || '');
     return SIDES.find(side => String(market?.tokens?.[side]) === token) || null;
   }
-  handleClobQuoteMessage(message, market = this.records['5m']?.market) {
+  handleClobQuoteMessage(
+    message,
+    market = Object.values(this.records).find(record => record.market)?.market,
+  ) {
     if (Array.isArray(message)) {
       for (const item of message) this.handleClobQuoteMessage(item, market);
       return;
@@ -247,13 +257,16 @@ class CalibratedBot {
     this.clobQuoteWebSocket.error = null;
     if (type === 'book' || type === 'price_change' || type === 'price_changes') {
       this.clobQuoteWebSocket.lastBookAt = now;
-      const record = this.records['5m'];
-      for (const position of this.accounts['5m']?.positions || []) {
+      const match = Object.entries(this.records)
+        .find(([, candidate]) => candidate.market?.id === market.id);
+      if (!match) return;
+      const [timeframe, record] = match;
+      for (const position of this.accounts[timeframe]?.positions || []) {
         if (position.marketId === market.id && record.quotes[position.side]) {
           position.mark = this.mark(position, record.quotes[position.side], now);
         }
       }
-      if (this.running && record.market?.id === market.id) this.consider('5m', now);
+      if (this.running && record.market?.id === market.id) this.consider(timeframe, now);
     }
   }
   updateClobQuoteFromBook(side, market, book, now) {
@@ -267,7 +280,10 @@ class CalibratedBot {
         bids: next.bids.map(level => ({ price: String(level.price), size: String(level.size) })),
         asks: next.asks.map(level => ({ price: String(level.price), size: String(level.size) })),
       };
-      this.records['5m'].quotes[side] = next;
+      const record = Object.values(this.records)
+        .find(candidate => candidate.market?.id === market.id);
+      if (!record) return false;
+      record.quotes[side] = next;
       this.clobLivePriceHints[side] = {
         bestBid: next.bestBid,
         bestAsk: next.bestAsk,
@@ -348,12 +364,13 @@ class CalibratedBot {
     };
     return true;
   }
-  liveQuotesSnapshot() {
+  liveQuotesSnapshot(timeframe = this.timeframes[0]) {
     const now = this.now();
-    const market = this.records['5m']?.market;
+    const record = this.records[timeframe];
+    const market = record?.market;
     const quotes = Object.fromEntries(SIDES.map(side => {
       const hint = this.clobLivePriceHints[side];
-      const bookQuote = this.records['5m']?.quotes?.[side];
+      const bookQuote = record?.quotes?.[side];
       const quoteHint = hint && (!bookQuote || hint.exchangeAt >= bookQuote.exchangeAt)
         ? hint : bookQuote;
       const fresh = market && quoteHint
@@ -528,14 +545,14 @@ class CalibratedBot {
     this.busy = true;
     this.lastError = null;
     try {
-      await Promise.all(STRATEGY.timeframes.map(async tf => {
+      await Promise.all(this.timeframes.map(async tf => {
         try { await this.refresh(tf, this.now()); }
         catch (e) { this.records[tf].status = e.message; this.lastError = e.message; }
       }));
       await this.settle(this.now());
       const now = this.now();
       if (now-this.lastSample >= 15000) {
-        for (const tf of STRATEGY.timeframes) {
+        for (const tf of this.timeframes) {
           const a = this.accounts[tf], s = this.account(tf, now);
           a.equityCurve.push({ at: now, equity: s.equity, settledBalance: s.settledBalance });
           a.equityCurve = a.equityCurve.slice(-6000);
@@ -551,7 +568,7 @@ class CalibratedBot {
   }
   snapshot() {
     const now = this.now();
-    const accounts = Object.fromEntries(STRATEGY.timeframes.map(tf => [tf, this.account(tf, now)]));
+    const accounts = Object.fromEntries(this.timeframes.map(tf => [tf, this.account(tf, now)]));
     return { now, mode: 'PAPER', strategy: STRATEGY, status: this.status, lastError: this.lastError,
       accounts, markets: this.records, events: this.events,
       persistence: { enabled: !!this.ledgerStore, lastSavedAt: this.lastSavedAt, error: this.persistenceError } };

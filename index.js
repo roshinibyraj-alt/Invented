@@ -14,6 +14,7 @@ const BtcPrewindowLadderBot = require('./btc-prewindow-ladder-bot');
 const AutonomousProbabilityBot = require('./autonomous-probability-bot');
 const ClobDipStrategyBot = require('./clob-dip-strategy-bot');
 const FairValueEdgeBot = require('./fair-value-edge-bot');
+const MacdEma15mBot = require('./macd-ema-15m-bot');
 const WICK_STRATEGY_ID = WickReclaimBot.STRATEGY.id;
 const WICK_HISTORY_RESET_REQUEST_ID = WickReclaimBot.RESET_REQUEST_ID;
 const PRICE_RECOVERY_STRATEGY_ID = PostOpenThresholdBot.STRATEGY.id;
@@ -21,6 +22,39 @@ const PRICE_RECOVERY_RESET_REQUEST_ID = PostOpenThresholdBot.RESET_REQUEST_ID;
 const PREVIOUS_PRICE_RECOVERY_STRATEGY_ID = PostOpenThresholdBot.PREVIOUS_STRATEGY_ID;
 async function restoreOrResetLedger(bot, savedLedger, strategyId) {
   const savedStrategyId = savedLedger?.snapshot?.strategy?.id || savedLedger?.strategyId;
+  if (strategyId === MacdEma15mBot.STRATEGY.id) {
+    if (savedLedger && savedStrategyId === strategyId) {
+      if (savedLedger.historyResetRequestId !== MacdEma15mBot.RESET_REQUEST_ID) {
+        throw new Error('The 15-minute EMA ledger is missing its reset authorization marker; it was left untouched.');
+      }
+      bot.restoreLedger(savedLedger);
+      await bot.flushLedger();
+      return 'restored';
+    }
+    if (savedLedger && !MacdEma15mBot.PREVIOUS_STRATEGY_IDS.includes(savedStrategyId)) {
+      throw new Error(`Cannot replace the unexpected paper ledger (${savedStrategyId || 'unknown strategy'}); the ledger was left untouched.`);
+    }
+    if (savedLedger) {
+      const oldAccount = savedLedger.accounts?.['5m'] || {};
+      const closed = Array.isArray(oldAccount.history) ? oldAccount.history.length : 0;
+      const open = Array.isArray(oldAccount.positions) ? oldAccount.positions.length : 0;
+      const expected = MacdEma15mBot.RESET_EXPECTED_COUNTS;
+      if (closed !== expected.closed || open !== expected.open) {
+        throw new Error(`Paper ledger changed since reset confirmation (${closed} closed, ${open} open; confirmation covered ${expected.closed} closed, ${expected.open} open). Nothing was cleared.`);
+      }
+    }
+    let clearedArchives = 0;
+    if (bot.ledgerStore) {
+      if (typeof bot.ledgerStore.permanentlyClearArchives !== 'function') {
+        throw new Error('Permanent reset requires a ledger store that can remove old paper-history archives.');
+      }
+      clearedArchives = await bot.ledgerStore.permanentlyClearArchives();
+    }
+    bot.resetPaperHistory(savedLedger, null, MacdEma15mBot.RESET_REQUEST_ID);
+    bot.ledgerReset.clearedArchives = clearedArchives;
+    await bot.flushLedger();
+    return savedLedger ? 'reset' : 'fresh';
+  }
   if (strategyId === FairValueEdgeBot.STRATEGY.id) {
     if (savedLedger && savedStrategyId === strategyId) {
       if (savedLedger.historyResetRequestId === FairValueEdgeBot.RESET_REQUEST_ID) {
@@ -423,7 +457,7 @@ async function main() {
     return;
   }
 
-  const Bot = FairValueEdgeBot;
+  const Bot = MacdEma15mBot;
   const startServer = require('./server');
   const fs = require('node:fs');
   const path = require('node:path');
@@ -443,7 +477,7 @@ async function main() {
   bot.start();
   const server = startServer(bot, process.env.PORT || 3000);
 
-  console.log('MODE: PAPER ONLY -- Wait 30 seconds after each five-minute window opens. A fresh signal-side ask >= $0.65 and < $0.68 buys the opposite token at its current ask; the price band applies only to the signal side. Normal sizes are 80/40/20/10/5 shares; recovery sizes are 800/400/200/100/50 until the loss plus $20 is recovered. A fresh held-side best bid or confirmed last trade >= $0.99 triggers synthetic $1/share take-profit. Remaining shares receive a provisional $0 payout at window end and reconcile at official resolution; next windows proceed using provisional losses. Full-size paper fills use visible depth and fees. No live orders are enabled.');
+  console.log('MODE: PAPER ONLY -- Binance BTCUSDT one-minute closed candles drive 9/21 EMA crosses for the current Polymarket 15-minute BTC market. BUY cross enters UP; SELL cross enters DOWN, 300 shares per cross. On an opposite cross, exit only with full visible bid depth and positive net P&L after fees; otherwise hold. Unclosed positions settle against the official market result. No wallet signing or live orders.');
 
   let stopping = false;
   const shutdown = async () => {
@@ -478,4 +512,5 @@ module.exports = {
   BTC_PREWINDOW_LADDER_RESET_REQUEST_ID: BtcPrewindowLadderBot.RESET_REQUEST_ID,
   AUTONOMOUS_PROBABILITY_RESET_REQUEST_ID: AutonomousProbabilityBot.RESET_REQUEST_ID,
   CLOB_DIP_STRATEGY_RESET_REQUEST_ID: ClobDipStrategyBot.RESET_REQUEST_ID,
+  MACD_EMA_15M_RESET_REQUEST_ID: MacdEma15mBot.RESET_REQUEST_ID,
 };

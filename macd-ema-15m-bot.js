@@ -1,0 +1,726 @@
+'use strict';
+
+const { CalibratedBot } = require('./calibrated-bot');
+const {
+  BinanceOneMinuteCandleFeed,
+} = require('./binance-one-minute-candle-feed');
+const {
+  calculateEmaCrossovers,
+  FAST_PERIOD,
+  SLOW_PERIOD,
+  ONE_MINUTE_MS,
+} = require('./macd-ema-indicator');
+
+const STARTING_CAPITAL = 10_000;
+const TIMEFRAME = '15m';
+const TARGET_SHARES = 300;
+const MAX_SIGNAL_AGE_MS = 30_000;
+const MAX_SCHEDULES = 600;
+const EPS = 1e-7;
+const SIDES = Object.freeze(['UP', 'DOWN']);
+const RESET_REQUEST_ID = 'invented-btc15m-ema-9-21-reset-20261226-v1';
+const PREVIOUS_STRATEGY_IDS = Object.freeze([
+  'invented-btc5m-window-band-martingale-reversed-v2',
+]);
+
+const STRATEGY = Object.freeze({
+  id: 'invented-btc15m-ema-crossover-paper-v1',
+  name: 'BTC 15m · 1m 9/21 EMA crossover',
+  mode: 'PAPER',
+  liveTradingEnabled: false,
+  version: 1,
+  timeframes: Object.freeze([TIMEFRAME]),
+  windowDurationMs: 15 * 60_000,
+  startingCapital: STARTING_CAPITAL,
+  fastEmaPeriod: FAST_PERIOD,
+  slowEmaPeriod: SLOW_PERIOD,
+  candleInterval: '1m',
+  targetShares: TARGET_SHARES,
+  entryBehavior: 'Enter on every confirmed 1-minute closed-candle crossover. A bullish 9/21 EMA cross buys 300 UP shares; a bearish cross buys 300 DOWN shares. Every separate crossover can open another 300-share position.',
+  entryRule: 'Use Binance BTCUSDT one-minute candles. A bullish 9 EMA cross above the 21 EMA buys 300 UP shares; a bearish cross below buys 300 DOWN shares. Signal only on closed one-minute candles. Every distinct crossover in an open 15-minute Polymarket market can open a new full-size position, including a repeat on a side already held.',
+  exitRule: 'On each crossover, try to sell each open position on the opposite side only when fresh visible bid depth can fill all its shares and net proceeds after exit fees exceed entry cost plus entry fees. Retain positions that fail this filter, but still enter 300 shares on the new signal. No other early exit; unresolved positions settle against the official market result.',
+  execution: 'Paper-only market simulation. Each crossover may add 300 shares, including another position on a side already held. Buys require all 300 requested shares from fresh visible asks and enough cash for fees; partial fills are not recorded. Reversal exits are position-by-position and require full visible bid depth plus positive net P&L after entry and exit fees. Retained positions can leave the account holding both sides. No wallet signing or live order submission.',
+  signalFreshnessMs: MAX_SIGNAL_AGE_MS,
+  emaInitialization: 'Standard EMA seeded from the first period-length SMA of closed one-minute candle closes.',
+  warning: 'This indicator can whipsaw. Repeated crossings can accumulate 300-share positions, and retained unprofitable positions can leave both sides open. Paper fills rely on visible depth; Binance spot is not Polymarket settlement data. This is not a profitability guarantee.',
+});
+
+function emptyAccount() {
+  return {
+    initialCapital: STARTING_CAPITAL,
+    cash: STARTING_CAPITAL,
+    positions: [],
+    history: [],
+    equityCurve: [],
+  };
+}
+
+function feeSchedule(market) {
+  if (market?.feesEnabled === false) return { rate: 0, exponent: 1 };
+  const rate = Number(market?.feeSchedule?.rate);
+  const exponent = Number(market?.feeSchedule?.exponent);
+  return Number.isFinite(rate) && rate >= 0 && rate <= 1
+    && Number.isFinite(exponent) && exponent >= 0 ? { rate, exponent } : null;
+}
+
+function unitFee(price, fees) {
+  return fees.rate * Math.pow(price * (1 - price), fees.exponent);
+}
+
+function buildFixedShareBuyPlan(book, market, cash, requestedShares = TARGET_SHARES) {
+  const fees = feeSchedule(market);
+  if (!book || !fees || !(cash > 0) || !(requestedShares > 0)) return null;
+  let shares = 0;
+  let cost = 0;
+  let totalFees = 0;
+  let remaining = requestedShares;
+  const fills = [];
+  const asks = [...(book.asks || [])].sort((a, b) => Number(a.price) - Number(b.price));
+
+  for (const level of asks) {
+    const price = Number(level.price);
+    const depth = Number(level.size);
+    if (!(price > 0 && price < 1) || !(depth > 0)) continue;
+    const perShareFee = unitFee(price, fees);
+    const roundingBuffer = fees.rate > 0 ? 0.00001 : 0;
+    const affordable = Math.max(0, cash - cost - totalFees - roundingBuffer)
+      / (price + perShareFee);
+    const quantity = Math.floor(Math.min(remaining, affordable, depth) * 1_000_000) / 1_000_000;
+    if (quantity <= EPS) continue;
+    const fee = Number((quantity * perShareFee).toFixed(5));
+    fills.push({ price, shares: quantity, fee });
+    shares += quantity;
+    remaining -= quantity;
+    cost += price * quantity;
+    totalFees += fee;
+    if (remaining <= EPS) break;
+  }
+
+  if (remaining > EPS || shares < requestedShares - EPS
+    || cost + totalFees > cash + EPS) return null;
+  return {
+    shares,
+    requestedShares,
+    cost: Number(cost.toFixed(6)),
+    fees: Number(totalFees.toFixed(5)),
+    totalCost: Number((cost + totalFees).toFixed(5)),
+    entryPrice: cost / shares,
+    fills,
+    feeRate: fees.rate,
+    feeExponent: fees.exponent,
+  };
+}
+
+function buildFullShareSellPlan(book, market, requestedShares) {
+  const fees = feeSchedule(market);
+  if (!book || !fees || !(requestedShares > EPS)) return null;
+  let sold = 0;
+  let grossProceeds = 0;
+  let totalFees = 0;
+  let remaining = requestedShares;
+  const fills = [];
+  const bids = [...(book.bids || [])].sort((a, b) => Number(b.price) - Number(a.price));
+
+  for (const level of bids) {
+    const price = Number(level.price);
+    const depth = Number(level.size);
+    if (!(price > 0 && price < 1) || !(depth > 0)) continue;
+    const quantity = Math.min(remaining, depth);
+    if (quantity <= EPS) continue;
+    const fee = Number((quantity * unitFee(price, fees)).toFixed(5));
+    fills.push({ price, shares: quantity, fee });
+    sold += quantity;
+    remaining -= quantity;
+    grossProceeds += quantity * price;
+    totalFees += fee;
+    if (remaining <= EPS) break;
+  }
+
+  if (remaining > EPS || sold < requestedShares - EPS) return null;
+  return {
+    sold,
+    grossProceeds: Number(grossProceeds.toFixed(6)),
+    fees: Number(totalFees.toFixed(5)),
+    netProceeds: Number((grossProceeds - totalFees).toFixed(5)),
+    averagePrice: grossProceeds / sold,
+    fills,
+  };
+}
+
+function auditForSignal(row, detectedAt) {
+  return {
+    source: row.source || 'BINANCE_SPOT_1M',
+    interval: '1m',
+    candleStart: Number(row.start),
+    candleEnd: Number(row.end || Number(row.start) + ONE_MINUTE_MS),
+    candleCloseAt: Number.isFinite(Number(row.closeAt)) ? Number(row.closeAt) : null,
+    feedReceivedAt: Number.isFinite(Number(row.receivedAt)) ? Number(row.receivedAt) : null,
+    candle: {
+      open: Number(row.open),
+      high: Number(row.high),
+      low: Number(row.low),
+      close: Number(row.close),
+      volume: Number.isFinite(Number(row.volume)) ? Number(row.volume) : null,
+    },
+    fastPeriod: FAST_PERIOD,
+    slowPeriod: SLOW_PERIOD,
+    emaFast: Number(row.emaFast),
+    emaSlow: Number(row.emaSlow),
+    previousEmaFast: Number(row.previousEmaFast),
+    previousEmaSlow: Number(row.previousEmaSlow),
+    signal: row.signal,
+    side: row.signalSide,
+    detectedAt: Number(detectedAt),
+    initialization: STRATEGY.emaInitialization,
+  };
+}
+
+class MacdEma15mBot extends CalibratedBot {
+  constructor(options = {}) {
+    super({ ...options, timeframes: [TIMEFRAME] });
+    this.accounts = { [TIMEFRAME]: emptyAccount() };
+    this.useClobQuoteStream = true;
+    this.strategyActivatedAt = Number(this.now());
+    this.feed = options.feed || new BinanceOneMinuteCandleFeed({
+      now: this.now,
+      fetchImpl: options.fetchImpl,
+      WebSocketImpl: options.binanceWebSocketImpl,
+    });
+    this.feedStartError = null;
+    this.windowSchedules = {};
+    this.tradeSequence = 0;
+    this.ledgerReset = null;
+    this.historyResetRequestId = null;
+  }
+
+  start() {
+    Promise.resolve(this.feed.start()).catch(error => {
+      this.feedStartError = String(error?.message || error).slice(0, 180);
+      this.log(`Binance one-minute candle feed failed to start: ${this.feedStartError}`);
+    });
+    super.start();
+  }
+
+  stop() {
+    super.stop();
+    this.feed.stop?.();
+  }
+
+  resetPaperHistory(savedLedger, _archiveFile, requestId = RESET_REQUEST_ID) {
+    const oldAccounts = savedLedger?.accounts || savedLedger?.snapshot?.accounts || {};
+    const oldAccount = oldAccounts['5m']
+      || Object.values(oldAccounts).find(account => Array.isArray(account?.history)
+        || Array.isArray(account?.positions))
+      || {};
+    const oldHistory = Array.isArray(oldAccount.history) ? oldAccount.history : [];
+    const oldPositions = Array.isArray(oldAccount.positions) ? oldAccount.positions : [];
+
+    this.accounts = { [TIMEFRAME]: emptyAccount() };
+    this.events = [];
+    this.windowSchedules = {};
+    this.tradeSequence = 0;
+    this.ledgerReset = {
+      requestId,
+      at: Number(this.now()),
+      fromStrategyId: savedLedger?.strategyId || savedLedger?.snapshot?.strategy?.id || null,
+      toStrategyId: STRATEGY.id,
+      initialCapital: STARTING_CAPITAL,
+      permanentlyCleared: true,
+      clearedClosed: oldHistory.length,
+      clearedOpen: oldPositions.length,
+      clearedArchives: null,
+      reason: 'User-approved permanent removal of the prior strategy ledger and reset to $10,000.',
+    };
+    this.historyResetRequestId = requestId;
+    this.dirty = true;
+    this.log(`Permanently cleared ${oldHistory.length} closed trades and ${oldPositions.length} open positions; reset to $${STARTING_CAPITAL.toFixed(2)}.`);
+  }
+
+  restoreLedger(saved) {
+    const account = saved?.accounts?.[TIMEFRAME];
+    if (saved?.strategyId !== STRATEGY.id
+      || saved?.historyResetRequestId !== RESET_REQUEST_ID
+      || Number(account?.initialCapital) !== STARTING_CAPITAL
+      || !Number.isFinite(Number(account.cash)) || Number(account.cash) < -EPS
+      || !Array.isArray(account.positions) || !Array.isArray(account.history)
+      || !Array.isArray(account.equityCurve)) {
+      throw new Error('Invalid 15-minute EMA crossover paper ledger.');
+    }
+    this.accounts = saved.accounts;
+    this.events = Array.isArray(saved.events) ? saved.events : [];
+    this.windowSchedules = saved.windowSchedules && typeof saved.windowSchedules === 'object'
+      ? saved.windowSchedules : {};
+    this.tradeSequence = Math.max(0, Number(saved.tradeSequence) || 0);
+    this.ledgerReset = saved.ledgerReset || null;
+    this.historyResetRequestId = saved.historyResetRequestId;
+  }
+
+  async flushLedger() {
+    if (!this.ledgerStore) return;
+    const payload = JSON.parse(JSON.stringify({
+      strategyId: STRATEGY.id,
+      historyResetRequestId: this.historyResetRequestId,
+      ledgerReset: this.ledgerReset,
+      accounts: this.accounts,
+      events: this.events,
+      windowSchedules: this.windowSchedules,
+      tradeSequence: this.tradeSequence,
+      savedAt: Number(this.now()),
+    }));
+    const write = this.saveChain.catch(() => {}).then(() => this.ledgerStore.save(payload));
+    this.saveChain = write;
+    try {
+      await write;
+      this.lastSavedAt = Number(this.now());
+      this.persistenceError = null;
+    } catch (error) {
+      this.persistenceError = String(error?.message || error).slice(0, 180);
+      throw error;
+    }
+  }
+
+  scheduleFor(market) {
+    const key = String(market.start);
+    if (!this.windowSchedules[key]) {
+      const activationMinute = Math.floor(this.strategyActivatedAt / ONE_MINUTE_MS) * ONE_MINUTE_MS;
+      this.windowSchedules[key] = {
+        windowStart: Number(market.start),
+        lastProcessedCandleStart: Math.max(Number(market.start) - ONE_MINUTE_MS, activationMinute - ONE_MINUTE_MS),
+        signalEvents: [],
+        pendingSignals: [],
+        entriesOpened: 0,
+        exitsClosed: 0,
+        lastDecision: null,
+      };
+      const keys = Object.keys(this.windowSchedules).sort((a, b) => Number(b) - Number(a));
+      for (const old of keys.slice(MAX_SCHEDULES)) delete this.windowSchedules[old];
+      this.dirty = true;
+    }
+    const schedule = this.windowSchedules[key];
+    schedule.lastProcessedCandleStart = Number(schedule.lastProcessedCandleStart)
+      || Number(market.start) - ONE_MINUTE_MS;
+    schedule.signalEvents = Array.isArray(schedule.signalEvents) ? schedule.signalEvents : [];
+    schedule.pendingSignals = Array.isArray(schedule.pendingSignals) ? schedule.pendingSignals : [];
+    schedule.entriesOpened = Math.max(0, Number(schedule.entriesOpened) || 0);
+    schedule.exitsClosed = Math.max(0, Number(schedule.exitsClosed) || 0);
+    return schedule;
+  }
+
+  freshQuote(record, market, side, now) {
+    const current = record?.quotes?.[side];
+    return Boolean(current
+      && String(current.tokenId) === String(market?.tokens?.[side])
+      && current.bestAsk != null && Number.isFinite(Number(current.bestAsk))
+      && current.updatedAt <= now && now - current.updatedAt <= 3_000
+      && current.exchangeAt <= now && now - current.exchangeAt <= 3_000);
+  }
+
+  freshExitQuote(record, market, side, now) {
+    const current = record?.quotes?.[side];
+    return Boolean(current
+      && String(current.tokenId) === String(market?.tokens?.[side])
+      && Array.isArray(current.bids)
+      && current.updatedAt <= now && now - current.updatedAt <= 3_000
+      && current.exchangeAt <= now && now - current.exchangeAt <= 3_000);
+  }
+
+  recordSignalOutcome(schedule, signal, status, reason, extra = {}) {
+    const outcome = {
+      status,
+      reason,
+      at: Number(this.now()),
+      signalAt: Number(signal.audit.candleEnd),
+      side: signal.side,
+      candleStart: Number(signal.audit.candleStart),
+      ...extra,
+    };
+    schedule.signalEvents.push({ ...signal, outcome });
+    schedule.signalEvents = schedule.signalEvents.slice(-100);
+    schedule.lastDecision = outcome;
+    this.dirty = true;
+    this.log(`${signal.audit.signal} crossover ${signal.side}: ${reason}`);
+    return outcome;
+  }
+
+  enqueueCrossovers(schedule, market, now) {
+    const indicatorRows = calculateEmaCrossovers(this.feed.candles, {
+      fastPeriod: FAST_PERIOD,
+      slowPeriod: SLOW_PERIOD,
+    });
+    for (const row of indicatorRows) {
+      if (Number(row.start) <= Number(schedule.lastProcessedCandleStart)) continue;
+      if (Number(row.end || row.start + ONE_MINUTE_MS) > now) continue;
+      schedule.lastProcessedCandleStart = Number(row.start);
+      this.dirty = true;
+
+      const signalAt = Number(row.signalAt || row.end || row.start + ONE_MINUTE_MS);
+      if (!row.signal || signalAt < Number(market.start) || signalAt >= Number(market.end)) continue;
+      const audit = auditForSignal(row, now);
+      const signal = {
+        id: `${market.start}-${row.start}-${row.signal}`,
+        side: row.signalSide,
+        audit,
+        createdAt: now,
+        expiresAt: Math.min(Number(market.end), signalAt + MAX_SIGNAL_AGE_MS),
+      };
+      schedule.pendingSignals.push(signal);
+      schedule.signalEvents.push({
+        id: signal.id,
+        side: signal.side,
+        audit,
+        outcome: { status: 'SIGNAL_DETECTED', reason: `${row.signal} 9/21 EMA crossover on a closed Binance 1-minute candle.`, at: now },
+      });
+      schedule.signalEvents = schedule.signalEvents.slice(-100);
+      schedule.lastDecision = {
+        status: 'SIGNAL_DETECTED',
+        reason: `${row.signal} 9/21 EMA crossover on a closed Binance 1-minute candle.`,
+        at: now,
+        signalAt,
+        side: signal.side,
+      };
+      this.log(`${row.signal} 9/21 EMA crossover on Binance 1m candle; Polymarket side ${signal.side} is eligible.`);
+    }
+  }
+
+  processPendingSignals(record, market, schedule, now) {
+    while (schedule.pendingSignals.length) {
+      const signal = schedule.pendingSignals[0];
+      if (now >= Number(signal.expiresAt)) {
+        schedule.pendingSignals.shift();
+        this.recordSignalOutcome(schedule, signal, 'STALE_SIGNAL_SKIPPED',
+          'No fresh full-depth Polymarket execution was available within 30 seconds of the closed-candle signal.');
+        continue;
+      }
+      const result = this.executeSignal(record, market, schedule, signal, now);
+      if (result.waiting) break;
+      schedule.pendingSignals.shift();
+      this.recordSignalOutcome(schedule, signal, result.status, result.reason, result.details);
+    }
+  }
+
+  executeSignal(record, market, schedule, signal, now) {
+    if (market.raw?.closed || market.raw?.acceptingOrders === false) {
+      return { status: 'MARKET_NOT_ACCEPTING', reason: 'The 15-minute market is not accepting orders.' };
+    }
+
+    const account = this.accounts[TIMEFRAME];
+    const oppositePositions = account.positions
+      .filter(position => Number(position.windowStart) === Number(market.start)
+        && position.status === 'OPEN' && position.side !== signal.side)
+      .sort((a, b) => Number(a.openedAt) - Number(b.openedAt));
+    const exitResults = this.closeProfitableOppositePositions(
+      record, market, schedule, signal, oppositePositions, account, now,
+    );
+
+    if (!this.freshQuote(record, market, signal.side, now)) {
+      return { waiting: true };
+    }
+    const quoteNow = record.quotes[signal.side];
+    const buyPlan = buildFixedShareBuyPlan(quoteNow, market, account.cash, TARGET_SHARES);
+    if (!buyPlan) {
+      return { waiting: true };
+    }
+
+    const position = {
+      id: `ema15m-${market.start}-${signal.side}-${++this.tradeSequence}`,
+      strategyId: STRATEGY.id,
+      timeframe: TIMEFRAME,
+      marketId: market.id,
+      marketSlug: market.slug,
+      title: market.title,
+      tokenId: market.tokens[signal.side],
+      side: signal.side,
+      windowStart: Number(market.start),
+      windowEnd: Number(market.end),
+      status: 'OPEN',
+      requestedShares: TARGET_SHARES,
+      shares: buyPlan.shares,
+      initialShares: buyPlan.shares,
+      cost: buyPlan.cost,
+      initialCost: buyPlan.cost,
+      totalCost: buyPlan.totalCost,
+      entryPrice: buyPlan.entryPrice,
+      feeRate: buyPlan.feeRate,
+      feeExponent: buyPlan.feeExponent,
+      entryFees: buyPlan.fees,
+      exitFees: 0,
+      fees: buyPlan.fees,
+      proceeds: 0,
+      payout: 0,
+      fills: buyPlan.fills,
+      openedAt: now,
+      mark: null,
+      signalAt: Number(signal.audit.candleEnd),
+      signalCandle: structuredClone(signal.audit),
+      entryModel: 'Closed 1-minute 9/21 EMA crossover',
+      entryReason: `${signal.audit.signal} crossover; bought 300 ${signal.side} shares at a $${buyPlan.entryPrice.toFixed(4)} average, including $${buyPlan.fees.toFixed(4)} entry fees.`,
+    };
+
+    account.cash = Number((account.cash - buyPlan.totalCost).toFixed(5));
+    position.mark = this.mark(position, quoteNow, now);
+    account.positions.unshift(position);
+    schedule.entriesOpened += 1;
+    this.dirty = true;
+    return {
+      status: 'TRADED',
+      reason: `Bought all ${buyPlan.shares} ${signal.side} shares after the confirmed 9/21 EMA crossover.${exitResults.held.length ? ` Kept ${exitResults.held.length} opposite-side position${exitResults.held.length === 1 ? '' : 's'} that did not pass the profitable full-depth exit filter.` : ''}`,
+      details: {
+        positionId: position.id,
+        shares: buyPlan.shares,
+        averageEntryPrice: buyPlan.entryPrice,
+        fees: buyPlan.fees,
+        totalCost: buyPlan.totalCost,
+        profitableExits: exitResults.closed,
+        retainedOppositePositions: exitResults.held.map(item => ({
+          positionId: item.position.id,
+          side: item.position.side,
+          estimatedNetPnl: item.netPnl,
+          status: item.status,
+        })),
+      },
+    };
+  }
+
+  closeProfitableOppositePositions(record, market, schedule, signal, positions, account, now) {
+    const quote = positions.length ? record.quotes[positions[0].side] : null;
+    const fresh = positions.length && this.freshExitQuote(record, market, positions[0].side, now);
+    const availableBids = fresh
+      ? (quote.bids || []).map(level => ({ price: Number(level.price), size: Number(level.size) }))
+      : [];
+    const closed = [];
+    const held = [];
+
+    for (const position of positions) {
+      if (!fresh) {
+        held.push({ position, status: 'EXIT_QUOTE_STALE', netPnl: null });
+        continue;
+      }
+      const plan = buildFullShareSellPlan({ bids: availableBids }, market, Number(position.shares));
+      if (!plan) {
+        held.push({ position, status: 'FULL_DEPTH_UNAVAILABLE', netPnl: null });
+        continue;
+      }
+      const netPnl = Number((plan.netProceeds + Number(position.proceeds || 0)
+        - Number(position.cost || 0)
+        - Number(position.entryFees ?? position.fees ?? 0)).toFixed(5));
+      if (!(netPnl > EPS)) {
+        held.push({ position, status: 'NOT_NET_PROFITABLE', netPnl });
+        continue;
+      }
+      this.closeForProfitableCross(position, signal, plan, account, schedule, now);
+      this.consumeBidDepth(availableBids, plan.fills);
+      closed.push({ positionId: position.id, netPnl });
+    }
+
+    return { closed, held };
+  }
+
+  consumeBidDepth(bookLevels, fills) {
+    for (const fill of fills) {
+      const level = bookLevels.find(item => Math.abs(Number(item.price) - Number(fill.price)) <= EPS);
+      if (level) level.size = Math.max(0, Number(level.size) - Number(fill.shares));
+    }
+  }
+
+  closeForProfitableCross(position, signal, plan, account, schedule, now) {
+    const netPnl = Number((plan.netProceeds + Number(position.proceeds || 0)
+      - Number(position.cost || 0)
+      - Number(position.entryFees ?? position.fees ?? 0)).toFixed(5));
+    position.exitFees = Number((Number(position.exitFees || 0) + plan.fees).toFixed(5));
+    position.fees = Number((Number(position.entryFees || 0) + position.exitFees).toFixed(5));
+    position.proceeds = Number((Number(position.proceeds || 0) + plan.netProceeds).toFixed(5));
+    position.pnl = netPnl;
+    position.payout = position.proceeds;
+    position.closedAt = now;
+    position.exitPrice = plan.averagePrice;
+    position.exitReason = 'PROFITABLE_FULL_DEPTH_EMA_CROSSOVER';
+    position.exitSignal = structuredClone(signal.audit);
+    position.exitFills = plan.fills;
+    position.shares = position.initialShares;
+    position.status = 'CLOSED_PROFITABLE_SIGNAL';
+    position.mark = null;
+    account.cash = Number((account.cash + plan.netProceeds).toFixed(5));
+    account.positions = account.positions.filter(item => item.id !== position.id);
+    account.history.unshift(position);
+    schedule.exitsClosed += 1;
+    this.dirty = true;
+    this.log(`Closed ${position.side} on opposite EMA crossover for +$${netPnl.toFixed(2)} net; full ${plan.sold}-share depth was available.`);
+  }
+
+  consider(timeframe, now) {
+    const record = this.records[timeframe];
+    const market = record?.market;
+    if (timeframe !== TIMEFRAME || !record || !market) return;
+    const schedule = this.scheduleFor(market);
+    if (now < Number(market.start) || now >= Number(market.end)) {
+      if (schedule.pendingSignals.length) {
+        const expired = schedule.pendingSignals.splice(0);
+        for (const signal of expired) {
+          this.recordSignalOutcome(schedule, signal, 'WINDOW_CLOSED',
+            'The 15-minute market closed before a full-size paper execution was available.');
+        }
+      }
+      record.status = now < Number(market.start) ? 'Waiting for the 15-minute window' : 'Window ended; waiting for resolution';
+      return;
+    }
+    this.enqueueCrossovers(schedule, market, now);
+    this.processPendingSignals(record, market, schedule, now);
+    if (schedule.lastDecision) record.status = schedule.lastDecision.reason;
+    else {
+      const latest = calculateEmaCrossovers(this.feed.candles).filter(row => row.emaFast != null && row.emaSlow != null).at(-1);
+      record.status = latest
+        ? `Waiting for the next closed 1-minute 9/21 EMA crossover; current bias ${latest.emaFast > latest.emaSlow ? 'UP' : latest.emaFast < latest.emaSlow ? 'DOWN' : 'NEUTRAL'}.`
+        : `Waiting for ${SLOW_PERIOD} completed Binance 1-minute candles to initialize the EMA.`;
+    }
+  }
+
+  indicatorSnapshot(now = Number(this.now())) {
+    const rows = calculateEmaCrossovers(this.feed.candles);
+    const latest = [...rows].reverse().find(row => row.emaFast != null && row.emaSlow != null) || null;
+    const recentSignals = rows.filter(row => row.signal).slice(-50);
+    return {
+      source: 'BINANCE_SPOT_1M',
+      interval: '1m',
+      status: this.feed.historyStatus === 'READY' ? this.feed.status : this.feed.historyStatus,
+      historyStatus: this.feed.historyStatus,
+      streamStatus: this.feed.status,
+      historyCandles: this.feed.candles.length,
+      historyUpdatedAt: this.feed.lastMessageAt,
+      lastCandleAt: rows.at(-1)?.end || null,
+      fastPeriod: FAST_PERIOD,
+      slowPeriod: SLOW_PERIOD,
+      fastLabel: `EMA ${FAST_PERIOD}`,
+      slowLabel: `EMA ${SLOW_PERIOD}`,
+      emaFast: latest?.emaFast ?? null,
+      emaSlow: latest?.emaSlow ?? null,
+      bias: latest ? latest.emaFast > latest.emaSlow ? 'UP' : latest.emaFast < latest.emaSlow ? 'DOWN' : 'NEUTRAL' : null,
+      currentCandle: this.feed.currentCandle ? { ...this.feed.currentCandle } : null,
+      candles: rows.slice(-120).map(row => ({
+        start: row.start,
+        end: row.end || row.start + ONE_MINUTE_MS,
+        open: row.open,
+        high: row.high,
+        low: row.low,
+        close: row.close,
+        volume: row.volume ?? null,
+        emaFast: row.emaFast,
+        emaSlow: row.emaSlow,
+        signal: row.signal,
+        signalSide: row.signalSide,
+        signalAt: row.signalAt,
+      })),
+      signals: recentSignals.map(row => ({
+        at: row.signalAt,
+        candleStart: row.start,
+        signal: row.signal,
+        side: row.signalSide,
+        emaFast: row.emaFast,
+        emaSlow: row.emaSlow,
+      })),
+      latestSignal: recentSignals.length ? {
+        at: recentSignals.at(-1).signalAt,
+        signal: recentSignals.at(-1).signal,
+        side: recentSignals.at(-1).signalSide,
+      } : null,
+      tickAgeMs: this.feed.lastMessageAt == null ? null : Math.max(0, now - this.feed.lastMessageAt),
+      error: this.feed.error || this.feedStartError,
+    };
+  }
+
+  snapshot() {
+    const state = super.snapshot();
+    const now = Number(this.now());
+    const record = this.records[TIMEFRAME];
+    const market = record?.market;
+    const schedule = market ? this.windowSchedules[String(market.start)] || null : null;
+    const indicator = this.indicatorSnapshot(now);
+    const account = state.accounts[TIMEFRAME];
+    const quotes = Object.fromEntries(SIDES.map(side => {
+      const value = record?.quotes?.[side];
+      return [side, value ? {
+        bestBid: value.bestBid,
+        bestAsk: value.bestAsk,
+        updatedAt: value.updatedAt,
+        exchangeAt: value.exchangeAt,
+      } : null];
+    }));
+    const currentWindow = {
+      title: market?.title || 'Finding current BTC 15-minute market',
+      marketId: market?.id || null,
+      slug: market?.slug || null,
+      start: market?.start ?? null,
+      end: market?.end ?? null,
+      secondsElapsed: market ? Math.max(0, Math.floor((now - market.start) / 1000)) : null,
+      secondsRemaining: market ? Math.max(0, Math.ceil((market.end - now) / 1000)) : null,
+      status: record?.status || 'Discovering the current 15-minute market',
+      quotes,
+      entriesOpened: schedule?.entriesOpened || 0,
+      exitsClosed: schedule?.exitsClosed || 0,
+      pendingSignals: schedule?.pendingSignals?.length || 0,
+      lastSignal: schedule?.signalEvents?.at(-1) || null,
+      signalEvents: (schedule?.signalEvents || []).slice(-30),
+      decision: schedule?.lastDecision || null,
+      marketAcceptingOrders: market?.raw?.acceptingOrders !== false && market?.raw?.closed !== true,
+    };
+
+    return {
+      ...state,
+      mode: 'PAPER',
+      strategy: STRATEGY,
+      indicator,
+      currentWindow,
+      account,
+      accounts: { [TIMEFRAME]: account },
+      historyResetRequestId: this.historyResetRequestId,
+      ledgerReset: this.ledgerReset,
+      feed: {
+        source: indicator.source,
+        startError: this.feedStartError,
+        indicator: {
+          source: indicator.source,
+          status: indicator.status,
+          historyStatus: indicator.historyStatus,
+          historyCandles: indicator.historyCandles,
+          historyUpdatedAt: indicator.historyUpdatedAt,
+          lastCandleAt: indicator.lastCandleAt,
+          fastPeriod: FAST_PERIOD,
+          slowPeriod: SLOW_PERIOD,
+          latestPrice: this.feed.candles.at(-1)?.close ?? null,
+          streamError: indicator.error,
+          reconnectCount: this.feed.reconnectCount,
+        },
+      },
+    };
+  }
+
+  liveQuotesSnapshot() {
+    return super.liveQuotesSnapshot(TIMEFRAME);
+  }
+
+  exportPaperHistory({ offset = 0, limit = 500 } = {}) {
+    const account = this.accounts[TIMEFRAME];
+    const normalizedOffset = Math.max(0, Number(offset) || 0);
+    const normalizedLimit = Math.max(1, Math.min(1000, Number(limit) || 500));
+    return {
+      exportedAt: Number(this.now()),
+      strategy: STRATEGY,
+      startingCapital: STARTING_CAPITAL,
+      totalClosed: account.history.length,
+      offset: normalizedOffset,
+      limit: normalizedLimit,
+      history: account.history.slice(normalizedOffset, normalizedOffset + normalizedLimit),
+      openPositions: account.positions,
+      ledgerReset: this.ledgerReset,
+    };
+  }
+}
+
+MacdEma15mBot.STRATEGY = STRATEGY;
+MacdEma15mBot.STARTING_CAPITAL = STARTING_CAPITAL;
+MacdEma15mBot.RESET_REQUEST_ID = RESET_REQUEST_ID;
+MacdEma15mBot.PREVIOUS_STRATEGY_IDS = PREVIOUS_STRATEGY_IDS;
+MacdEma15mBot.RESET_EXPECTED_COUNTS = Object.freeze({ closed: 987, open: 1 });
+MacdEma15mBot.buildFixedShareBuyPlan = buildFixedShareBuyPlan;
+MacdEma15mBot.buildFullShareSellPlan = buildFullShareSellPlan;
+
+module.exports = MacdEma15mBot;

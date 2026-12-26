@@ -36,6 +36,21 @@ class PaperLedgerStore {
     return archivePath;
   }
 
+  async permanentlyClearArchives() {
+    const directory = path.dirname(this.filePath);
+    const prefix = `${path.basename(this.filePath)}.archive-`;
+    let files;
+    try {
+      files = await fs.promises.readdir(directory);
+    } catch (error) {
+      if (error.code === 'ENOENT') return 0;
+      throw error;
+    }
+    const archives = files.filter(name => name.startsWith(prefix) && name.endsWith('.json'));
+    await Promise.all(archives.map(name => fs.promises.unlink(path.join(directory, name))));
+    return archives.length;
+  }
+
   static decodeBootstrap(encoded) {
     if (!encoded) return null;
     try {

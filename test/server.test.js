@@ -511,7 +511,7 @@ test('history export requires a bearer token and returns paginated no-cache data
   assert.deepEqual(calls, [{ offset: 100, limit: 10 }]);
 });
 
-test('root and paired routes serve the reversed BTC band martingale paper dashboard', async t => {
+test('root and paired routes serve the mobile 15-minute EMA crossover dashboard', async t => {
   const server = startServer({ snapshot: () => ({}) }, 0);
   await new Promise(resolve => server.once('listening', resolve));
   t.after(() => new Promise(resolve => server.close(resolve)));
@@ -521,25 +521,24 @@ test('root and paired routes serve the reversed BTC band martingale paper dashbo
   const paired = await (await fetch(`${base}/paired`)).text();
   assert.equal(response.status, 200);
   assert.equal(html, paired);
-  assert.match(html, /BTC reversed band ladder/i);
-  assert.match(html, /signal one side, buy the other/i);
+  assert.match(html, /BTC 15m EMA crossover/i);
+  assert.match(html, /Binance 1-minute closed candles/i);
+  assert.match(html, /A 9 EMA crossing above the 21 EMA signals BUY \/ UP/i);
   assert.match(html, /id="upAsk"/);
   assert.match(html, /id="downAsk"/);
-  assert.match(html, /wait 30 seconds after the five-minute window opens/i);
-  assert.match(html, /signal-side ask in the \$0\.65–&lt;\$0\.68 band buys the opposite token/i);
+  assert.match(html, /id="indicatorChart"/);
   assert.match(html, /id="tradeCount"/);
-  assert.match(html, /Normal sizing is 80, 40, 20, 10, then 5 shares/i);
-  assert.match(html, /800, 400, 200, 100, then 50 shares/i);
-  assert.doesNotMatch(html, /bid reaches \$0\.36 or lower/i);
-  assert.match(html, /fresh held-side bid or confirmed trade at or above \$0\.99/i);
-  assert.match(html, /provisionally as a \$0 payout/i);
-  assert.match(html, /No three-minute entry cutoff applies/i);
+  assert.match(html, /sell each opposite-side position only when fresh visible bid depth covers all its shares/i);
+  assert.match(html, /300 shares per crossover/i);
+  assert.match(html, /the new signal still buys 300 shares/i);
+  assert.doesNotMatch(html, /reversed band ladder|martingale/i);
   assert.match(html, /PAPER ONLY/i);
   assert.match(html, /color-scheme:\s*dark/i);
   assert.match(html, /viewport/);
   assert.match(html, /paper only/i);
-  assert.ok(html.indexOf('id="positions"') < html.indexOf('id="chart"'));
-  assert.ok(html.indexOf('id="history"') < html.indexOf('id="chart"'));
+  assert.ok(html.indexOf('id="indicatorChart"') < html.indexOf('id="positions"'));
+  assert.ok(html.indexOf('id="positions"') < html.indexOf('id="equityChart"'));
+  assert.ok(html.indexOf('id="history"') < html.indexOf('id="equityChart"'));
   assert.match(html, /mobile-first|grid-template-columns:repeat\(2/);
 });
 
