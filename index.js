@@ -24,12 +24,25 @@ async function restoreOrResetLedger(bot, savedLedger, strategyId) {
   const savedStrategyId = savedLedger?.snapshot?.strategy?.id || savedLedger?.strategyId;
   if (strategyId === MacdEma15mBot.STRATEGY.id) {
     if (savedLedger && savedStrategyId === strategyId) {
-      if (savedLedger.historyResetRequestId !== MacdEma15mBot.RESET_REQUEST_ID) {
-        throw new Error('The 15-minute EMA ledger is missing its reset authorization marker; it was left untouched.');
+      if (savedLedger.historyResetRequestId === MacdEma15mBot.RESET_REQUEST_ID) {
+        bot.restoreLedger(savedLedger);
+        await bot.flushLedger();
+        return 'restored';
       }
-      bot.restoreLedger(savedLedger);
+      if (savedLedger.historyResetRequestId !== MacdEma15mBot.PREVIOUS_RESET_REQUEST_ID) {
+        throw new Error('The 15-minute EMA ledger has an unexpected reset marker; it was left untouched.');
+      }
+      if (!bot.ledgerStore?.archive) {
+        throw new Error('Cannot reset the active 15-minute EMA ledger without archiving it first.');
+      }
+      const archivePath = await bot.ledgerStore.archive(savedLedger);
+      bot.archiveAndResetPaperHistory(
+        savedLedger,
+        require('node:path').basename(archivePath),
+        MacdEma15mBot.RESET_REQUEST_ID,
+      );
       await bot.flushLedger();
-      return 'restored';
+      return 'reset';
     }
     if (savedLedger && !MacdEma15mBot.PREVIOUS_STRATEGY_IDS.includes(savedStrategyId)) {
       throw new Error(`Cannot replace the unexpected paper ledger (${savedStrategyId || 'unknown strategy'}); the ledger was left untouched.`);
@@ -477,7 +490,7 @@ async function main() {
   bot.start();
   const server = startServer(bot, process.env.PORT || 3000);
 
-  console.log('MODE: PAPER ONLY -- Binance BTCUSDT one-minute closed candles drive the 9/21 EMA bias for the Polymarket 15-minute BTC market. At each new window open, enter 300 shares on the active bias (UP above, DOWN below); each later cross can add 300 more. On an opposite cross, exit only with full visible bid depth and positive net P&L after fees; otherwise hold. Unclosed positions settle against the official market result. No wallet signing or live orders.');
+  console.log('MODE: PAPER ONLY -- Binance BTCUSDT one-minute closed candles drive the 9/21 EMA bias for the Polymarket 15-minute BTC market. Every 300-share entry requires the full ask-depth fill at or below $0.35. After a new opposite-side crossover entry fills, close existing positions on the prior side when full visible bid depth is available, regardless of P&L; otherwise hold. Unclosed positions settle against the official market result. No wallet signing or live orders.');
 
   let stopping = false;
   const shutdown = async () => {

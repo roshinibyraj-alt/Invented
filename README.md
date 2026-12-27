@@ -5,13 +5,13 @@ The service paper-trades Polymarket BTC 15-minute UP/DOWN markets using closed B
 ## Active strategy
 
 - At each 15-minute window open, use the latest valid closed Binance candle to determine the active EMA bias: EMA 9 above EMA 21 signals UP; EMA 9 below EMA 21 signals DOWN.
-- The first entry in each window buys exactly 300 shares only when the entire visible ask-depth fill is at or below `$0.35`. If price or depth does not qualify, keep waiting through the window; a newer opposite crossover replaces the pending first-entry signal.
-- After the first fill, each later closed-candle EMA crossover retains the existing behavior: try to close opposite-side positions only when a full-depth sale is net profitable after fees, then buy 300 shares on the new signal. These later entries do not use the `$0.35` first-entry cap and each signal remains actionable for 30 seconds.
-- Positions not sold by a profitable reversal remain open through official Polymarket settlement.
+- Every entry buys exactly 300 shares only when the complete visible ask-depth fill is at or below `$0.35`. The opening-bias entry can wait through the window; later crossover entries remain actionable for 30 seconds.
+- After a crossover entry fully fills, sell all open positions on the opposite side in that window regardless of profit or loss, provided fresh visible bid depth covers all shares. If the full-depth exit is unavailable, keep those positions open. A crossover buy that does not fill does not trigger an exit.
+- Positions not sold after a filled crossover remain open through official Polymarket settlement.
 
-The dashboard shows the current EMA bias, the `$0.35` opening-entry cap and pending status, crossover activity, open positions, recent closed trades, and paper equity. Full-size fills depend on visible CLOB depth and current fees. This paper simulation is not a profitability guarantee.
+The dashboard shows the current EMA bias, the `$0.35` cap on every entry, pending status, crossover activity, open positions, recent closed trades, and paper equity. Full-size fills depend on visible CLOB depth and current fees. This paper simulation is not a profitability guarantee.
 
-The existing permanent-reset marker, paper balance, history, and open positions are preserved by this update; no reset is performed.
+On this release, the active paper ledger is archived and reset to `$10,000`; the new ledger starts with empty history and no open positions. The archive retains the previous closed trades and any open paper positions.
 
 ## Run
 

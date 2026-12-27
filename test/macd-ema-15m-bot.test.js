@@ -244,10 +244,12 @@ test('opening-bias entry waits through the window for all 300 shares at or below
   assert.equal(schedule.entriesOpened, 1);
   const dashboardState = compactDashboardState(bot.snapshot());
   assert.equal(dashboardState.strategy.initialEntryMaxPrice, 0.35);
+  assert.equal(dashboardState.strategy.entryMaxPrice, 0.35);
+  assert.equal(dashboardState.strategy.exitAfterFilledCrossover, true);
   assert.equal(dashboardState.accounts['15m'].positions[0].entryMaxPrice, 0.35);
 });
 
-test('opposite crossover replaces a waiting first-entry signal and later entries stay uncapped', () => {
+test('opposite crossover replaces a waiting opening signal and every entry stays capped', () => {
   const marketStart = 1_800_000_900_000;
   let now = marketStart - 1_000;
   const bot = new MacdEma15mBot({ now: () => now, feed: emptyFeed(), marketData: {} });
@@ -299,12 +301,22 @@ test('opposite crossover replaces a waiting first-entry signal and later entries
 
   now += 1_000;
   record.quotes.UP = quoteFor('up-token', now, { ask: 0.60, bid: 0.59 });
-  record.quotes.DOWN = quoteFor('down-token', now, { ask: 0.50, bid: 0.49 });
+  record.quotes.DOWN = quoteFor('down-token', now, { ask: 0.35, bid: 0.34 });
+  const blockedCross = bot.executeSignal(record, market, schedule, makeSignal('UP', now), now);
+  assert.equal(blockedCross.waiting, true);
+  assert.equal(bot.accounts['15m'].positions.length, 1);
+  assert.equal(bot.accounts['15m'].positions[0].side, 'DOWN');
+
+  record.quotes.UP = quoteFor('up-token', now, { ask: 0.35, bid: 0.34 });
   const laterCross = bot.executeSignal(record, market, schedule, makeSignal('UP', now), now);
   assert.equal(laterCross.status, 'TRADED');
   assert.equal(bot.accounts['15m'].positions[0].side, 'UP');
-  assert.equal(bot.accounts['15m'].positions[0].entryPrice, 0.60);
-  assert.equal(bot.accounts['15m'].positions[0].entryMaxPrice, null);
+  assert.equal(bot.accounts['15m'].positions[0].entryPrice, 0.35);
+  assert.equal(bot.accounts['15m'].positions[0].entryMaxPrice, 0.35);
+  assert.equal(bot.accounts['15m'].history.length, 1);
+  assert.equal(bot.accounts['15m'].history[0].side, 'DOWN');
+  assert.equal(bot.accounts['15m'].history[0].pnl, -3);
+  assert.equal(bot.accounts['15m'].history[0].exitReason, 'FULL_DEPTH_EMA_CROSSOVER_AFTER_ENTRY');
 });
 
 test('a boundary crossover is counted as the opening entry only once', () => {
@@ -542,15 +554,15 @@ test('EMA crossover ignores forming candles and does not create a cross across a
   assert.equal(rows.at(-1).signal, null);
 });
 
-test('every crossover enters a full 300 shares and profitable full-depth reversal opens the new side', () => {
+test('a filled crossover entry closes the opposite position after entry even at a loss', () => {
   const now = 1_800_000_900_000;
   const bot = new MacdEma15mBot({ now: () => now, feed: emptyFeed(), marketData: {} });
   const market = makeMarket(now);
   const record = bot.records['15m'];
   record.market = market;
   record.quotes = {
-    UP: quoteFor('up-token', now, { ask: 0.4, bid: 0.39 }),
-    DOWN: quoteFor('down-token', now, { ask: 0.5, bid: 0.49 }),
+    UP: quoteFor('up-token', now, { ask: 0.35, bid: 0.30 }),
+    DOWN: quoteFor('down-token', now, { ask: 0.35, bid: 0.34 }),
   };
   const schedule = bot.scheduleFor(market);
 
@@ -560,36 +572,34 @@ test('every crossover enters a full 300 shares and profitable full-depth reversa
   assert.equal(bot.accounts['15m'].positions[0].shares, 300);
   assert.equal(bot.accounts['15m'].positions[0].signalCandle.source, 'BINANCE_SPOT_1M');
 
-  record.quotes.UP = quoteFor('up-token', now, { ask: 0.51, bid: 0.5 });
   const reversal = bot.executeSignal(record, market, schedule, makeSignal('DOWN', now + 1), now);
   assert.equal(reversal.status, 'TRADED');
   assert.equal(bot.accounts['15m'].history.length, 1);
   assert.equal(bot.accounts['15m'].history[0].side, 'UP');
-  assert.equal(bot.accounts['15m'].history[0].pnl, 30);
-  assert.equal(bot.accounts['15m'].history[0].exitReason, 'PROFITABLE_FULL_DEPTH_EMA_CROSSOVER');
+  assert.equal(bot.accounts['15m'].history[0].pnl, -15);
+  assert.equal(bot.accounts['15m'].history[0].exitReason, 'FULL_DEPTH_EMA_CROSSOVER_AFTER_ENTRY');
   assert.equal(bot.accounts['15m'].positions[0].side, 'DOWN');
   assert.equal(bot.accounts['15m'].positions[0].shares, 300);
 });
 
-test('every crossover enters the new side while an unprofitable opposite position remains open', () => {
+test('a crossover does not exit the old position if its capped entry cannot fill', () => {
   const now = 1_800_000_900_000;
   const bot = new MacdEma15mBot({ now: () => now, feed: emptyFeed(), marketData: {} });
   const market = makeMarket(now);
   const record = bot.records['15m'];
   record.market = market;
   record.quotes = {
-    UP: quoteFor('up-token', now, { ask: 0.4, bid: 0.39 }),
-    DOWN: quoteFor('down-token', now, { ask: 0.5, bid: 0.49 }),
+    UP: quoteFor('up-token', now, { ask: 0.35, bid: 0.30 }),
+    DOWN: quoteFor('down-token', now, { ask: 0.60, bid: 0.59 }),
   };
   const schedule = bot.scheduleFor(market);
   bot.executeSignal(record, market, schedule, makeSignal('UP', now), now);
 
-  record.quotes.UP = quoteFor('up-token', now, { ask: 0.4, bid: 0.3 });
+  record.quotes.DOWN = quoteFor('down-token', now, { ask: 0.60, bid: 0.59 });
   const reversal = bot.executeSignal(record, market, schedule, makeSignal('DOWN', now + 1), now);
-  assert.equal(reversal.status, 'TRADED');
-  assert.deepEqual(bot.accounts['15m'].positions.map(position => position.side).sort(), ['DOWN', 'UP']);
+  assert.equal(reversal.waiting, true);
+  assert.deepEqual(bot.accounts['15m'].positions.map(position => position.side), ['UP']);
   assert.equal(bot.accounts['15m'].history.length, 0);
-  assert.equal(reversal.details.retainedOppositePositions[0].status, 'NOT_NET_PROFITABLE');
 });
 
 test('every crossover still enters when visible bid depth cannot close the opposite position', () => {
@@ -599,13 +609,13 @@ test('every crossover still enters when visible bid depth cannot close the oppos
   const record = bot.records['15m'];
   record.market = market;
   record.quotes = {
-    UP: quoteFor('up-token', now, { ask: 0.4, bid: 0.39 }),
-    DOWN: quoteFor('down-token', now, { ask: 0.5, bid: 0.49 }),
+    UP: quoteFor('up-token', now, { ask: 0.35, bid: 0.34 }),
+    DOWN: quoteFor('down-token', now, { ask: 0.35, bid: 0.34 }),
   };
   const schedule = bot.scheduleFor(market);
   bot.executeSignal(record, market, schedule, makeSignal('UP', now), now);
 
-  record.quotes.UP = quoteFor('up-token', now, { ask: 0.51, bid: 0.5, bidSize: 299 });
+  record.quotes.UP = quoteFor('up-token', now, { ask: 0.35, bid: 0.30, bidSize: 299 });
   const reversal = bot.executeSignal(record, market, schedule, makeSignal('DOWN', now + 1), now);
   assert.equal(reversal.status, 'TRADED');
   assert.deepEqual(bot.accounts['15m'].positions.map(position => position.side).sort(), ['DOWN', 'UP']);
@@ -620,8 +630,8 @@ test('a later crossover adds another position even when the signal side is alrea
   const record = bot.records['15m'];
   record.market = market;
   record.quotes = {
-    UP: quoteFor('up-token', now, { ask: 0.4, bid: 0.3 }),
-    DOWN: quoteFor('down-token', now, { ask: 0.5, bid: 0.49 }),
+    UP: quoteFor('up-token', now, { ask: 0.35, bid: 0.30, bidSize: 299 }),
+    DOWN: quoteFor('down-token', now, { ask: 0.35, bid: 0.30, bidSize: 299 }),
   };
   const schedule = bot.scheduleFor(market);
   bot.executeSignal(record, market, schedule, makeSignal('UP', now), now);
@@ -633,7 +643,7 @@ test('a later crossover adds another position even when the signal side is alrea
   assert.equal(bot.accounts['15m'].positions.reduce((sum, position) => sum + position.shares, 0), 900);
 });
 
-test('approved reset permanently clears confirmed history without archiving and restores $10,000 once', async () => {
+test('approved legacy strategy reset permanently clears confirmed history and restores $10,000 once', async () => {
   const now = 1_800_000_900_000;
   const bot = new MacdEma15mBot({ now: () => now, feed: emptyFeed(), marketData: {} });
   let saved = null;
@@ -668,6 +678,57 @@ test('approved reset permanently clears confirmed history without archiving and 
   assert.equal(await restoreOrResetLedger(restarted, saved, MacdEma15mBot.STRATEGY.id), 'restored');
   assert.equal(archiveClearCalls, 1);
   assert.equal(restarted.accounts['15m'].cash, 10_000);
+});
+
+test('same-strategy reset archives active history, resets to $10,000, and restores only once', async () => {
+  const now = 1_800_000_900_000;
+  const bot = new MacdEma15mBot({ now: () => now, feed: emptyFeed(), marketData: {} });
+  let archived = null;
+  let saved = null;
+  let archiveCalls = 0;
+  bot.ledgerStore = {
+    async archive(ledger) {
+      archiveCalls += 1;
+      archived = structuredClone(ledger);
+      return '/data/ledger.json.archive-ema-20261227.json';
+    },
+    async save(ledger) { saved = structuredClone(ledger); },
+  };
+  const oldLedger = {
+    strategyId: MacdEma15mBot.STRATEGY.id,
+    historyResetRequestId: MacdEma15mBot.PREVIOUS_RESET_REQUEST_ID,
+    accounts: { '15m': {
+      initialCapital: 10_000,
+      cash: 9_500,
+      positions: [{ id: 'open-position' }],
+      history: Array.from({ length: 4 }, (_, index) => ({ id: `old-${index}` })),
+      equityCurve: [{ at: now - 1, equity: 9_500 }],
+    } },
+    events: [{ at: now - 1, message: 'old event' }],
+    windowSchedules: {},
+    tradeSequence: 12,
+  };
+
+  assert.equal(await restoreOrResetLedger(bot, oldLedger, MacdEma15mBot.STRATEGY.id), 'reset');
+  assert.equal(archiveCalls, 1);
+  assert.equal(archived.accounts['15m'].history.length, 4);
+  assert.equal(archived.accounts['15m'].positions.length, 1);
+  assert.equal(saved.accounts['15m'].initialCapital, 10_000);
+  assert.equal(saved.accounts['15m'].cash, 10_000);
+  assert.deepEqual(saved.accounts['15m'].positions, []);
+  assert.deepEqual(saved.accounts['15m'].history, []);
+  assert.equal(saved.ledgerReset.permanentlyCleared, false);
+  assert.equal(saved.ledgerReset.archivedClosed, 4);
+  assert.equal(saved.ledgerReset.archivedOpen, 1);
+  assert.equal(saved.ledgerReset.archiveFile, 'ledger.json.archive-ema-20261227.json');
+  assert.equal(saved.historyResetRequestId, MacdEma15mBot.RESET_REQUEST_ID);
+
+  const restarted = new MacdEma15mBot({ now: () => now + 1, feed: emptyFeed(), marketData: {} });
+  restarted.ledgerStore = bot.ledgerStore;
+  assert.equal(await restoreOrResetLedger(restarted, saved, MacdEma15mBot.STRATEGY.id), 'restored');
+  assert.equal(archiveCalls, 1);
+  assert.equal(restarted.accounts['15m'].cash, 10_000);
+  assert.deepEqual(restarted.accounts['15m'].history, []);
 });
 
 test('reset refuses to delete when the live ledger no longer matches confirmed counts', async () => {

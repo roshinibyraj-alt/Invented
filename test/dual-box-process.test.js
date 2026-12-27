@@ -56,11 +56,11 @@ test('real process permanently clears the confirmed prior ledger and restores th
     assert.ok(state, `HTTP startup timed out: ${output}`);
     assert.equal(state.strategy.id, Bot.STRATEGY.id);
     assert.match(state.strategy.name, /15m.*9\/21 EMA crossover/i);
-    assert.match(state.strategy.entryRule, /first entry in each 15-minute Polymarket window/i);
+    assert.match(state.strategy.entryRule, /every entry is exactly 300 shares/i);
     assert.match(state.strategy.entryRule, /at or below \$0\.35/i);
-    assert.match(state.strategy.entryRule, /later 9\/21 crossover entries remain unchanged/i);
-    assert.match(state.strategy.exitRule, /fresh visible bid depth can fill all its shares/i);
-    assert.match(state.strategy.exitRule, /still enter 300 shares on the new signal/i);
+    assert.match(state.strategy.entryRule, /later crossover entries must have a fresh full-size book/i);
+    assert.match(state.strategy.exitRule, /after a crossover entry fully fills/i);
+    assert.match(state.strategy.exitRule, /regardless of profit or loss/i);
     assert.equal(state.strategy.targetShares, 300);
     assert.equal(state.strategy.initialEntryMaxPrice, 0.35);
     assert.equal(state.strategy.liveTradingEnabled, false);

@@ -31,7 +31,7 @@ test('production startup selects the paper-only 15-minute EMA crossover bot', ()
   assert.match(source, /15-minute BTC market/i);
   assert.match(source, /9\/21 EMA crossover/i);
   assert.match(source, /300 shares/i);
-  assert.match(source, /full visible bid depth and positive net P&L after fees/i);
+  assert.match(source, /after a new opposite-side crossover entry fills, close existing positions.*regardless of P&L/i);
   assert.match(source, /No wallet signing or live orders/i);
 });
 

@@ -217,7 +217,7 @@ function compactDashboardState(state) {
       'triggerBudgetUsd', 'minTriggerAsk', 'maxSweepAsk',
       'minimumWinProbability',
       'fastEmaPeriod', 'slowEmaPeriod', 'candleInterval', 'targetShares',
-      'initialEntryMaxPrice',
+      'initialEntryMaxPrice', 'entryMaxPrice', 'exitAfterFilledCrossover',
       'entryBehavior', 'signalFreshnessMs', 'emaInitialization',
       'entryWindowStartsAfterSecondsElapsed', 'entryThresholds', 'version',
     ]),

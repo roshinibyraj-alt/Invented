@@ -19,7 +19,8 @@ const INITIAL_ENTRY_MAX_PRICE = 0.35;
 const MAX_SCHEDULES = 600;
 const EPS = 1e-7;
 const SIDES = Object.freeze(['UP', 'DOWN']);
-const RESET_REQUEST_ID = 'invented-btc15m-ema-9-21-reset-20261226-v1';
+const RESET_REQUEST_ID = 'invented-btc15m-ema-9-21-reset-20261227-v2';
+const PREVIOUS_RESET_REQUEST_ID = 'invented-btc15m-ema-9-21-reset-20261226-v1';
 const PREVIOUS_STRATEGY_IDS = Object.freeze([
   'invented-btc5m-window-band-martingale-reversed-v2',
 ]);
@@ -29,7 +30,7 @@ const STRATEGY = Object.freeze({
   name: 'BTC 15m · 1m 9/21 EMA crossover',
   mode: 'PAPER',
   liveTradingEnabled: false,
-  version: 3,
+  version: 4,
   timeframes: Object.freeze([TIMEFRAME]),
   windowDurationMs: 15 * 60_000,
   startingCapital: STARTING_CAPITAL,
@@ -37,14 +38,16 @@ const STRATEGY = Object.freeze({
   slowEmaPeriod: SLOW_PERIOD,
   candleInterval: '1m',
   targetShares: TARGET_SHARES,
-  entryBehavior: 'The first 300-share entry in each 15-minute window buys only when the full visible fill is at or below $0.35, and waits through that window for the price condition. Later confirmed 9/21 crossovers retain their existing entry behavior.',
+  entryBehavior: 'Every 300-share entry, including each confirmed 9/21 crossover, requires the full visible ask-depth fill at or below $0.35. The opening-bias entry can wait through the window; later crossover signals remain actionable for 30 seconds.',
   initialEntryMaxPrice: INITIAL_ENTRY_MAX_PRICE,
-  entryRule: 'The first entry in each 15-minute Polymarket window is exactly 300 shares, and the full visible ask-depth fill must be at or below $0.35. A valid closed-candle EMA bias selects the side: EMA 9 above EMA 21 buys UP; EMA 9 below EMA 21 buys DOWN. If the first-entry signal cannot fill at or below $0.35, keep waiting through the window and cancel it if an opposite closed-candle crossover supersedes it. After the first fill, later 9/21 crossover entries remain unchanged and require a fresh full-size order book within 30 seconds.',
-  exitRule: 'On each crossover, try to sell each open position on the opposite side only when fresh visible bid depth can fill all its shares and net proceeds after exit fees exceed entry cost plus entry fees. Retain positions that fail this filter, but still enter 300 shares on the new signal. No other early exit; unresolved positions settle against the official market result.',
-  execution: 'Paper-only market simulation. The first entry signal in each window requires all 300 shares to fill from fresh asks at or below $0.35; it may wait until window close, and a newer opposite crossover replaces that pending first-entry signal. After the first fill, later crossover entries retain the existing 300-share behavior and 30-second signal lifetime. Buys require enough cash for fees; partial fills are not recorded. Reversal exits are position-by-position and require full visible bid depth plus positive net P&L after entry and exit fees. Retained positions can leave the account holding both sides. No wallet signing or live order submission.',
+  entryMaxPrice: INITIAL_ENTRY_MAX_PRICE,
+  exitAfterFilledCrossover: true,
+  entryRule: 'Every entry is exactly 300 shares and the complete visible ask-depth fill must be at or below $0.35. EMA 9 above EMA 21 selects UP; EMA 9 below EMA 21 selects DOWN. The opening-bias entry may wait through the window and is replaced by an opposite crossover. Later crossover entries must have a fresh full-size book and fill within 30 seconds.',
+  exitRule: 'After a crossover entry fully fills, sell all still-open positions on the opposite side in that 15-minute window, regardless of profit or loss, if fresh visible bid depth covers every share. If the full-depth exit is unavailable, keep those older positions open. Unclosed positions settle against the official market result.',
+  execution: 'Paper-only market simulation. Every 300-share buy, including later crossover entries, is capped at $0.35 across all ask fills; partial buys are not recorded and buys must cover fees. Opening-bias entries can wait to window close; later crossovers expire after 30 seconds. Only after a new crossover buy fills, attempt full-depth sales of all opposite-side positions without a profitability filter. No wallet signing or live order submission.',
   signalFreshnessMs: MAX_SIGNAL_AGE_MS,
   emaInitialization: 'Standard EMA seeded from the first period-length SMA of closed one-minute candle closes.',
-  warning: 'This indicator can whipsaw. Repeated crossings can accumulate 300-share positions, and retained unprofitable positions can leave both sides open. Paper fills rely on visible depth; Binance spot is not Polymarket settlement data. This is not a profitability guarantee.',
+  warning: 'This indicator can whipsaw. Crossovers can add 300-share positions, and an opposite-side position remains open if full visible bid depth is unavailable after the new entry fills. Paper fills rely on visible depth; Binance spot is not Polymarket settlement data. This is not a profitability guarantee.',
 });
 
 function emptyAccount() {
@@ -237,6 +240,37 @@ class MacdEma15mBot extends CalibratedBot {
     this.historyResetRequestId = requestId;
     this.dirty = true;
     this.log(`Permanently cleared ${oldHistory.length} closed trades and ${oldPositions.length} open positions; reset to $${STARTING_CAPITAL.toFixed(2)}.`);
+  }
+
+  archiveAndResetPaperHistory(savedLedger, archiveFile, requestId = RESET_REQUEST_ID) {
+    const oldAccounts = savedLedger?.accounts || savedLedger?.snapshot?.accounts || {};
+    const oldAccount = oldAccounts[TIMEFRAME]
+      || oldAccounts['5m']
+      || Object.values(oldAccounts).find(account => Array.isArray(account?.history)
+        || Array.isArray(account?.positions))
+      || {};
+    const oldHistory = Array.isArray(oldAccount.history) ? oldAccount.history : [];
+    const oldPositions = Array.isArray(oldAccount.positions) ? oldAccount.positions : [];
+
+    this.accounts = { [TIMEFRAME]: emptyAccount() };
+    this.events = [];
+    this.windowSchedules = {};
+    this.tradeSequence = 0;
+    this.ledgerReset = {
+      requestId,
+      at: Number(this.now()),
+      fromStrategyId: savedLedger?.strategyId || savedLedger?.snapshot?.strategy?.id || null,
+      toStrategyId: STRATEGY.id,
+      initialCapital: STARTING_CAPITAL,
+      permanentlyCleared: false,
+      archivedClosed: oldHistory.length,
+      archivedOpen: oldPositions.length,
+      archiveFile: archiveFile || null,
+      reason: 'Archived the previous paper ledger and reset to $10,000 for the updated entry and crossover-exit rules.',
+    };
+    this.historyResetRequestId = requestId;
+    this.dirty = true;
+    this.log(`Archived ${oldHistory.length} closed trades and ${oldPositions.length} open positions; reset to $${STARTING_CAPITAL.toFixed(2)}.`);
   }
 
   restoreLedger(saved) {
@@ -503,7 +537,7 @@ class MacdEma15mBot extends CalibratedBot {
           );
         }
       }
-      if (signal.initialEntryCandidate) signal.audit.entryMaxPrice = INITIAL_ENTRY_MAX_PRICE;
+      signal.audit.entryMaxPrice = INITIAL_ENTRY_MAX_PRICE;
       schedule.pendingSignals.push(signal);
       schedule.signalEvents.push({
         id: signal.id,
@@ -533,7 +567,7 @@ class MacdEma15mBot extends CalibratedBot {
         this.recordSignalOutcome(schedule, signal, 'STALE_SIGNAL_SKIPPED',
           signal.initialEntryCandidate
             ? 'No full 300-share entry at or below $0.35 became available before the 15-minute window closed.'
-            : 'No fresh full-size Polymarket execution was available within 30 seconds of the closed-candle crossover.');
+            : 'No fresh full 300-share entry at or below $0.35 became available within 30 seconds of the closed-candle crossover.');
         continue;
       }
       const result = this.executeSignal(record, market, schedule, signal, now);
@@ -552,7 +586,9 @@ class MacdEma15mBot extends CalibratedBot {
   markInitialEntryWaiting(schedule, signal, now) {
     const outcome = {
       status: 'WAITING_FOR_ENTRY_PRICE',
-      reason: 'Waiting for a fresh, full-size first entry at or below $0.35; this signal stays pending through the window.',
+      reason: signal.initialEntryCandidate
+        ? 'Waiting for a fresh, full 300-share entry at or below $0.35; the opening signal stays pending through the window.'
+        : 'Waiting for a fresh, full 300-share entry at or below $0.35; this crossover expires after 30 seconds.',
       at: Number(now),
       signalAt: Number(signal.audit.candleEnd),
       side: signal.side,
@@ -575,13 +611,10 @@ class MacdEma15mBot extends CalibratedBot {
       .filter(position => Number(position.windowStart) === Number(market.start)
         && position.status === 'OPEN' && position.side !== signal.side)
       .sort((a, b) => Number(a.openedAt) - Number(b.openedAt));
-    const exitResults = this.closeProfitableOppositePositions(
-      record, market, schedule, signal, oppositePositions, account, now,
-    );
 
     const isInitialEntry = signal.initialEntryCandidate === true && schedule.entriesOpened === 0;
     if (!this.freshQuote(record, market, signal.side, now)) {
-      if (isInitialEntry) this.markInitialEntryWaiting(schedule, signal, now);
+      this.markInitialEntryWaiting(schedule, signal, now);
       return { waiting: true, deferToNextSignal: isInitialEntry };
     }
     const quoteNow = record.quotes[signal.side];
@@ -590,14 +623,11 @@ class MacdEma15mBot extends CalibratedBot {
       market,
       account.cash,
       TARGET_SHARES,
-      isInitialEntry ? INITIAL_ENTRY_MAX_PRICE : Infinity,
+      INITIAL_ENTRY_MAX_PRICE,
     );
     if (!buyPlan) {
-      if (isInitialEntry) {
-        this.markInitialEntryWaiting(schedule, signal, now);
-        return { waiting: true, deferToNextSignal: true };
-      }
-      return { waiting: true };
+      this.markInitialEntryWaiting(schedule, signal, now);
+      return { waiting: true, deferToNextSignal: isInitialEntry };
     }
 
     const position = {
@@ -628,12 +658,12 @@ class MacdEma15mBot extends CalibratedBot {
       payout: 0,
       fills: buyPlan.fills,
       openedAt: now,
-      entryMaxPrice: isInitialEntry ? INITIAL_ENTRY_MAX_PRICE : null,
+      entryMaxPrice: INITIAL_ENTRY_MAX_PRICE,
       mark: null,
       signalAt: Number(signal.audit.candleEnd),
       signalCandle: structuredClone(signal.audit),
       entryModel: 'Closed 1-minute 9/21 EMA crossover',
-      entryReason: `${isInitialEntry ? 'First entry in the 15-minute window; full fill at or below $0.35' : signal.entryType === 'WINDOW_OPEN_BIAS' ? `Window-open active ${signal.side} EMA bias` : `${signal.audit.signal} crossover`}; bought 300 ${signal.side} shares at a $${buyPlan.entryPrice.toFixed(4)} average, including $${buyPlan.fees.toFixed(4)} entry fees.`,
+      entryReason: `${isInitialEntry ? 'First entry in the 15-minute window' : signal.entryType === 'WINDOW_OPEN_BIAS' ? `Window-open active ${signal.side} EMA bias` : `${signal.audit.signal} crossover`}; full 300-share fill at or below $0.35, average $${buyPlan.entryPrice.toFixed(4)} including $${buyPlan.fees.toFixed(4)} entry fees.`,
     };
 
     account.cash = Number((account.cash - buyPlan.totalCost).toFixed(5));
@@ -641,16 +671,19 @@ class MacdEma15mBot extends CalibratedBot {
     account.positions.unshift(position);
     schedule.entriesOpened += 1;
     this.dirty = true;
+    const exitResults = this.closeOppositePositionsAfterEntry(
+      record, market, schedule, signal, oppositePositions, account, now,
+    );
     return {
       status: 'TRADED',
-      reason: `${isInitialEntry ? 'Entered on the first eligible signal in the 15-minute window' : signal.entryType === 'WINDOW_OPEN_BIAS' ? 'Entered on the active EMA bias at the 15-minute window open' : 'Bought after the confirmed 9/21 EMA crossover'}: all ${buyPlan.shares} ${signal.side} shares.${exitResults.held.length ? ` Kept ${exitResults.held.length} opposite-side position${exitResults.held.length === 1 ? '' : 's'} that did not pass the profitable full-depth exit filter.` : ''}`,
+      reason: `${isInitialEntry ? 'Entered on the first eligible signal in the 15-minute window' : signal.entryType === 'WINDOW_OPEN_BIAS' ? 'Entered on the active EMA bias at the 15-minute window open' : 'Bought after the confirmed 9/21 EMA crossover'}: all ${buyPlan.shares} ${signal.side} shares at or below $0.35.${exitResults.held.length ? ` Retained ${exitResults.held.length} opposite-side position${exitResults.held.length === 1 ? '' : 's'} because full fresh bid depth was unavailable after the new entry filled.` : ''}`,
       details: {
         positionId: position.id,
         shares: buyPlan.shares,
         averageEntryPrice: buyPlan.entryPrice,
         fees: buyPlan.fees,
         totalCost: buyPlan.totalCost,
-        profitableExits: exitResults.closed,
+        closedOppositePositions: exitResults.closed,
         retainedOppositePositions: exitResults.held.map(item => ({
           positionId: item.position.id,
           side: item.position.side,
@@ -661,7 +694,7 @@ class MacdEma15mBot extends CalibratedBot {
     };
   }
 
-  closeProfitableOppositePositions(record, market, schedule, signal, positions, account, now) {
+  closeOppositePositionsAfterEntry(record, market, schedule, signal, positions, account, now) {
     const quote = positions.length ? record.quotes[positions[0].side] : null;
     const fresh = positions.length && this.freshExitQuote(record, market, positions[0].side, now);
     const availableBids = fresh
@@ -683,11 +716,7 @@ class MacdEma15mBot extends CalibratedBot {
       const netPnl = Number((plan.netProceeds + Number(position.proceeds || 0)
         - Number(position.cost || 0)
         - Number(position.entryFees ?? position.fees ?? 0)).toFixed(5));
-      if (!(netPnl > EPS)) {
-        held.push({ position, status: 'NOT_NET_PROFITABLE', netPnl });
-        continue;
-      }
-      this.closeForProfitableCross(position, signal, plan, account, schedule, now);
+      this.closeForCrossoverAfterEntry(position, signal, plan, account, schedule, now);
       this.consumeBidDepth(availableBids, plan.fills);
       closed.push({ positionId: position.id, netPnl });
     }
@@ -702,7 +731,7 @@ class MacdEma15mBot extends CalibratedBot {
     }
   }
 
-  closeForProfitableCross(position, signal, plan, account, schedule, now) {
+  closeForCrossoverAfterEntry(position, signal, plan, account, schedule, now) {
     const netPnl = Number((plan.netProceeds + Number(position.proceeds || 0)
       - Number(position.cost || 0)
       - Number(position.entryFees ?? position.fees ?? 0)).toFixed(5));
@@ -713,18 +742,21 @@ class MacdEma15mBot extends CalibratedBot {
     position.payout = position.proceeds;
     position.closedAt = now;
     position.exitPrice = plan.averagePrice;
-    position.exitReason = 'PROFITABLE_FULL_DEPTH_EMA_CROSSOVER';
+    position.exitReason = 'FULL_DEPTH_EMA_CROSSOVER_AFTER_ENTRY';
     position.exitSignal = structuredClone(signal.audit);
     position.exitFills = plan.fills;
     position.shares = position.initialShares;
-    position.status = 'CLOSED_PROFITABLE_SIGNAL';
+    position.status = 'CLOSED_CROSSOVER_AFTER_ENTRY';
     position.mark = null;
     account.cash = Number((account.cash + plan.netProceeds).toFixed(5));
     account.positions = account.positions.filter(item => item.id !== position.id);
     account.history.unshift(position);
     schedule.exitsClosed += 1;
     this.dirty = true;
-    this.log(`Closed ${position.side} on opposite EMA crossover for +$${netPnl.toFixed(2)} net; full ${plan.sold}-share depth was available.`);
+    const pnlText = netPnl < 0
+      ? `-$${Math.abs(netPnl).toFixed(2)}`
+      : `+$${netPnl.toFixed(2)}`;
+    this.log(`Closed ${position.side} after the new opposite-side crossover entry filled; realized P&L ${pnlText}; full ${plan.sold}-share bid depth was available.`);
   }
 
   consider(timeframe, now) {
@@ -903,6 +935,7 @@ class MacdEma15mBot extends CalibratedBot {
 MacdEma15mBot.STRATEGY = STRATEGY;
 MacdEma15mBot.STARTING_CAPITAL = STARTING_CAPITAL;
 MacdEma15mBot.RESET_REQUEST_ID = RESET_REQUEST_ID;
+MacdEma15mBot.PREVIOUS_RESET_REQUEST_ID = PREVIOUS_RESET_REQUEST_ID;
 MacdEma15mBot.PREVIOUS_STRATEGY_IDS = PREVIOUS_STRATEGY_IDS;
 MacdEma15mBot.RESET_EXPECTED_COUNTS = Object.freeze({ closed: 987, open: 1 });
 MacdEma15mBot.buildFixedShareBuyPlan = buildFixedShareBuyPlan;

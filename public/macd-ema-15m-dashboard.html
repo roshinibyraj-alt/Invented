@@ -28,7 +28,7 @@
 <body>
 <main>
   <header class="top">
-    <div><h1>BTC 15m EMA crossover</h1><div class="sub">Binance 1-minute closed candles · 9/21 EMA · 300 shares per crossover</div></div>
+    <div><h1>BTC 15m EMA crossover</h1><div class="sub">Binance 1-minute closed candles · 9/21 EMA · 300 shares · all entries ≤$0.35</div></div>
     <span id="status" class="badge warn">CONNECTING</span>
   </header>
 
@@ -83,10 +83,10 @@
     <details><summary>Strategy and execution</summary>
       <div class="list" style="margin-top:9px">
         <div class="row"><div class="rowMain"><b>Signal</b><small>Use closed Binance BTCUSDT one-minute candles. At each new Polymarket 15-minute open, use the latest closed-candle bias: EMA 9 above EMA 21 signals BUY / UP; EMA 9 below EMA 21 signals SELL / DOWN. Every additional crossover in that window can trigger another entry.</small></div></div>
-        <div class="row"><div class="rowMain"><b>Entry size</b><small>The first entry in each 15-minute window buys exactly 300 shares only when all visible fills are at or below $0.35. If price or depth does not qualify, keep waiting through the window; replace the pending first-entry signal if a closed-candle crossover changes direction. After the first fill, later crossovers retain the existing 300-share rule and 30-second signal expiry. Partial fills are not recorded.</small></div></div>
-        <div class="row"><div class="rowMain"><b>Reversal exit</b><small>On each crossover, try to sell each opposite-side position only when fresh visible bid depth covers all its shares and the sale is net profitable after entry and exit fees. Positions that fail stay open, but the new signal still buys 300 shares.</small></div></div>
-        <div class="row"><div class="rowMain"><b>Window settlement</b><small>Positions not closed by a qualifying profitable reversal remain open for the official Polymarket result. Binance candles select direction; they do not determine settlement.</small></div></div>
-        <div class="row"><div class="rowMain"><b>Paper-only</b><small>All fills are simulated from visible order-book depth and fee schedules. Repeated crossings can accumulate positions and leave both sides open. The strategy can lose money; no live orders are enabled.</small></div></div>
+        <div class="row"><div class="rowMain"><b>Entry size and price cap</b><small>Every entry buys exactly 300 shares only if the complete visible ask-depth fill is at or below $0.35. If price or depth does not qualify, the opening signal waits through the window; later crossover signals remain actionable for 30 seconds. Partial buys are not recorded.</small></div></div>
+        <div class="row"><div class="rowMain"><b>Reversal exit</b><small>After a crossover buy fully fills, sell all open positions on the opposite side in that window, regardless of profit or loss, when fresh visible bid depth covers all shares. If full depth is unavailable, keep those positions open. A crossover buy that does not fill does not trigger an exit.</small></div></div>
+        <div class="row"><div class="rowMain"><b>Window settlement</b><small>Positions not sold after a filled crossover remain open for the official Polymarket result. Binance candles select direction; they do not determine settlement.</small></div></div>
+        <div class="row"><div class="rowMain"><b>Paper-only</b><small>All fills are simulated from visible order-book depth and fee schedules. Repeated crossings can accumulate positions. The strategy can lose money; no live orders are enabled.</small></div></div>
       </div>
     </details>
   </section>
@@ -94,7 +94,7 @@
   <section class="card">
     <details><summary>Recent activity</summary><div id="events" class="list" style="margin-top:8px"><div class="empty">No activity yet</div></div></details>
   </section>
-  <div class="foot">PAPER ONLY · first entry per 15m window ≤$0.35 or wait · later 9/21 crossovers unchanged · 300 shares per entry · no live order submission</div>
+  <div class="foot">PAPER ONLY · every 300-share entry ≤$0.35 · exit opposite positions only after new crossover fill · no live order submission</div>
 </main>
 <script>
   const $=id=>document.getElementById(id);
@@ -164,7 +164,7 @@
     $('positions').innerHTML=(a.positions||[]).length?(a.positions||[]).map(p=>{
       const value=num(p.unrealizedPnl),signal=p.signalCandle||{};
       const source=signal.trigger==='WINDOW_OPEN_ACTIVE_BIAS'?'window-open active bias':`${signal.signal||'—'} crossover`;
-      return `<div class="row"><div class="rowMain"><b>${esc(p.side)} · ${Number(p.shares||0).toFixed(0)} shares · entry ${price(p.entryPrice)}</b><small>${when(p.openedAt)} · cost ${money(p.totalCost)} · ${esc(source)} at ${when(signal.candleEnd)}${p.entryMaxPrice!=null?` · first-entry cap ${price(p.entryMaxPrice)}`:''}</small><small>${p.mark?.bid!=null?`best bid ${price(p.mark.bid)} · `:''}awaiting profitable full-depth reversal or official settlement</small></div><span class="${value==null?'amber':value>=0?'green':'red'}">${value==null?'Unpriced':signedMoney(value)}</span></div>`;
+      return `<div class="row"><div class="rowMain"><b>${esc(p.side)} · ${Number(p.shares||0).toFixed(0)} shares · entry ${price(p.entryPrice)}</b><small>${when(p.openedAt)} · cost ${money(p.totalCost)} · ${esc(source)} at ${when(signal.candleEnd)}${p.entryMaxPrice!=null?` · entry cap ${price(p.entryMaxPrice)}`:''}</small><small>${p.mark?.bid!=null?`best bid ${price(p.mark.bid)} · `:''}awaiting a filled opposite crossover exit or official settlement</small></div><span class="${value==null?'amber':value>=0?'green':'red'}">${value==null?'Unpriced':signedMoney(value)}</span></div>`;
     }).join(''):'<div class="empty">No open positions</div>';
     $('history').innerHTML=(a.history||[]).length?(a.history||[]).slice(0,8).map(p=>{
       const pnl=num(p.pnl)||0,signal=p.signalCandle||{};
@@ -173,7 +173,9 @@
     }).join(''):'<div class="empty">No closed trades yet</div>';
     drawEquity(a.equityCurve||[]);
     $('reset').textContent=s.ledgerReset
-      ?`Prior paper ledger permanently cleared · fresh $${Number(s.ledgerReset.initialCapital||10000).toLocaleString()} · ${s.ledgerReset.clearedClosed||0} trades and ${s.ledgerReset.clearedOpen||0} positions removed · ${s.ledgerReset.clearedArchives||0} archive files deleted`
+      ?s.ledgerReset.permanentlyCleared
+        ?`Prior paper ledger permanently cleared · fresh $${Number(s.ledgerReset.initialCapital||10000).toLocaleString()} · ${s.ledgerReset.clearedClosed||0} trades and ${s.ledgerReset.clearedOpen||0} positions removed · ${s.ledgerReset.clearedArchives||0} archive files deleted`
+        :`Prior paper ledger archived · fresh $${Number(s.ledgerReset.initialCapital||10000).toLocaleString()} · ${s.ledgerReset.archivedClosed||0} trades and ${s.ledgerReset.archivedOpen||0} positions archived`
       :'Fresh paper ledger active.';
     $('events').innerHTML=(s.events||[]).slice(0,8).map(e=>`<div class="row"><div class="rowMain"><small>${when(e.at)} · ${esc(e.message)}</small></div></div>`).join('')||'<div class="empty">No activity yet</div>';
   }
