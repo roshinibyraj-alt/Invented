@@ -5,11 +5,11 @@ The service paper-trades Polymarket BTC 15-minute UP/DOWN markets using closed B
 ## Active strategy
 
 - At each 15-minute window open, use the latest valid closed Binance candle to determine the active EMA bias: EMA 9 above EMA 21 signals UP; EMA 9 below EMA 21 signals DOWN.
-- Every entry buys exactly 300 shares only when the complete visible ask-depth fill is at or below `$0.35`. The opening-bias entry can wait through the window; later crossover entries remain actionable for 30 seconds.
+- Wait until the signaled side's fresh best ask is at or below `$0.35`, then buy exactly 300 shares on the opposite side with no entry-price cap. Require fresh quotes, full visible ask depth, and enough cash including fees; partial buys are not recorded. The opening-bias signal can wait through the window; later crossover signals remain actionable for 30 seconds.
 - After a crossover entry fully fills, sell all open positions on the opposite side in that window regardless of profit or loss, provided fresh visible bid depth covers all shares. If the full-depth exit is unavailable, keep those positions open. A crossover buy that does not fill does not trigger an exit.
 - Positions not sold after a filled crossover remain open through official Polymarket settlement.
 
-The dashboard shows the current EMA bias, the `$0.35` cap on every entry, pending status, crossover activity, open positions, recent closed trades, and paper equity. Full-size fills depend on visible CLOB depth and current fees. This paper simulation is not a profitability guarantee.
+The dashboard shows the current EMA bias, the `$0.35` signal-side trigger, the uncapped opposite-side entry, pending status, crossover activity, open positions, recent closed trades, and paper equity. Full-size fills depend on visible CLOB depth and current fees. The opposite-side ask can be high when the trigger occurs; this paper simulation is not a profitability guarantee.
 
 On this release, the active paper ledger is archived and reset to `$10,000`; the new ledger starts with empty history and no open positions. The archive retains the previous closed trades and any open paper positions.
 

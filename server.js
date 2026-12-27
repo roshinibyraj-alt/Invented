@@ -87,7 +87,7 @@ function compactDashboardState(state) {
       'activeOrders',
     ]),
     positions: (sourceAccount.positions || []).map(position => pick(position, [
-      'id', 'side', 'signalSide', 'triggerPrice', 'rungId', 'orderId',
+      'id', 'side', 'signalSide', 'entrySide', 'signalAsk', 'triggerPrice', 'rungId', 'orderId',
       'timeframe', 'marketId', 'marketSlug', 'title', 'tokenId',
       'shares', 'initialShares', 'requestedShares', 'entryPrice', 'entryMaxPrice', 'cost', 'totalCost', 'grossCost',
       'entryFees', 'exitFees', 'unrealizedPnl', 'mark',
@@ -125,7 +125,7 @@ function compactDashboardState(state) {
          'momentumDriftUsd', 'probabilityStdDevUsd', 'probabilityModel',
     ])),
     history: (sourceAccount.history || []).slice(0, 12).map(trade => pick(trade, [
-      'id', 'side', 'signalSide', 'triggerPrice', 'rungId', 'status',
+      'id', 'side', 'signalSide', 'entrySide', 'signalAsk', 'triggerPrice', 'rungId', 'status',
       'timeframe', 'marketId', 'marketSlug', 'title', 'tokenId',
       'pnl', 'initialShares', 'shares',
       'cost', 'totalCost', 'grossCost', 'entryFees', 'exitFees', 'fees', 'proceeds', 'payout',
@@ -217,7 +217,8 @@ function compactDashboardState(state) {
       'triggerBudgetUsd', 'minTriggerAsk', 'maxSweepAsk',
       'minimumWinProbability',
       'fastEmaPeriod', 'slowEmaPeriod', 'candleInterval', 'targetShares',
-      'initialEntryMaxPrice', 'entryMaxPrice', 'exitAfterFilledCrossover',
+      'initialEntryMaxPrice', 'entryMaxPrice', 'signalTriggerMaxAsk',
+      'oppositeEntryPriceCap', 'exitAfterFilledCrossover',
       'entryBehavior', 'signalFreshnessMs', 'emaInitialization',
       'entryWindowStartsAfterSecondsElapsed', 'entryThresholds', 'version',
     ]),
@@ -289,9 +290,12 @@ function compactDashboardState(state) {
           'feedReceivedAt', 'fastPeriod', 'slowPeriod', 'emaFast', 'emaSlow',
           'previousEmaFast', 'previousEmaSlow', 'signal', 'side', 'detectedAt',
           'trigger', 'biasAtOpen', 'windowStart', 'candle',
+          'signalTriggerMaxAsk', 'triggerAsk', 'triggerSide', 'entrySide',
         ]),
         outcome: pick(sourceWindow.lastSignal.outcome, [
           'status', 'reason', 'at', 'signalAt', 'side',
+          'signalSide', 'signalAsk', 'entrySide', 'entryPriceCap',
+          'positionId', 'shares', 'averageEntryPrice', 'fees',
         ]),
       } : null,
       signalEvents: (sourceWindow.signalEvents || []).slice(-20).map(event => ({
@@ -303,9 +307,12 @@ function compactDashboardState(state) {
           'feedReceivedAt', 'fastPeriod', 'slowPeriod', 'emaFast', 'emaSlow',
           'previousEmaFast', 'previousEmaSlow', 'signal', 'side', 'detectedAt',
           'trigger', 'biasAtOpen', 'windowStart', 'candle',
+          'signalTriggerMaxAsk', 'triggerAsk', 'triggerSide', 'entrySide',
         ]),
         outcome: pick(event.outcome, [
           'status', 'reason', 'at', 'signalAt', 'side',
+          'signalSide', 'signalAsk', 'entrySide', 'entryPriceCap',
+          'positionId', 'shares', 'averageEntryPrice', 'fees',
         ]),
       })),
       maxEntriesPerWindow: sourceWindow.maxEntriesPerWindow,

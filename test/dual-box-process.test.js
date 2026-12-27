@@ -2,7 +2,7 @@
 const test=require('node:test'),assert=require('node:assert/strict');
 const fs=require('node:fs'),os=require('node:os'),path=require('node:path'),net=require('node:net');
 const {spawn}=require('node:child_process');
-test('real process permanently clears the confirmed prior ledger and restores the EMA reset marker', async t => {
+test('real process archives the prior ledger, resets it, and restores the EMA reset marker', async t => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'prewindow-ladder-start-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const file = path.join(dir, 'ledger.json');
@@ -56,13 +56,16 @@ test('real process permanently clears the confirmed prior ledger and restores th
     assert.ok(state, `HTTP startup timed out: ${output}`);
     assert.equal(state.strategy.id, Bot.STRATEGY.id);
     assert.match(state.strategy.name, /15m.*9\/21 EMA crossover/i);
-    assert.match(state.strategy.entryRule, /every entry is exactly 300 shares/i);
-    assert.match(state.strategy.entryRule, /at or below \$0\.35/i);
-    assert.match(state.strategy.entryRule, /later crossover entries must have a fresh full-size book/i);
-    assert.match(state.strategy.exitRule, /after a crossover entry fully fills/i);
+    assert.match(state.strategy.entryRule, /exactly 300 shares/i);
+    assert.match(state.strategy.entryRule, /signaled side best ask is at or below \$0\.35/i);
+    assert.match(state.strategy.entryRule, /opposite side with no entry-price cap/i);
+    assert.match(state.strategy.entryRule, /later crossovers expire after 30 seconds/i);
+    assert.match(state.strategy.exitRule, /after a crossover-triggered opposite-side buy fully fills/i);
     assert.match(state.strategy.exitRule, /regardless of profit or loss/i);
     assert.equal(state.strategy.targetShares, 300);
-    assert.equal(state.strategy.initialEntryMaxPrice, 0.35);
+    assert.equal(state.strategy.signalTriggerMaxAsk, 0.35);
+    assert.equal(state.strategy.oppositeEntryPriceCap, null);
+    assert.equal(state.strategy.initialEntryMaxPrice, null);
     assert.equal(state.strategy.liveTradingEnabled, false);
     assert.equal(state.strategy.startingCapital, 10_000);
     assert.equal(state.strategy.fastEmaPeriod, 9);
@@ -77,12 +80,13 @@ test('real process permanently clears the confirmed prior ledger and restores th
     assert.equal(state.historyResetRequestId, Bot.RESET_REQUEST_ID);
     if (run === 0) resetAt = state.ledgerReset.at;
     assert.equal(state.ledgerReset.at, resetAt);
-    assert.equal(state.ledgerReset.permanentlyCleared, true);
-    assert.equal(state.ledgerReset.clearedClosed, 987);
-    assert.equal(state.ledgerReset.clearedOpen, 1);
-    assert.equal(state.ledgerReset.clearedArchives, 1);
+    assert.equal(state.ledgerReset.permanentlyCleared, false);
+    assert.equal(state.ledgerReset.archivedClosed, 987);
+    assert.equal(state.ledgerReset.archivedOpen, 1);
+    assert.ok(state.ledgerReset.archiveFile);
     const archives = fs.readdirSync(dir).filter(name => name.includes('.archive-'));
-    assert.equal(archives.length, 0);
+    assert.equal(archives.length, 2);
+    assert.ok(archives.some(name => name === state.ledgerReset.archiveFile));
     const saved = JSON.parse(fs.readFileSync(file));
     assert.equal(saved.strategyId, state.strategy.id);
     assert.equal(saved.historyResetRequestId, Bot.RESET_REQUEST_ID);

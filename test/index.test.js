@@ -31,7 +31,8 @@ test('production startup selects the paper-only 15-minute EMA crossover bot', ()
   assert.match(source, /15-minute BTC market/i);
   assert.match(source, /9\/21 EMA crossover/i);
   assert.match(source, /300 shares/i);
-  assert.match(source, /after a new opposite-side crossover entry fills, close existing positions.*regardless of P&L/i);
+  assert.match(source, /when the signaled-side ask is at or below \$0\.35, buy 300 shares on the opposite side without a price cap/i);
+  assert.match(source, /after a crossover-driven opposite-side entry fills, close positions opposite to the newly bought side.*regardless of P&L/i);
   assert.match(source, /No wallet signing or live orders/i);
 });
 

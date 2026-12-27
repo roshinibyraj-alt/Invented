@@ -29,42 +29,23 @@ async function restoreOrResetLedger(bot, savedLedger, strategyId) {
         await bot.flushLedger();
         return 'restored';
       }
-      if (savedLedger.historyResetRequestId !== MacdEma15mBot.PREVIOUS_RESET_REQUEST_ID) {
-        throw new Error('The 15-minute EMA ledger has an unexpected reset marker; it was left untouched.');
-      }
-      if (!bot.ledgerStore?.archive) {
-        throw new Error('Cannot reset the active 15-minute EMA ledger without archiving it first.');
-      }
-      const archivePath = await bot.ledgerStore.archive(savedLedger);
-      bot.archiveAndResetPaperHistory(
-        savedLedger,
-        require('node:path').basename(archivePath),
-        MacdEma15mBot.RESET_REQUEST_ID,
-      );
-      await bot.flushLedger();
-      return 'reset';
     }
-    if (savedLedger && !MacdEma15mBot.PREVIOUS_STRATEGY_IDS.includes(savedStrategyId)) {
+    if (savedLedger && savedStrategyId !== strategyId
+      && !MacdEma15mBot.PREVIOUS_STRATEGY_IDS.includes(savedStrategyId)) {
       throw new Error(`Cannot replace the unexpected paper ledger (${savedStrategyId || 'unknown strategy'}); the ledger was left untouched.`);
     }
+    let archivePath = null;
     if (savedLedger) {
-      const oldAccount = savedLedger.accounts?.['5m'] || {};
-      const closed = Array.isArray(oldAccount.history) ? oldAccount.history.length : 0;
-      const open = Array.isArray(oldAccount.positions) ? oldAccount.positions.length : 0;
-      const expected = MacdEma15mBot.RESET_EXPECTED_COUNTS;
-      if (closed !== expected.closed || open !== expected.open) {
-        throw new Error(`Paper ledger changed since reset confirmation (${closed} closed, ${open} open; confirmation covered ${expected.closed} closed, ${expected.open} open). Nothing was cleared.`);
+      if (!bot.ledgerStore?.archive) {
+        throw new Error('Cannot reset the 15-minute EMA paper history without archiving the complete ledger.');
       }
+      archivePath = await bot.ledgerStore.archive(savedLedger);
     }
-    let clearedArchives = 0;
-    if (bot.ledgerStore) {
-      if (typeof bot.ledgerStore.permanentlyClearArchives !== 'function') {
-        throw new Error('Permanent reset requires a ledger store that can remove old paper-history archives.');
-      }
-      clearedArchives = await bot.ledgerStore.permanentlyClearArchives();
-    }
-    bot.resetPaperHistory(savedLedger, null, MacdEma15mBot.RESET_REQUEST_ID);
-    bot.ledgerReset.clearedArchives = clearedArchives;
+    bot.archiveAndResetPaperHistory(
+      savedLedger,
+      archivePath ? require('node:path').basename(archivePath) : null,
+      MacdEma15mBot.RESET_REQUEST_ID,
+    );
     await bot.flushLedger();
     return savedLedger ? 'reset' : 'fresh';
   }
@@ -490,7 +471,7 @@ async function main() {
   bot.start();
   const server = startServer(bot, process.env.PORT || 3000);
 
-  console.log('MODE: PAPER ONLY -- Binance BTCUSDT one-minute closed candles drive the 9/21 EMA bias for the Polymarket 15-minute BTC market. Every 300-share entry requires the full ask-depth fill at or below $0.35. After a new opposite-side crossover entry fills, close existing positions on the prior side when full visible bid depth is available, regardless of P&L; otherwise hold. Unclosed positions settle against the official market result. No wallet signing or live orders.');
+  console.log('MODE: PAPER ONLY -- Binance BTCUSDT one-minute closed candles drive the 9/21 EMA signal for the Polymarket 15-minute BTC market. When the signaled-side ask is at or below $0.35, buy 300 shares on the opposite side without a price cap, requiring full visible ask depth. After a crossover-driven opposite-side entry fills, close positions opposite to the newly bought side when full visible bid depth is available, regardless of P&L; otherwise hold. Unclosed positions settle against the official market result. No wallet signing or live orders.');
 
   let stopping = false;
   const shutdown = async () => {

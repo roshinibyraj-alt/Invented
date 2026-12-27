@@ -28,7 +28,7 @@
 <body>
 <main>
   <header class="top">
-    <div><h1>BTC 15m EMA crossover</h1><div class="sub">Binance 1-minute closed candles · 9/21 EMA · 300 shares · all entries ≤$0.35</div></div>
+    <div><h1>BTC 15m EMA crossover</h1><div class="sub">Binance 1-minute closed candles · 9/21 EMA · trigger ask ≤$0.35 · buy opposite side, no entry cap</div></div>
     <span id="status" class="badge warn">CONNECTING</span>
   </header>
 
@@ -82,9 +82,9 @@
   <section class="card">
     <details><summary>Strategy and execution</summary>
       <div class="list" style="margin-top:9px">
-        <div class="row"><div class="rowMain"><b>Signal</b><small>Use closed Binance BTCUSDT one-minute candles. At each new Polymarket 15-minute open, use the latest closed-candle bias: EMA 9 above EMA 21 signals BUY / UP; EMA 9 below EMA 21 signals SELL / DOWN. Every additional crossover in that window can trigger another entry.</small></div></div>
-        <div class="row"><div class="rowMain"><b>Entry size and price cap</b><small>Every entry buys exactly 300 shares only if the complete visible ask-depth fill is at or below $0.35. If price or depth does not qualify, the opening signal waits through the window; later crossover signals remain actionable for 30 seconds. Partial buys are not recorded.</small></div></div>
-        <div class="row"><div class="rowMain"><b>Reversal exit</b><small>After a crossover buy fully fills, sell all open positions on the opposite side in that window, regardless of profit or loss, when fresh visible bid depth covers all shares. If full depth is unavailable, keep those positions open. A crossover buy that does not fill does not trigger an exit.</small></div></div>
+        <div class="row"><div class="rowMain"><b>Signal and trigger</b><small>Use closed Binance BTCUSDT one-minute candles. EMA 9 above EMA 21 signals UP; EMA 9 below EMA 21 signals DOWN. Wait until the signaled side's fresh best ask is at or below $0.35.</small></div></div>
+        <div class="row"><div class="rowMain"><b>Opposite-side entry</b><small>When the signaled-side ask reaches $0.35 or less, buy exactly 300 shares on the opposite side immediately. There is no price cap on that purchase. Require fresh quotes, full visible depth, and enough cash including fees; partial buys are not recorded. The opening signal waits through the window; later crossovers remain actionable for 30 seconds.</small></div></div>
+        <div class="row"><div class="rowMain"><b>Reversal exit</b><small>After a crossover-triggered opposite-side buy fully fills, sell all open positions opposite to the newly bought side, regardless of profit or loss, when fresh visible bid depth covers all shares. If full depth is unavailable, keep those positions open. A buy that does not fill does not trigger an exit.</small></div></div>
         <div class="row"><div class="rowMain"><b>Window settlement</b><small>Positions not sold after a filled crossover remain open for the official Polymarket result. Binance candles select direction; they do not determine settlement.</small></div></div>
         <div class="row"><div class="rowMain"><b>Paper-only</b><small>All fills are simulated from visible order-book depth and fee schedules. Repeated crossings can accumulate positions. The strategy can lose money; no live orders are enabled.</small></div></div>
       </div>
@@ -94,7 +94,7 @@
   <section class="card">
     <details><summary>Recent activity</summary><div id="events" class="list" style="margin-top:8px"><div class="empty">No activity yet</div></div></details>
   </section>
-  <div class="foot">PAPER ONLY · every 300-share entry ≤$0.35 · exit opposite positions only after new crossover fill · no live order submission</div>
+  <div class="foot">PAPER ONLY · signal-side ask ≤$0.35 triggers a 300-share buy on the opposite side with no price cap · no live order submission</div>
 </main>
 <script>
   const $=id=>document.getElementById(id);
@@ -152,7 +152,7 @@
     $('bias').className=i.bias==='UP'?'green':i.bias==='DOWN'?'red':'';
     const windowSignal=w.lastSignal?.audit||null,last=windowSignal||i.latestSignal||{};
     $('signalMeta').textContent=windowSignal
-      ?`${w.lastSignal?.entryType==='WINDOW_OPEN_BIAS'?`Window-open entry: active ${last.biasAtOpen||last.side} bias`:`This window: ${last.signal} ${last.side||''}`} · closed candle ${when(last.candleEnd)}${w.lastSignal?.outcome?.status?` · ${w.lastSignal.outcome.status}`:''}`
+      ?`${w.lastSignal?.entryType==='WINDOW_OPEN_BIAS'?`Window-open trigger: active ${last.biasAtOpen||last.side} bias; buy opposite`:`This window: ${last.signal} ${last.side||''}; buy opposite`} · closed candle ${when(last.candleEnd)}${w.lastSignal?.outcome?.entrySide?` · bought ${w.lastSignal.outcome.entrySide}`:''}${w.lastSignal?.outcome?.status?` · ${w.lastSignal.outcome.status}`:''}`
       :last.signal
         ?`Most recent cross ${last.signal} ${last.side||''} at ${when(last.at)} · waiting for a new cross in this window`
         :`${i.historyCandles||0} closed candles · waiting for a fresh crossover`;
@@ -164,12 +164,14 @@
     $('positions').innerHTML=(a.positions||[]).length?(a.positions||[]).map(p=>{
       const value=num(p.unrealizedPnl),signal=p.signalCandle||{};
       const source=signal.trigger==='WINDOW_OPEN_ACTIVE_BIAS'?'window-open active bias':`${signal.signal||'—'} crossover`;
-      return `<div class="row"><div class="rowMain"><b>${esc(p.side)} · ${Number(p.shares||0).toFixed(0)} shares · entry ${price(p.entryPrice)}</b><small>${when(p.openedAt)} · cost ${money(p.totalCost)} · ${esc(source)} at ${when(signal.candleEnd)}${p.entryMaxPrice!=null?` · entry cap ${price(p.entryMaxPrice)}`:''}</small><small>${p.mark?.bid!=null?`best bid ${price(p.mark.bid)} · `:''}awaiting a filled opposite crossover exit or official settlement</small></div><span class="${value==null?'amber':value>=0?'green':'red'}">${value==null?'Unpriced':signedMoney(value)}</span></div>`;
+      const triggerSide=signal.triggerSide||p.signalSide||signal.side||'—';
+      return `<div class="row"><div class="rowMain"><b>${esc(p.side)} · ${Number(p.shares||0).toFixed(0)} shares · entry ${price(p.entryPrice)}</b><small>${when(p.openedAt)} · cost ${money(p.totalCost)} · ${esc(source)} ${esc(triggerSide)} ask ${price(p.signalAsk??signal.triggerAsk)} triggered ≤$0.35; opposite buy has no price cap</small><small>${p.mark?.bid!=null?`best bid ${price(p.mark.bid)} · `:''}awaiting a filled opposite crossover exit or official settlement</small></div><span class="${value==null?'amber':value>=0?'green':'red'}">${value==null?'Unpriced':signedMoney(value)}</span></div>`;
     }).join(''):'<div class="empty">No open positions</div>';
     $('history').innerHTML=(a.history||[]).length?(a.history||[]).slice(0,8).map(p=>{
       const pnl=num(p.pnl)||0,signal=p.signalCandle||{};
       const source=signal.trigger==='WINDOW_OPEN_ACTIVE_BIAS'?'window-open active bias':`${signal.signal||'—'} crossover`;
-      return `<div class="row"><div class="rowMain"><b>${esc(p.side)} · ${pnl>=0?'PROFIT':'LOSS'} · ${signedMoney(pnl)}</b><small>${when(p.closedAt)} · ${Number(p.initialShares||p.shares||0).toFixed(0)} shares · entry ${price(p.entryPrice)} · exit ${price(p.exitPrice)}</small><small>${esc(p.exitReason||p.status||'official settlement')} · entry ${esc(source)}</small></div><span class="${pnl>=0?'green':'red'}">${signedMoney(pnl)}</span></div>`;
+      const triggerSide=signal.triggerSide||p.signalSide||signal.side||'—';
+      return `<div class="row"><div class="rowMain"><b>${esc(p.side)} · ${pnl>=0?'PROFIT':'LOSS'} · ${signedMoney(pnl)}</b><small>${when(p.closedAt)} · ${Number(p.initialShares||p.shares||0).toFixed(0)} shares · entry ${price(p.entryPrice)} · exit ${price(p.exitPrice)}</small><small>${esc(p.exitReason||p.status||'official settlement')} · ${esc(source)} signal ${esc(triggerSide)}; bought opposite</small></div><span class="${pnl>=0?'green':'red'}">${signedMoney(pnl)}</span></div>`;
     }).join(''):'<div class="empty">No closed trades yet</div>';
     drawEquity(a.equityCurve||[]);
     $('reset').textContent=s.ledgerReset
