@@ -524,7 +524,8 @@ test('root and paired routes serve the mobile 15-minute EMA crossover dashboard'
   assert.match(html, /BTC 15m EMA crossover/i);
   assert.match(html, /Binance 1-minute closed candles/i);
   assert.match(html, /At each new Polymarket 15-minute open/i);
-  assert.match(html, /Buy exactly 300 shares on the active EMA side at each new window open/i);
+  assert.match(html, /The first entry in each 15-minute window buys exactly 300 shares only when all visible fills are at or below \$0\.35/i);
+  assert.match(html, /keep waiting through the window/i);
   assert.match(html, /id="upAsk"/);
   assert.match(html, /id="downAsk"/);
   assert.match(html, /id="indicatorChart"/);
