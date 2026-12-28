@@ -16,6 +16,8 @@ const TIMEFRAME = '15m';
 const TARGET_SHARES = 300;
 const MAX_SIGNAL_AGE_MS = 30_000;
 const SIGNAL_TRIGGER_MAX_ASK = 0.35;
+const MAX_OPPOSITE_ENTRY_ASK = 0.70;
+const ENTRY_DELAY_MS = 2 * ONE_MINUTE_MS;
 const STOP_LOSS_BID = 0.30;
 const MAX_SCHEDULES = 600;
 const EPS = 1e-7;
@@ -31,7 +33,7 @@ const STRATEGY = Object.freeze({
   name: 'BTC 15m · 1m 9/21 EMA crossover',
   mode: 'PAPER',
   liveTradingEnabled: false,
-  version: 6,
+  version: 7,
   timeframes: Object.freeze([TIMEFRAME]),
   windowDurationMs: 15 * 60_000,
   startingCapital: STARTING_CAPITAL,
@@ -39,20 +41,22 @@ const STRATEGY = Object.freeze({
   slowEmaPeriod: SLOW_PERIOD,
   candleInterval: '1m',
   targetShares: TARGET_SHARES,
-  entryBehavior: 'When the signaled side best ask is at or below $0.35, buy 300 shares on the opposite side immediately with no opposite-side price cap. The opening-bias signal can wait through the window; later crossover signals remain actionable for 30 seconds.',
+  entryBehavior: 'Do not open trades during the first 2 minutes of each 15-minute window. After that, when the signaled side best ask is at or below $0.35, buy 300 shares on the opposite side only when the full entry can fill at or below $0.70; keep waiting while its ask is higher. The opening-bias signal can wait through the window; later crossover signals remain actionable for 30 seconds.',
   signalTriggerMaxAsk: SIGNAL_TRIGGER_MAX_ASK,
+  oppositeEntryPriceCap: MAX_OPPOSITE_ENTRY_ASK,
+  initialEntryMaxPrice: MAX_OPPOSITE_ENTRY_ASK,
+  entryMaxPrice: MAX_OPPOSITE_ENTRY_ASK,
+  entryWindowStartsAfterSecondsElapsed: ENTRY_DELAY_MS / 1000,
+  entryDelaySeconds: ENTRY_DELAY_MS / 1000,
   stopLossBid: STOP_LOSS_BID,
   stopLossRule: 'During the open 15-minute window, trigger when the held side best bid is at or below $0.30. Sell the full position across visible bids; if full depth is unavailable, keep the stop pending and retry on fresh books.',
-  oppositeEntryPriceCap: null,
-  initialEntryMaxPrice: null,
-  entryMaxPrice: null,
   exitAfterFilledCrossover: true,
-  entryRule: 'EMA 9 above EMA 21 signals UP; EMA 9 below EMA 21 signals DOWN. Wait until the signaled side best ask is at or below $0.35, then buy exactly 300 shares on the opposite side with no entry-price cap. Require a fresh signal-side quote and full opposite-side ask depth; no partial buys. The opening-bias signal may wait through the window; later crossovers expire after 30 seconds.',
+  entryRule: 'EMA 9 above EMA 21 signals UP; EMA 9 below EMA 21 signals DOWN. Do not enter during the first 120 seconds after each 15-minute window opens. After that, wait until the signaled side best ask is at or below $0.35, then buy exactly 300 shares on the opposite side with every consumed ask level at or below $0.70; if the opposite ask is higher, keep the signal pending and wait for it to fall. Require fresh quotes and full visible depth; no partial buys. The opening-bias signal may wait through the window; later crossovers expire after 30 seconds.',
   exitRule: 'While the 15-minute window is open, trigger a stop when the held side best bid is at or below $0.30 and sell the full position across visible bids; if full depth is unavailable, keep the stop pending and retry. Also, after a crossover-triggered opposite-side buy fully fills, sell all still-open positions opposite to the newly bought side in that window, regardless of profit or loss, if fresh visible bid depth covers every share. Unclosed positions settle against the official market result.',
-  execution: 'Paper-only market simulation. The $0.35 condition applies only to the signaled side best ask; the 300-share purchase is on the opposite side and has no price cap. Require full visible opposite-side ask depth and sufficient cash including fees; partial buys are not recorded. The $0.30 stop is based on the held-side best bid and sells the full position across visible bids, retrying on fresh books if depth is insufficient. Opening-bias signals can wait to window close; later crossovers expire after 30 seconds. No wallet signing or live order submission.',
+  execution: 'Paper-only market simulation. Do not open new positions during the first 120 seconds of each window. Afterward the $0.35 condition applies to the signaled side best ask, while the opposite-side 300-share purchase is capped at $0.70 across every ask level consumed. If the opposite ask or required depth is unavailable below the cap, retain the signal and wait; do not record partial buys. Require sufficient cash including fees. The $0.30 stop remains active and sells the full position across visible bids, retrying on fresh books if depth is insufficient. Opening-bias signals can wait to window close; later crossovers expire after 30 seconds. No wallet signing or live order submission.',
   signalFreshnessMs: MAX_SIGNAL_AGE_MS,
   emaInitialization: 'Standard EMA seeded from the first period-length SMA of closed one-minute candle closes.',
-  warning: 'This indicator can whipsaw. The opposite-side buy has no price cap and may execute at a high ask; crossovers can add 300-share positions. The $0.30 stop can fill below its trigger and remains pending if full visible bid depth is unavailable. Paper fills rely on visible depth; Binance spot is not Polymarket settlement data. This is not a profitability guarantee.',
+  warning: 'This indicator can whipsaw. The entry pause and $0.70 cap can cause signals to expire without a trade. Crossovers can add 300-share positions. The $0.30 stop can fill below its trigger and remains pending if full visible bid depth is unavailable. Paper fills rely on visible depth; Binance spot is not Polymarket settlement data. This is not a profitability guarantee.',
 });
 
 function emptyAccount() {
@@ -271,7 +275,7 @@ class MacdEma15mBot extends CalibratedBot {
       archivedClosed: oldHistory.length,
       archivedOpen: oldPositions.length,
       archiveFile: archiveFile || null,
-      reason: 'Archived the previous paper ledger and reset to $10,000 for the signal-side price trigger and uncapped opposite-side entry.',
+      reason: 'Archived the previous paper ledger and reset to $10,000 for the signal-side trigger, 2-minute entry pause, and $0.70 opposite-side cap.',
     };
     this.historyResetRequestId = requestId;
     this.dirty = true;
@@ -590,12 +594,12 @@ class MacdEma15mBot extends CalibratedBot {
     }
   }
 
-  markInitialEntryWaiting(schedule, signal, now) {
+  markInitialEntryWaiting(schedule, signal, now, reason = null) {
     const outcome = {
       status: 'WAITING_FOR_ENTRY_PRICE',
-      reason: signal.initialEntryCandidate
+      reason: reason || (signal.initialEntryCandidate
         ? 'Waiting for a fresh signaled-side ask at or below $0.35 and full opposite-side depth for 300 shares; the opening signal stays pending through the window.'
-        : 'Waiting for a fresh signaled-side ask at or below $0.35 and full opposite-side depth for 300 shares; this crossover expires after 30 seconds.',
+        : 'Waiting for a fresh signaled-side ask at or below $0.35 and full opposite-side depth for 300 shares; this crossover expires after 30 seconds.'),
       at: Number(now),
       signalAt: Number(signal.audit.candleEnd),
       side: signal.side,
@@ -636,16 +640,34 @@ class MacdEma15mBot extends CalibratedBot {
       return { waiting: true, deferToNextSignal: isInitialEntry };
     }
     const quoteNow = record.quotes[entrySide];
+    if (!Number.isFinite(Number(quoteNow.bestAsk))
+      || Number(quoteNow.bestAsk) > MAX_OPPOSITE_ENTRY_ASK + EPS) {
+      const reason = `${entrySide} ask is ${Number.isFinite(Number(quoteNow.bestAsk))
+        ? `$${Number(quoteNow.bestAsk).toFixed(4)}` : 'unavailable'}; keep waiting until it is at or below $${MAX_OPPOSITE_ENTRY_ASK.toFixed(2)}.`;
+      this.markInitialEntryWaiting(
+        schedule,
+        signal,
+        now,
+        reason,
+      );
+      return { waiting: true, reason, deferToNextSignal: isInitialEntry };
+    }
     const buyPlan = buildFixedShareBuyPlan(
       quoteNow,
       market,
       account.cash,
       TARGET_SHARES,
-      Infinity,
+      MAX_OPPOSITE_ENTRY_ASK,
     );
     if (!buyPlan) {
-      this.markInitialEntryWaiting(schedule, signal, now);
-      return { waiting: true, deferToNextSignal: isInitialEntry };
+      const reason = `A full 300-share ${entrySide} buy is not available at or below $${MAX_OPPOSITE_ENTRY_ASK.toFixed(2)} with current cash and fees; wait for eligible depth.`;
+      this.markInitialEntryWaiting(
+        schedule,
+        signal,
+        now,
+        reason,
+      );
+      return { waiting: true, reason, deferToNextSignal: isInitialEntry };
     }
 
     const position = {
@@ -679,7 +701,7 @@ class MacdEma15mBot extends CalibratedBot {
       payout: 0,
       fills: buyPlan.fills,
       openedAt: now,
-      entryMaxPrice: null,
+      entryMaxPrice: MAX_OPPOSITE_ENTRY_ASK,
       stopLossBid: STOP_LOSS_BID,
       stopLossActive: true,
       stopLossState: 'ARMED',
@@ -689,7 +711,7 @@ class MacdEma15mBot extends CalibratedBot {
       signalAt: Number(signal.audit.candleEnd),
       signalCandle: structuredClone(signal.audit),
       entryModel: 'Closed 1-minute 9/21 EMA crossover',
-      entryReason: `${isInitialEntry ? 'First entry in the 15-minute window' : signal.entryType === 'WINDOW_OPEN_BIAS' ? `Window-open active ${signalSide} EMA bias` : `${signal.audit.signal} ${signalSide} crossover`}; ${signalSide} ask $${signalAsk.toFixed(4)} triggered the $0.35 threshold; bought ${entrySide} without a price cap, average $${buyPlan.entryPrice.toFixed(4)} including $${buyPlan.fees.toFixed(4)} entry fees.`,
+      entryReason: `${isInitialEntry ? 'First entry in the 15-minute window' : signal.entryType === 'WINDOW_OPEN_BIAS' ? `Window-open active ${signalSide} EMA bias` : `${signal.audit.signal} ${signalSide} crossover`}; ${signalSide} ask $${signalAsk.toFixed(4)} triggered the $0.35 threshold; bought ${entrySide} at or below the $0.70 cap, average $${buyPlan.entryPrice.toFixed(4)} including $${buyPlan.fees.toFixed(4)} entry fees.`,
     };
 
     account.cash = Number((account.cash - buyPlan.totalCost).toFixed(5));
@@ -706,13 +728,13 @@ class MacdEma15mBot extends CalibratedBot {
     );
     return {
       status: 'TRADED',
-      reason: `${isInitialEntry ? 'Entered on the first eligible signal in the 15-minute window' : signal.entryType === 'WINDOW_OPEN_BIAS' ? 'Entered on the active EMA bias at the 15-minute window open' : 'Bought after the confirmed 9/21 EMA crossover'}: ${signalSide} ask $${signalAsk.toFixed(4)} met the $0.35 trigger; bought all ${buyPlan.shares} ${entrySide} shares with no entry-price cap.${exitResults.held.length ? ` Retained ${exitResults.held.length} position${exitResults.held.length === 1 ? '' : 's'} opposite to the new ${entrySide} entry because full fresh bid depth was unavailable.` : ''}`,
+      reason: `${isInitialEntry ? 'Entered on the first eligible signal in the 15-minute window' : signal.entryType === 'WINDOW_OPEN_BIAS' ? 'Entered on the active EMA bias after the entry pause' : 'Bought after the confirmed 9/21 EMA crossover'}: ${signalSide} ask $${signalAsk.toFixed(4)} met the $0.35 trigger; bought all ${buyPlan.shares} ${entrySide} shares at or below $${MAX_OPPOSITE_ENTRY_ASK.toFixed(2)}.${exitResults.held.length ? ` Retained ${exitResults.held.length} position${exitResults.held.length === 1 ? '' : 's'} opposite to the new ${entrySide} entry because full fresh bid depth was unavailable.` : ''}`,
       details: {
         positionId: position.id,
         signalSide,
         signalAsk,
         entrySide,
-        entryPriceCap: null,
+        entryPriceCap: MAX_OPPOSITE_ENTRY_ASK,
         shares: buyPlan.shares,
         averageEntryPrice: buyPlan.entryPrice,
         fees: buyPlan.fees,
@@ -893,6 +915,22 @@ class MacdEma15mBot extends CalibratedBot {
     }
     this.enqueueWindowOpenBias(schedule, market, now);
     this.enqueueCrossovers(schedule, market, now);
+    const entriesOpenAt = Number(market.start) + ENTRY_DELAY_MS;
+    if (now < entriesOpenAt) {
+      const reason = 'Entry pause: no trades during the first 2 minutes of this window; normal trading starts at 2:00.';
+      if (schedule.lastDecision?.status !== 'ENTRY_DELAY') {
+        schedule.lastDecision = {
+          status: 'ENTRY_DELAY',
+          reason,
+          at: now,
+          entryEligibleAt: entriesOpenAt,
+          secondsRemaining: Math.ceil((entriesOpenAt - now) / 1000),
+        };
+        this.dirty = true;
+      }
+      record.status = reason;
+      return;
+    }
     this.processPendingSignals(record, market, schedule, now);
     if (schedule.lastDecision) record.status = schedule.lastDecision.reason;
     else {
@@ -981,6 +1019,12 @@ class MacdEma15mBot extends CalibratedBot {
       end: market?.end ?? null,
       secondsElapsed: market ? Math.max(0, Math.floor((now - market.start) / 1000)) : null,
       secondsRemaining: market ? Math.max(0, Math.ceil((market.end - now) / 1000)) : null,
+      entryDelaySeconds: ENTRY_DELAY_MS / 1000,
+      entryDelayRemainingSeconds: market
+        ? Math.max(0, Math.ceil((Number(market.start) + ENTRY_DELAY_MS - now) / 1000))
+        : null,
+      entriesAllowed: market ? now >= Number(market.start) + ENTRY_DELAY_MS : false,
+      oppositeEntryPriceCap: MAX_OPPOSITE_ENTRY_ASK,
       status: record?.status || 'Discovering the current 15-minute market',
       quotes,
       entriesOpened: schedule?.entriesOpened || 0,

@@ -221,7 +221,7 @@ function compactDashboardState(state) {
       'fastEmaPeriod', 'slowEmaPeriod', 'candleInterval', 'targetShares',
       'initialEntryMaxPrice', 'entryMaxPrice', 'signalTriggerMaxAsk',
       'oppositeEntryPriceCap', 'exitAfterFilledCrossover', 'stopLossBid', 'stopLossRule',
-      'entryBehavior', 'signalFreshnessMs', 'emaInitialization',
+      'entryBehavior', 'entryDelaySeconds', 'signalFreshnessMs', 'emaInitialization',
       'entryWindowStartsAfterSecondsElapsed', 'entryThresholds', 'version',
     ]),
     model: pick(state.model, [
@@ -275,6 +275,8 @@ function compactDashboardState(state) {
       secondsRemaining: sourceWindow.secondsRemaining,
       entryDelaySeconds: sourceWindow.entryDelaySeconds,
       entryDelayRemainingSeconds: sourceWindow.entryDelayRemainingSeconds,
+      entriesAllowed: sourceWindow.entriesAllowed,
+      oppositeEntryPriceCap: sourceWindow.oppositeEntryPriceCap,
       triggerPriceMin: sourceWindow.triggerPriceMin,
       triggerPriceMaxExclusive: sourceWindow.triggerPriceMaxExclusive,
       entriesOpened: sourceWindow.entriesOpened,

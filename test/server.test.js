@@ -525,8 +525,9 @@ test('root and paired routes serve the mobile 15-minute EMA crossover dashboard'
   assert.match(html, /Binance 1-minute closed candles/i);
   assert.match(html, /EMA 9 above EMA 21 signals UP/i);
   assert.match(html, /signaled side's fresh best ask is at or below \$0\.35/i);
-  assert.match(html, /buy exactly 300 shares on the opposite side immediately/i);
-  assert.match(html, /There is no price cap on that purchase/i);
+  assert.match(html, /Do not open trades during the first 2 minutes/i);
+  assert.match(html, /buy exactly 300 shares on the opposite side only when the full purchase can fill at or below \$0\.70/i);
+  assert.match(html, /keep waiting for it to come down/i);
   assert.match(html, /opening signal waits through the window/i);
   assert.match(html, /id="upAsk"/);
   assert.match(html, /id="downAsk"/);
@@ -534,7 +535,8 @@ test('root and paired routes serve the mobile 15-minute EMA crossover dashboard'
   assert.match(html, /id="tradeCount"/);
   assert.match(html, /After a crossover-triggered opposite-side buy fully fills/i);
   assert.match(html, /regardless of profit or loss/i);
-  assert.match(html, /trigger ask ≤\$0\.35/i);
+  assert.match(html, /signal ask ≤\$0\.35/i);
+  assert.match(html, /opposite ask ≤\$0\.70/i);
   assert.doesNotMatch(html, /reversed band ladder|martingale/i);
   assert.match(html, /PAPER ONLY/i);
   assert.match(html, /color-scheme:\s*dark/i);

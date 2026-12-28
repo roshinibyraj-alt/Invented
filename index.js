@@ -471,7 +471,7 @@ async function main() {
   bot.start();
   const server = startServer(bot, process.env.PORT || 3000);
 
-  console.log('MODE: PAPER ONLY -- Binance BTCUSDT one-minute closed candles drive the 9/21 EMA signal for the Polymarket 15-minute BTC market. When the signaled-side ask is at or below $0.35, buy 300 shares on the opposite side without a price cap, requiring full visible ask depth. A held-side best bid at or below $0.30 triggers a full-depth stop sale; if depth is unavailable, the stop remains pending and retries on fresh books. After a crossover-driven opposite-side entry fills, close positions opposite to the newly bought side when full visible bid depth is available, regardless of P&L; otherwise hold. Unclosed positions settle against the official market result. No wallet signing or live orders.');
+  console.log('MODE: PAPER ONLY -- Binance BTCUSDT one-minute closed candles drive the 9/21 EMA signal for the Polymarket 15-minute BTC market. Do not open trades during the first 2 minutes of each window. After that, when the signaled-side ask is at or below $0.35, buy 300 shares on the opposite side only at or below $0.70, requiring full visible ask depth. If the opposite ask is higher, wait for it to fall; no partial buys. A held-side best bid at or below $0.30 triggers a full-depth stop sale; if depth is unavailable, the stop remains pending and retries on fresh books. After a crossover-driven opposite-side entry fills, close positions opposite to the newly bought side when full visible bid depth is available, regardless of P&L; otherwise hold. Unclosed positions settle against the official market result. No wallet signing or live orders.');
 
   let stopping = false;
   const shutdown = async () => {
