@@ -353,6 +353,56 @@ test('opposite crossover replaces a waiting opening signal and only the signal s
   assert.equal(bot.accounts['15m'].history[0].exitReason, 'FULL_DEPTH_EMA_CROSSOVER_AFTER_ENTRY');
 });
 
+test('a held-side bid at or below 30 cents triggers a full-depth stop and retries when depth is short', () => {
+  const marketStart = 1_800_000_900_000;
+  let now = marketStart + 1_000;
+  const bot = new MacdEma15mBot({ now: () => now, feed: emptyFeed(), marketData: {} });
+  const market = {
+    ...makeMarket(marketStart + 60_000),
+    start: marketStart,
+    end: marketStart + 15 * ONE_MINUTE,
+  };
+  const record = bot.records['15m'];
+  record.market = market;
+  record.quotes = {
+    UP: quoteFor('up-token', now, { ask: 0.35, bid: 0.34 }),
+    DOWN: quoteFor('down-token', now, { ask: 0.66, bid: 0.65 }),
+  };
+  const schedule = bot.scheduleFor(market);
+  const entry = bot.executeSignal(record, market, schedule, makeSignal('UP', now), now);
+  assert.equal(entry.status, 'TRADED');
+  assert.equal(bot.accounts['15m'].positions[0].side, 'DOWN');
+  assert.equal(bot.accounts['15m'].positions[0].stopLossBid, 0.30);
+
+  now += 1_000;
+  record.quotes.DOWN = quoteFor('down-token', now, { ask: 0.32, bid: 0.31, bidSize: 300 });
+  bot.consider('15m', now);
+  assert.equal(bot.accounts['15m'].positions.length, 1);
+  assert.equal(bot.accounts['15m'].positions[0].stopLossTriggeredAt, null);
+
+  now += 1_000;
+  record.quotes.DOWN = quoteFor('down-token', now, { ask: 0.31, bid: 0.30, bidSize: 100 });
+  bot.consider('15m', now);
+  assert.equal(bot.accounts['15m'].positions.length, 1);
+  assert.equal(bot.accounts['15m'].positions[0].stopLossState, 'WAITING_FOR_FULL_DEPTH');
+  assert.equal(bot.accounts['15m'].positions[0].stopLossTriggerBid, 0.30);
+
+  now += 1_000;
+  record.quotes.DOWN = quoteFor('down-token', now, { ask: 0.29, bid: 0.28, bidSize: 300 });
+  bot.consider('15m', now);
+  assert.equal(bot.accounts['15m'].positions.length, 0);
+  assert.equal(bot.accounts['15m'].history.length, 1);
+  assert.equal(bot.accounts['15m'].history[0].status, 'STOPPED');
+  assert.equal(bot.accounts['15m'].history[0].exitReason, 'STOP_LOSS_BID_AT_OR_BELOW_0_30');
+  assert.equal(bot.accounts['15m'].history[0].exitPrice, 0.28);
+  assert.equal(bot.accounts['15m'].history[0].pnl, -114);
+  assert.equal(bot.accounts['15m'].history[0].stopLossState, 'FILLED');
+
+  const compact = compactDashboardState(bot.snapshot());
+  assert.equal(compact.strategy.stopLossBid, 0.30);
+  assert.equal(compact.accounts['15m'].history[0].stopLossState, 'FILLED');
+});
+
 test('a boundary crossover is counted as the opening entry only once', () => {
   const marketStart = 1_800_000_900_000;
   let now = marketStart - 1_000;

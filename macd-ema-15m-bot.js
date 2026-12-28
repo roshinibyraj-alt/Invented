@@ -16,6 +16,7 @@ const TIMEFRAME = '15m';
 const TARGET_SHARES = 300;
 const MAX_SIGNAL_AGE_MS = 30_000;
 const SIGNAL_TRIGGER_MAX_ASK = 0.35;
+const STOP_LOSS_BID = 0.30;
 const MAX_SCHEDULES = 600;
 const EPS = 1e-7;
 const SIDES = Object.freeze(['UP', 'DOWN']);
@@ -30,7 +31,7 @@ const STRATEGY = Object.freeze({
   name: 'BTC 15m · 1m 9/21 EMA crossover',
   mode: 'PAPER',
   liveTradingEnabled: false,
-  version: 5,
+  version: 6,
   timeframes: Object.freeze([TIMEFRAME]),
   windowDurationMs: 15 * 60_000,
   startingCapital: STARTING_CAPITAL,
@@ -40,16 +41,18 @@ const STRATEGY = Object.freeze({
   targetShares: TARGET_SHARES,
   entryBehavior: 'When the signaled side best ask is at or below $0.35, buy 300 shares on the opposite side immediately with no opposite-side price cap. The opening-bias signal can wait through the window; later crossover signals remain actionable for 30 seconds.',
   signalTriggerMaxAsk: SIGNAL_TRIGGER_MAX_ASK,
+  stopLossBid: STOP_LOSS_BID,
+  stopLossRule: 'During the open 15-minute window, trigger when the held side best bid is at or below $0.30. Sell the full position across visible bids; if full depth is unavailable, keep the stop pending and retry on fresh books.',
   oppositeEntryPriceCap: null,
   initialEntryMaxPrice: null,
   entryMaxPrice: null,
   exitAfterFilledCrossover: true,
   entryRule: 'EMA 9 above EMA 21 signals UP; EMA 9 below EMA 21 signals DOWN. Wait until the signaled side best ask is at or below $0.35, then buy exactly 300 shares on the opposite side with no entry-price cap. Require a fresh signal-side quote and full opposite-side ask depth; no partial buys. The opening-bias signal may wait through the window; later crossovers expire after 30 seconds.',
-  exitRule: 'After a crossover-triggered opposite-side buy fully fills, sell all still-open positions opposite to the newly bought side in that 15-minute window, regardless of profit or loss, if fresh visible bid depth covers every share. If the full-depth exit is unavailable, keep those older positions open. Unclosed positions settle against the official market result.',
-  execution: 'Paper-only market simulation. The $0.35 condition applies only to the signaled side best ask; the 300-share purchase is on the opposite side and has no price cap. Require full visible opposite-side ask depth and sufficient cash including fees; partial buys are not recorded. Opening-bias signals can wait to window close; later crossovers expire after 30 seconds. After a crossover-driven buy fills, attempt full-depth sales of positions opposite to the bought side without a profitability filter. No wallet signing or live order submission.',
+  exitRule: 'While the 15-minute window is open, trigger a stop when the held side best bid is at or below $0.30 and sell the full position across visible bids; if full depth is unavailable, keep the stop pending and retry. Also, after a crossover-triggered opposite-side buy fully fills, sell all still-open positions opposite to the newly bought side in that window, regardless of profit or loss, if fresh visible bid depth covers every share. Unclosed positions settle against the official market result.',
+  execution: 'Paper-only market simulation. The $0.35 condition applies only to the signaled side best ask; the 300-share purchase is on the opposite side and has no price cap. Require full visible opposite-side ask depth and sufficient cash including fees; partial buys are not recorded. The $0.30 stop is based on the held-side best bid and sells the full position across visible bids, retrying on fresh books if depth is insufficient. Opening-bias signals can wait to window close; later crossovers expire after 30 seconds. No wallet signing or live order submission.',
   signalFreshnessMs: MAX_SIGNAL_AGE_MS,
   emaInitialization: 'Standard EMA seeded from the first period-length SMA of closed one-minute candle closes.',
-  warning: 'This indicator can whipsaw. The opposite-side buy has no price cap and may execute at a high ask; crossovers can add 300-share positions, and an opposite-side position remains open if full visible bid depth is unavailable after the new entry fills. Paper fills rely on visible depth; Binance spot is not Polymarket settlement data. This is not a profitability guarantee.',
+  warning: 'This indicator can whipsaw. The opposite-side buy has no price cap and may execute at a high ask; crossovers can add 300-share positions. The $0.30 stop can fill below its trigger and remains pending if full visible bid depth is unavailable. Paper fills rely on visible depth; Binance spot is not Polymarket settlement data. This is not a profitability guarantee.',
 });
 
 function emptyAccount() {
@@ -677,6 +680,11 @@ class MacdEma15mBot extends CalibratedBot {
       fills: buyPlan.fills,
       openedAt: now,
       entryMaxPrice: null,
+      stopLossBid: STOP_LOSS_BID,
+      stopLossActive: true,
+      stopLossState: 'ARMED',
+      stopLossTriggeredAt: null,
+      stopLossTriggerBid: null,
       mark: null,
       signalAt: Number(signal.audit.candleEnd),
       signalCandle: structuredClone(signal.audit),
@@ -785,6 +793,82 @@ class MacdEma15mBot extends CalibratedBot {
     this.log(`Closed ${position.side} after the new opposite-to-signal crossover entry filled; realized P&L ${pnlText}; full ${plan.sold}-share bid depth was available.`);
   }
 
+  processStopLosses(record, market, schedule, now) {
+    let pendingStop = false;
+    const account = this.accounts[TIMEFRAME];
+    const openPositions = account.positions.filter(position =>
+      Number(position.windowStart) === Number(market.start)
+      && position.status === 'OPEN');
+
+    for (const position of openPositions) {
+      const quote = record.quotes[position.side];
+      const hasFreshBook = this.freshExitQuote(record, market, position.side, now);
+      if (!position.stopLossTriggeredAt) {
+        if (!hasFreshBook || quote.bestBid == null || !Number.isFinite(Number(quote.bestBid))
+          || Number(quote.bestBid) > STOP_LOSS_BID + EPS) continue;
+        position.stopLossTriggeredAt = now;
+        position.stopLossTriggerBid = Number(quote.bestBid);
+        position.stopLossState = 'TRIGGERED';
+        this.dirty = true;
+        this.log(`${position.side} stop triggered at best bid $${Number(quote.bestBid).toFixed(4)} (threshold $${STOP_LOSS_BID.toFixed(2)}).`);
+      }
+
+      if (!hasFreshBook) {
+        pendingStop = true;
+        if (position.stopLossState !== 'WAITING_FOR_FRESH_BOOK') {
+          position.stopLossState = 'WAITING_FOR_FRESH_BOOK';
+          this.dirty = true;
+        }
+        continue;
+      }
+
+      const plan = buildFullShareSellPlan(
+        { bids: quote.bids || [] },
+        market,
+        Number(position.shares),
+      );
+      if (!plan) {
+        pendingStop = true;
+        if (position.stopLossState !== 'WAITING_FOR_FULL_DEPTH') {
+          position.stopLossState = 'WAITING_FOR_FULL_DEPTH';
+          this.dirty = true;
+          this.log(`${position.side} stop is pending; full bid depth for ${position.shares} shares is not available.`);
+        }
+        continue;
+      }
+
+      this.closeForStopLoss(position, plan, account, schedule, now);
+    }
+
+    return pendingStop;
+  }
+
+  closeForStopLoss(position, plan, account, schedule, now) {
+    position.exitFees = Number((Number(position.exitFees || 0) + plan.fees).toFixed(5));
+    position.fees = Number((Number(position.entryFees || 0) + position.exitFees).toFixed(5));
+    position.proceeds = Number((Number(position.proceeds || 0) + plan.netProceeds).toFixed(5));
+    position.pnl = Number((position.proceeds - Number(position.cost || 0)
+      - Number(position.entryFees || 0)).toFixed(5));
+    position.payout = position.proceeds;
+    position.closedAt = now;
+    position.exitPrice = plan.averagePrice;
+    position.exitReason = 'STOP_LOSS_BID_AT_OR_BELOW_0_30';
+    position.exitFills = plan.fills;
+    position.stopLossState = 'FILLED';
+    position.status = 'STOPPED';
+    position.shares = position.initialShares;
+    position.mark = null;
+    account.cash = Number((account.cash + plan.netProceeds).toFixed(5));
+    account.positions = account.positions.filter(item => item.id !== position.id);
+    account.history.unshift(position);
+    schedule.exitsClosed += 1;
+    this.dirty = true;
+    const pnlText = position.pnl < 0
+      ? `-$${Math.abs(position.pnl).toFixed(2)}`
+      : `+$${position.pnl.toFixed(2)}`;
+    this.log(`${position.side} stop filled at average $${plan.averagePrice.toFixed(4)}; realized P&L ${pnlText}.`);
+  }
+
   consider(timeframe, now) {
     const record = this.records[timeframe];
     const market = record?.market;
@@ -801,6 +885,10 @@ class MacdEma15mBot extends CalibratedBot {
         }
       }
       record.status = now < Number(market.start) ? 'Waiting for the 15-minute window' : 'Window ended; waiting for resolution';
+      return;
+    }
+    if (this.processStopLosses(record, market, schedule, now)) {
+      record.status = `Stop triggered at or below $${STOP_LOSS_BID.toFixed(2)}; waiting for a fresh book with full sell depth.`;
       return;
     }
     this.enqueueWindowOpenBias(schedule, market, now);
@@ -966,5 +1054,6 @@ MacdEma15mBot.PREVIOUS_STRATEGY_IDS = PREVIOUS_STRATEGY_IDS;
 MacdEma15mBot.buildFixedShareBuyPlan = buildFixedShareBuyPlan;
 MacdEma15mBot.buildFullShareSellPlan = buildFullShareSellPlan;
 MacdEma15mBot.SIGNAL_TRIGGER_MAX_ASK = SIGNAL_TRIGGER_MAX_ASK;
+MacdEma15mBot.STOP_LOSS_BID = STOP_LOSS_BID;
 
 module.exports = MacdEma15mBot;

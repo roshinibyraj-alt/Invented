@@ -28,7 +28,7 @@
 <body>
 <main>
   <header class="top">
-    <div><h1>BTC 15m EMA crossover</h1><div class="sub">Binance 1-minute closed candles · 9/21 EMA · trigger ask ≤$0.35 · buy opposite side, no entry cap</div></div>
+    <div><h1>BTC 15m EMA crossover</h1><div class="sub">Binance 1-minute closed candles · 9/21 EMA · trigger ask ≤$0.35 · opposite entry · stop at bid ≤$0.30</div></div>
     <span id="status" class="badge warn">CONNECTING</span>
   </header>
 
@@ -84,6 +84,7 @@
       <div class="list" style="margin-top:9px">
         <div class="row"><div class="rowMain"><b>Signal and trigger</b><small>Use closed Binance BTCUSDT one-minute candles. EMA 9 above EMA 21 signals UP; EMA 9 below EMA 21 signals DOWN. Wait until the signaled side's fresh best ask is at or below $0.35.</small></div></div>
         <div class="row"><div class="rowMain"><b>Opposite-side entry</b><small>When the signaled-side ask reaches $0.35 or less, buy exactly 300 shares on the opposite side immediately. There is no price cap on that purchase. Require fresh quotes, full visible depth, and enough cash including fees; partial buys are not recorded. The opening signal waits through the window; later crossovers remain actionable for 30 seconds.</small></div></div>
+        <div class="row"><div class="rowMain"><b>Stop loss</b><small>While the 15-minute window is open, trigger when the held side's best bid is at or below $0.30. Sell the full position across visible bids; if full depth is unavailable, keep the stop pending and retry on fresh books. The fill may be below $0.30.</small></div></div>
         <div class="row"><div class="rowMain"><b>Reversal exit</b><small>After a crossover-triggered opposite-side buy fully fills, sell all open positions opposite to the newly bought side, regardless of profit or loss, when fresh visible bid depth covers all shares. If full depth is unavailable, keep those positions open. A buy that does not fill does not trigger an exit.</small></div></div>
         <div class="row"><div class="rowMain"><b>Window settlement</b><small>Positions not sold after a filled crossover remain open for the official Polymarket result. Binance candles select direction; they do not determine settlement.</small></div></div>
         <div class="row"><div class="rowMain"><b>Paper-only</b><small>All fills are simulated from visible order-book depth and fee schedules. Repeated crossings can accumulate positions. The strategy can lose money; no live orders are enabled.</small></div></div>
@@ -94,7 +95,7 @@
   <section class="card">
     <details><summary>Recent activity</summary><div id="events" class="list" style="margin-top:8px"><div class="empty">No activity yet</div></div></details>
   </section>
-  <div class="foot">PAPER ONLY · signal-side ask ≤$0.35 triggers a 300-share buy on the opposite side with no price cap · no live order submission</div>
+  <div class="foot">PAPER ONLY · signal-side ask ≤$0.35 triggers an uncapped 300-share opposite buy · stop at held-side bid ≤$0.30 · no live order submission</div>
 </main>
 <script>
   const $=id=>document.getElementById(id);
@@ -165,7 +166,10 @@
       const value=num(p.unrealizedPnl),signal=p.signalCandle||{};
       const source=signal.trigger==='WINDOW_OPEN_ACTIVE_BIAS'?'window-open active bias':`${signal.signal||'—'} crossover`;
       const triggerSide=signal.triggerSide||p.signalSide||signal.side||'—';
-      return `<div class="row"><div class="rowMain"><b>${esc(p.side)} · ${Number(p.shares||0).toFixed(0)} shares · entry ${price(p.entryPrice)}</b><small>${when(p.openedAt)} · cost ${money(p.totalCost)} · ${esc(source)} ${esc(triggerSide)} ask ${price(p.signalAsk??signal.triggerAsk)} triggered ≤$0.35; opposite buy has no price cap</small><small>${p.mark?.bid!=null?`best bid ${price(p.mark.bid)} · `:''}awaiting a filled opposite crossover exit or official settlement</small></div><span class="${value==null?'amber':value>=0?'green':'red'}">${value==null?'Unpriced':signedMoney(value)}</span></div>`;
+      const stopStatus=p.stopLossTriggeredAt
+        ?`stop triggered at ${price(p.stopLossTriggerBid)} · ${p.stopLossState==='WAITING_FOR_FULL_DEPTH'?'waiting for full bid depth':p.stopLossState==='WAITING_FOR_FRESH_BOOK'?'waiting for fresh bid book':p.stopLossState||'selling'}`
+        :'stop active at best bid ≤$0.30';
+      return `<div class="row"><div class="rowMain"><b>${esc(p.side)} · ${Number(p.shares||0).toFixed(0)} shares · entry ${price(p.entryPrice)}</b><small>${when(p.openedAt)} · cost ${money(p.totalCost)} · ${esc(source)} ${esc(triggerSide)} ask ${price(p.signalAsk??signal.triggerAsk)} triggered ≤$0.35; opposite buy has no price cap</small><small>${p.mark?.bid!=null?`best bid ${price(p.mark.bid)} · `:''}${esc(stopStatus)} · also exits on a filled opposite crossover or settles at window end</small></div><span class="${value==null?'amber':value>=0?'green':'red'}">${value==null?'Unpriced':signedMoney(value)}</span></div>`;
     }).join(''):'<div class="empty">No open positions</div>';
     $('history').innerHTML=(a.history||[]).length?(a.history||[]).slice(0,8).map(p=>{
       const pnl=num(p.pnl)||0,signal=p.signalCandle||{};
