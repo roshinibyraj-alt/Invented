@@ -96,6 +96,29 @@ test('dashboard state route serves the same live strategy snapshot', async t => 
   assert.equal(response.headers.get('cache-control'), 'no-store');
 });
 
+test('compact dashboard keeps CLOB stream health and the live dip-rung states', async t => {
+  const levels = {
+    UP: [{ dipBelow: 0.4, shares: 100, armed: true, filled: false }],
+    DOWN: [{ dipBelow: 0.4, shares: 100, armed: false, filled: false }],
+  };
+  const server = startServer({ snapshot: () => ({
+    mode: 'PAPER',
+    status: 'RUNNING',
+    strategy: { id: 'dip-recovery-15m', timeframes: ['15m'] },
+    feed: { source: 'POLYMARKET_CLOB_WEBSOCKET', status: 'CONNECTED', lastBookAt: 123, error: null },
+    accounts: { '15m': { positions: [], history: [], equityCurve: [] } },
+    currentWindow: { lockedSide: 'UP', levels, quotes: {} },
+  }) }, 0);
+  await new Promise(resolve => server.once('listening', resolve));
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  const result = await (await fetch(`http://127.0.0.1:${server.address().port}/api/dashboard-state`)).json();
+  assert.equal(result.feed.source, 'POLYMARKET_CLOB_WEBSOCKET');
+  assert.equal(result.feed.status, 'CONNECTED');
+  assert.equal(result.feed.lastBookAt, 123);
+  assert.equal(result.currentWindow.lockedSide, 'UP');
+  assert.deepEqual(result.currentWindow.levels, levels);
+});
+
 test('compact dashboard state exposes persisted recovery sizing without dropping the strategy rule', async t => {
   const server = startServer({ snapshot: () => ({
     now: 1000,

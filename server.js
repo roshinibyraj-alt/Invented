@@ -449,6 +449,9 @@ function compactDashboardState(state) {
     marketStream: pick(state.marketStream, ['status']),
     feed: state.feed ? {
       source: state.feed.source || null,
+      status: state.feed.status || null,
+      lastBookAt: state.feed.lastBookAt ?? null,
+      error: state.feed.error || null,
       btcPriceFeed: state.feed.btcPriceFeed || null,
       indicator: state.feed.indicator ? pick(state.feed.indicator, [
         'source', 'priceSource', 'status', 'historyStatus', 'historyCandles',
