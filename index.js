@@ -15,6 +15,7 @@ const AutonomousProbabilityBot = require('./autonomous-probability-bot');
 const ClobDipStrategyBot = require('./clob-dip-strategy-bot');
 const FairValueEdgeBot = require('./fair-value-edge-bot');
 const MacdEma15mBot = require('./macd-ema-15m-bot');
+const DipRecovery15mBot = require('./dip-recovery-15m-bot');
 const WICK_STRATEGY_ID = WickReclaimBot.STRATEGY.id;
 const WICK_HISTORY_RESET_REQUEST_ID = WickReclaimBot.RESET_REQUEST_ID;
 const PRICE_RECOVERY_STRATEGY_ID = PostOpenThresholdBot.STRATEGY.id;
@@ -22,6 +23,30 @@ const PRICE_RECOVERY_RESET_REQUEST_ID = PostOpenThresholdBot.RESET_REQUEST_ID;
 const PREVIOUS_PRICE_RECOVERY_STRATEGY_ID = PostOpenThresholdBot.PREVIOUS_STRATEGY_ID;
 async function restoreOrResetLedger(bot, savedLedger, strategyId) {
   const savedStrategyId = savedLedger?.snapshot?.strategy?.id || savedLedger?.strategyId;
+  if (strategyId === DipRecovery15mBot.STRATEGY.id) {
+    if (savedLedger && savedStrategyId === strategyId) {
+      bot.restoreLedger(savedLedger);
+      await bot.flushLedger();
+      return 'restored';
+    }
+    if (savedLedger && savedStrategyId !== DipRecovery15mBot.PREVIOUS_STRATEGY_ID) {
+      throw new Error(`Cannot migrate the unexpected paper ledger (${savedStrategyId || 'unknown strategy'}); the ledger was left untouched.`);
+    }
+    if (savedLedger && !bot.ledgerStore?.archive) {
+      throw new Error('Cannot change strategy without first preserving a full copy of the paper ledger.');
+    }
+    if (!savedLedger) {
+      await bot.flushLedger();
+      return 'fresh';
+    }
+    const archivePath = savedLedger ? await bot.ledgerStore.archive(savedLedger) : null;
+    bot.migrateLedger(
+      savedLedger,
+      archivePath ? require('node:path').basename(archivePath) : null,
+    );
+    await bot.flushLedger();
+    return savedLedger ? 'migrated_preserving_history' : 'fresh';
+  }
   if (strategyId === MacdEma15mBot.STRATEGY.id) {
     if (savedLedger && savedStrategyId === strategyId) {
       if (savedLedger.historyResetRequestId === MacdEma15mBot.RESET_REQUEST_ID) {
@@ -451,7 +476,7 @@ async function main() {
     return;
   }
 
-  const Bot = MacdEma15mBot;
+  const Bot = DipRecovery15mBot;
   const startServer = require('./server');
   const fs = require('node:fs');
   const path = require('node:path');
@@ -471,7 +496,7 @@ async function main() {
   bot.start();
   const server = startServer(bot, process.env.PORT || 3000);
 
-  console.log('MODE: PAPER ONLY -- Binance BTCUSDT one-minute closed candles drive the 9/21 EMA signal for the Polymarket 15-minute BTC market. Do not open trades during the first 2 minutes of each window. After that, when the signaled-side ask is at or below $0.35, buy 300 shares on the opposite side only at or below $0.70, requiring full visible ask depth. If the opposite ask is higher, wait for it to fall; no partial buys. A held-side best bid at or below $0.30 triggers a full-depth stop sale; if depth is unavailable, the stop remains pending and retries on fresh books. After a crossover-driven opposite-side entry fills, close positions opposite to the newly bought side when full visible bid depth is available, regardless of P&L; otherwise hold. Unclosed positions settle against the official market result. No wallet signing or live orders.');
+  console.log('MODE: PAPER ONLY -- Polymarket CLOB UP and DOWN asks are watched on 15-minute BTC markets. Arm a 100-to-800-share rung after that side dips strictly below its level ($0.40 down to $0.05), then buy the same side once its ask recovers into $0.55-$0.60. Each rung can fill once per window; after the first fill, new entries are locked to that side. Require a fresh book, full visible depth, and cash including fees; no partial buys. Hold all positions to official settlement. No Binance signal feed, wallet signing, or live orders.');
 
   let stopping = false;
   const shutdown = async () => {
@@ -507,4 +532,5 @@ module.exports = {
   AUTONOMOUS_PROBABILITY_RESET_REQUEST_ID: AutonomousProbabilityBot.RESET_REQUEST_ID,
   CLOB_DIP_STRATEGY_RESET_REQUEST_ID: ClobDipStrategyBot.RESET_REQUEST_ID,
   MACD_EMA_15M_RESET_REQUEST_ID: MacdEma15mBot.RESET_REQUEST_ID,
+  DIP_RECOVERY_15M_STRATEGY_ID: DipRecovery15mBot.STRATEGY.id,
 };

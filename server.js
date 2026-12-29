@@ -5,7 +5,7 @@ const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 
-const PAIRED_HTML = fs.readFileSync(path.join(__dirname, 'public', 'macd-ema-15m-dashboard.html'));
+const PAIRED_HTML = fs.readFileSync(path.join(__dirname, 'public', 'dip-recovery-15m-dashboard.html'));
 function hasValidBearerToken(req, expectedToken) {
   const header = req.headers.authorization || '';
   const match = /^Bearer ([^\s]+)$/i.exec(header);
@@ -87,7 +87,7 @@ function compactDashboardState(state) {
       'activeOrders',
     ]),
     positions: (sourceAccount.positions || []).map(position => pick(position, [
-      'id', 'side', 'signalSide', 'entrySide', 'signalAsk', 'triggerPrice', 'rungId', 'orderId',
+      'id', 'side', 'signalSide', 'entrySide', 'signalAsk', 'entryAsk', 'triggerPrice', 'rungId', 'dipLevel', 'dipLevelShares', 'orderId',
       'timeframe', 'marketId', 'marketSlug', 'title', 'tokenId',
       'shares', 'initialShares', 'requestedShares', 'entryPrice', 'entryMaxPrice', 'cost', 'totalCost', 'grossCost',
       'entryFees', 'exitFees', 'unrealizedPnl', 'mark',
@@ -126,7 +126,7 @@ function compactDashboardState(state) {
          'momentumDriftUsd', 'probabilityStdDevUsd', 'probabilityModel',
     ])),
     history: (sourceAccount.history || []).slice(0, 12).map(trade => pick(trade, [
-      'id', 'side', 'signalSide', 'entrySide', 'signalAsk', 'triggerPrice', 'rungId', 'status',
+      'id', 'side', 'signalSide', 'entrySide', 'signalAsk', 'entryAsk', 'triggerPrice', 'rungId', 'dipLevel', 'dipLevelShares', 'status',
       'timeframe', 'marketId', 'marketSlug', 'title', 'tokenId',
        'pnl', 'initialShares', 'shares',
        'stopLossBid', 'stopLossActive', 'stopLossState', 'stopLossTriggeredAt', 'stopLossTriggerBid',
@@ -223,7 +223,9 @@ function compactDashboardState(state) {
       'exitAfterFilledCrossover', 'stopLossBid', 'stopLossRule',
       'entryBehavior', 'entryDelaySeconds', 'signalFreshnessMs', 'emaInitialization',
       'entryWindowStartsAfterSecondsElapsed', 'entryThresholds', 'version',
+      'windowDurationMs', 'dipLevels', 'entryMinAsk', 'entryMaxAsk',
     ]),
+    feed: state.feed || null,
     model: pick(state.model, [
       'status', 'direction', 'btcStartPrice', 'btcPrice', 'btcMovePct',
       'recentMovePct', 'trendMovePct', 'bbPosition', 'rangePosition',
@@ -285,6 +287,9 @@ function compactDashboardState(state) {
       windowOpenBiasProcessed: sourceWindow.windowOpenBiasProcessed,
       openBiasStatus: sourceWindow.openBiasStatus,
       marketAcceptingOrders: sourceWindow.marketAcceptingOrders,
+      lockedSide: sourceWindow.lockedSide,
+      levels: sourceWindow.levels,
+      decision: sourceWindow.decision,
       lastSignal: sourceWindow.lastSignal ? {
         id: sourceWindow.lastSignal.id,
         side: sourceWindow.lastSignal.side,

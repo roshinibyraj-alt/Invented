@@ -511,7 +511,7 @@ test('history export requires a bearer token and returns paginated no-cache data
   assert.deepEqual(calls, [{ offset: 100, limit: 10 }]);
 });
 
-test('root and paired routes serve the mobile 15-minute EMA crossover dashboard', async t => {
+test('root and paired routes serve the mobile 15-minute dip-recovery dashboard', async t => {
   const server = startServer({ snapshot: () => ({}) }, 0);
   await new Promise(resolve => server.once('listening', resolve));
   t.after(() => new Promise(resolve => server.close(resolve)));
@@ -521,34 +521,29 @@ test('root and paired routes serve the mobile 15-minute EMA crossover dashboard'
   const paired = await (await fetch(`${base}/paired`)).text();
   assert.equal(response.status, 200);
   assert.equal(html, paired);
-  assert.match(html, /BTC 15m EMA crossover/i);
-  assert.match(html, /Binance 1-minute closed candles/i);
-  assert.match(html, /EMA 9 above EMA 21 signals UP/i);
-  assert.match(html, /signaled side's fresh best ask is at or below \$0\.35/i);
-  assert.match(html, /Do not open trades during the first 2 minutes/i);
-  assert.match(html, /buy exactly 300 shares on that same side/i);
-  assert.match(html, /every consumed ask at or below \$0\.35/i);
-  assert.match(html, /opening signal waits through the window/i);
+  assert.match(html, /BTC 15-minute dip-recovery bot/i);
+  assert.match(html, /Polymarket CLOB UP\/DOWN prices/i);
+  assert.match(html, /strictly below the listed price/i);
+  assert.match(html, /recovers to \$0\.55–\$0\.60/i);
+  assert.match(html, /100, 200, 300, 400, 500, 600, 700, and 800 shares/i);
+  assert.match(html, /buy the dipped side—not the opposite side/i);
+  assert.match(html, /locked to the purchased side/i);
   assert.match(html, /id="upAsk"/);
   assert.match(html, /id="downAsk"/);
-  assert.match(html, /id="indicatorChart"/);
+  assert.match(html, /id="upLevels"/);
+  assert.match(html, /id="downLevels"/);
   assert.match(html, /id="tradeCount"/);
-  assert.match(html, /After a crossover-triggered buy fully fills/i);
-  assert.match(html, /\$\('wins'\)\.textContent=String\(a\.wins\|\|0\)/);
-  assert.match(html, /\$\('losses'\)\.textContent=String\(a\.losses\|\|0\)/);
-  assert.match(html, /regardless of profit or loss/i);
-  assert.match(html, /buy signaled side at ask ≤\$0\.35/i);
-  assert.match(html, /hard stop at bid ≤\$0\.10/i);
-  assert.match(html, /id="wins"/);
-  assert.match(html, /id="losses"/);
-  assert.doesNotMatch(html, /reversed band ladder|martingale/i);
+  assert.match(html, /No stop loss or take-profit sale is used/i);
+  assert.match(html, /official market resolution/i);
+  assert.match(html, /setInterval\(refresh, 1500\)/);
+  assert.doesNotMatch(html, /EMA crossover/i);
+  assert.match(html, /Binance and external BTC price feeds do not select a side/i);
   assert.match(html, /PAPER ONLY/i);
   assert.match(html, /color-scheme:\s*dark/i);
   assert.match(html, /viewport/);
   assert.match(html, /paper only/i);
-  assert.ok(html.indexOf('id="indicatorChart"') < html.indexOf('id="positions"'));
-  assert.ok(html.indexOf('id="positions"') < html.indexOf('id="equityChart"'));
-  assert.ok(html.indexOf('id="history"') < html.indexOf('id="equityChart"'));
+  assert.ok(html.indexOf('id="upLevels"') < html.indexOf('id="positions"'));
+  assert.ok(html.indexOf('id="positions"') < html.indexOf('id="history"'));
   assert.match(html, /mobile-first|grid-template-columns:repeat\(2/);
 });
 

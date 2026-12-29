@@ -1,19 +1,17 @@
-# BTC 15-minute EMA crossover paper bot
+# BTC 15-minute dip-recovery paper bot
 
-The service paper-trades Polymarket BTC 15-minute UP/DOWN markets using closed Binance one-minute 9/21 EMA signals. It never connects to a wallet, signs, or submits live orders.
+This service paper-trades Polymarket BTC 15-minute UP/DOWN markets using only Polymarket CLOB prices and books. It never connects to a wallet, signs, or submits live orders.
 
 ## Active strategy
 
-- At each 15-minute window open, use the latest valid closed Binance candle to determine the active EMA bias: EMA 9 above EMA 21 signals UP; EMA 9 below EMA 21 signals DOWN.
-- Do not open positions during the first 2 minutes of each 15-minute window. At 2:00, normal entry checks start; this is not an end-of-entry cutoff.
-- Wait until the signaled side's fresh best ask is at or below `$0.35`, then buy exactly 300 shares on that same side, with every ask level consumed at or below `$0.35`. Require fresh quotes, full visible ask depth, and enough cash including fees; partial buys are not recorded. The opening-bias signal can wait through the window; later crossover signals remain actionable for 30 seconds.
-- While a 15-minute window is open, trigger a hard stop when the held side's best bid is at or below `$0.10`. Sell the full position across visible bids; if full depth is unavailable, keep the stop pending and retry on fresh books. The fill may be below `$0.10`.
-- After a crossover entry fully fills, sell all open positions on the opposite side in that window regardless of profit or loss, provided fresh visible bid depth covers all shares. If the full-depth exit is unavailable, keep those positions open. A crossover buy that does not fill does not trigger an exit.
-- Positions not sold after a filled crossover remain open through official Polymarket settlement.
+- Track UP and DOWN asks independently.
+- Arm the `$0.40` rung after its side's best ask falls strictly below `$0.40`; arm the next rungs below `$0.35`, `$0.30`, `$0.25`, `$0.20`, `$0.15`, `$0.10`, and `$0.05`.
+- After a rung arms, buy that same side when its fresh best ask recovers into the inclusive `$0.55–$0.60` band. The rung sizes are 100, 200, 300, 400, 500, 600, 700, and 800 shares, respectively.
+- Allow each rung to fill once per 15-minute window. After the first fill, lock additional entries to the purchased side.
+- Require a fresh matching order book, full visible ask depth for the rung, and enough paper cash for the full cost and fees. Simulated fills consume asks only through `$0.60`; partial positions are not recorded.
+- Do not sell positions within the window. Hold filled rungs to the official Polymarket market resolution.
 
-The dashboard shows the current EMA bias, the first-two-minute entry pause, the `$0.35` same-side ask cap, the `$0.10` bid stop, win/loss counts, pending status, crossover activity, open positions, recent closed trades, and paper equity. Full-size fills depend on visible CLOB depth and current fees. A stop can fill below its trigger or wait for sufficient depth. This paper simulation is not a profitability guarantee.
-
-On this strategy update, the prior paper ledger is archived and a fresh `$10,000` paper ledger starts once.
+The mobile dashboard displays live CLOB prices, WebSocket status, armed and filled rungs, the side lock, open positions, recent closed trades, realized P&L, and paper cash. Replacing the previous strategy archives the old ledger and carries its full balance, closed history, and open positions forward; it does not reset the paper account. This simulation is not a profitability guarantee.
 
 ## Run
 
@@ -26,7 +24,7 @@ npm start
 
 Set `PAPER_LEDGER_PATH` to persistent storage (Railway volume mounted at `/data`). `PORT` defaults to 3000. Setting `LIVE_TRADING=true` refuses startup. Dashboard `/`; state `/api/state`; health `/api/healthz`.
 
-The app uses Polymarket market discovery, public CLOB books, and public Binance BTCUSDT data. Market fees and visible ask depth are used for simulated fills.
+The app uses Polymarket market discovery, the public CLOB WebSocket/books, and market fee schedules for simulated fills. It does not use Binance or another BTC spot feed to select a side.
 
 ## Protected full-history export
 

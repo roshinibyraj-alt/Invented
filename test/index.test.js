@@ -23,19 +23,18 @@ function makeStubBot() {
   };
 }
 
-test('production startup selects the paper-only 15-minute EMA crossover bot', () => {
+test('production startup selects the paper-only 15-minute CLOB dip-recovery bot', () => {
   const source = fs.readFileSync(require.resolve('../index'), 'utf8')
-    + fs.readFileSync(require.resolve('../macd-ema-15m-bot'), 'utf8');
-  assert.match(source, /const Bot = MacdEma15mBot/);
-  assert.match(source, /Binance BTCUSDT one-minute closed candles/i);
-  assert.match(source, /15-minute BTC market/i);
-  assert.match(source, /9\/21 EMA crossover/i);
-  assert.match(source, /300 shares/i);
-  assert.match(source, /Do not open trades during the first 2 minutes/i);
-  assert.match(source, /buy exactly 300 shares on that same side.*at or below \$0\.35/i);
-  assert.match(source, /held side best bid is at or below \$0\.10/i);
-  assert.match(source, /after a crossover-triggered buy fully fills, sell all still-open positions opposite to the newly bought side.*regardless of profit or loss/i);
-  assert.match(source, /No wallet signing or live orders/i);
+    + fs.readFileSync(require.resolve('../dip-recovery-15m-bot'), 'utf8');
+  assert.match(source, /const Bot = DipRecovery15mBot/);
+  assert.match(source, /Polymarket CLOB UP and DOWN asks/i);
+  assert.match(source, /15-minute BTC markets/i);
+  assert.match(source, /dips strictly below its level/i);
+  assert.match(source, /recovers to an ask from \$0\.55 through \$0\.60/i);
+  assert.match(source, /Each rung can fill once per 15-minute window/i);
+  assert.match(source, /lock all further entries in that window to the purchased side/i);
+  assert.match(source, /Hold every filled rung to the official Polymarket market resolution/i);
+  assert.match(source, /No Binance signal feed, wallet signing, or live orders/i);
 });
 
 test('one-minute pattern archives the old ledger, resets to $5,000 once, then restores', async () => {
