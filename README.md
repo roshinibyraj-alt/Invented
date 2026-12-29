@@ -6,14 +6,14 @@ The service paper-trades Polymarket BTC 15-minute UP/DOWN markets using closed B
 
 - At each 15-minute window open, use the latest valid closed Binance candle to determine the active EMA bias: EMA 9 above EMA 21 signals UP; EMA 9 below EMA 21 signals DOWN.
 - Do not open positions during the first 2 minutes of each 15-minute window. At 2:00, normal entry checks start; this is not an end-of-entry cutoff.
-- Wait until the signaled side's fresh best ask is at or below `$0.35`, then buy exactly 300 shares on the opposite side only when every ask level consumed is at or below `$0.70`. If the opposite ask is higher, keep waiting for it to fall. Require fresh quotes, full visible ask depth, and enough cash including fees; partial buys are not recorded. The opening-bias signal can wait through the window; later crossover signals remain actionable for 30 seconds.
-- While a 15-minute window is open, trigger a stop when the held side's best bid is at or below `$0.30`. Sell the full position across visible bids; if full depth is unavailable, keep the stop pending and retry on fresh books. The fill may be below `$0.30`.
+- Wait until the signaled side's fresh best ask is at or below `$0.35`, then buy exactly 300 shares on that same side, with every ask level consumed at or below `$0.35`. Require fresh quotes, full visible ask depth, and enough cash including fees; partial buys are not recorded. The opening-bias signal can wait through the window; later crossover signals remain actionable for 30 seconds.
+- While a 15-minute window is open, trigger a hard stop when the held side's best bid is at or below `$0.10`. Sell the full position across visible bids; if full depth is unavailable, keep the stop pending and retry on fresh books. The fill may be below `$0.10`.
 - After a crossover entry fully fills, sell all open positions on the opposite side in that window regardless of profit or loss, provided fresh visible bid depth covers all shares. If the full-depth exit is unavailable, keep those positions open. A crossover buy that does not fill does not trigger an exit.
 - Positions not sold after a filled crossover remain open through official Polymarket settlement.
 
-The dashboard shows the current EMA bias, the first-two-minute entry pause, the `$0.35` signal-side trigger, the `$0.70` opposite-side ask cap, the `$0.30` bid stop, pending status, crossover activity, open positions, recent closed trades, and paper equity. Full-size fills depend on visible CLOB depth and current fees. A stop can fill below its trigger or wait for sufficient depth. This paper simulation is not a profitability guarantee.
+The dashboard shows the current EMA bias, the first-two-minute entry pause, the `$0.35` same-side ask cap, the `$0.10` bid stop, win/loss counts, pending status, crossover activity, open positions, recent closed trades, and paper equity. Full-size fills depend on visible CLOB depth and current fees. A stop can fill below its trigger or wait for sufficient depth. This paper simulation is not a profitability guarantee.
 
-The active paper ledger is preserved across the stop-loss release; no history reset or archive is performed.
+On this strategy update, the prior paper ledger is archived and a fresh `$10,000` paper ledger starts once.
 
 ## Run
 

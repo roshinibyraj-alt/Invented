@@ -32,8 +32,9 @@ test('production startup selects the paper-only 15-minute EMA crossover bot', ()
   assert.match(source, /9\/21 EMA crossover/i);
   assert.match(source, /300 shares/i);
   assert.match(source, /Do not open trades during the first 2 minutes/i);
-  assert.match(source, /buy 300 shares on the opposite side only at or below \$0\.70/i);
-  assert.match(source, /after a crossover-driven opposite-side entry fills, close positions opposite to the newly bought side.*regardless of P&L/i);
+  assert.match(source, /buy exactly 300 shares on that same side.*at or below \$0\.35/i);
+  assert.match(source, /held side best bid is at or below \$0\.10/i);
+  assert.match(source, /after a crossover-triggered buy fully fills, sell all still-open positions opposite to the newly bought side.*regardless of profit or loss/i);
   assert.match(source, /No wallet signing or live orders/i);
 });
 

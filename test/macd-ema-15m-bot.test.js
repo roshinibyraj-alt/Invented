@@ -155,7 +155,7 @@ test('a crossover candle closing exactly when a 15-minute market opens belongs t
   assert.equal(schedule.pendingSignals[0].side, 'UP');
 });
 
-test('each new 15-minute window waits 2 minutes, then buys opposite the EMA bias at the capped price', () => {
+test('each new 15-minute window waits 2 minutes, then buys the EMA signal side at its capped ask', () => {
   const marketStart = 1_800_000_900_000;
   let now = marketStart - 1_000;
   const bot = new MacdEma15mBot({ now: () => now, feed: emptyFeed(), marketData: {} });
@@ -189,16 +189,16 @@ test('each new 15-minute window waits 2 minutes, then buys opposite the EMA bias
   const account = bot.accounts['15m'];
   const schedule = bot.windowSchedules[String(marketStart)];
   assert.equal(account.positions.length, 1);
-  assert.equal(account.positions[0].side, 'DOWN');
+  assert.equal(account.positions[0].side, 'UP');
   assert.equal(account.positions[0].signalSide, 'UP');
   assert.equal(account.positions[0].signalAsk, 0.35);
   assert.equal(account.positions[0].shares, 300);
-  assert.equal(account.positions[0].entryPrice, 0.58);
-  assert.equal(account.positions[0].entryMaxPrice, 0.70);
+  assert.equal(account.positions[0].entryPrice, 0.35);
+  assert.equal(account.positions[0].entryMaxPrice, 0.35);
   assert.equal(schedule.lastDecision.status, 'TRADED');
   assert.equal(account.positions[0].signalCandle.trigger, 'WINDOW_OPEN_ACTIVE_BIAS');
   assert.equal(account.positions[0].signalCandle.signalTriggerMaxAsk, 0.35);
-  assert.equal(account.positions[0].signalCandle.entrySide, 'DOWN');
+  assert.equal(account.positions[0].signalCandle.entrySide, 'UP');
   assert.equal(schedule.entriesOpened, 1);
   assert.equal(schedule.signalEvents[0].entryType, 'WINDOW_OPEN_BIAS');
   assert.equal(schedule.lastDecision.status, 'TRADED');
@@ -209,14 +209,17 @@ test('each new 15-minute window waits 2 minutes, then buys opposite the EMA bias
   assert.equal(schedule.entriesOpened, 1);
 });
 
-test('the signal side uses the $0.35 trigger while the opposite purchase waits for the $0.70 cap', () => {
+test('same-side entry requires full 300-share depth at or below the $0.35 cap', () => {
   const now = 1_800_000_900_000;
   const bot = new MacdEma15mBot({ now: () => now, feed: emptyFeed(), marketData: {} });
   const market = makeMarket(now);
   const record = bot.records['15m'];
   record.market = market;
   record.quotes = {
-    UP: quoteFor('up-token', now, { ask: 0.35, bid: 0.34 }),
+    UP: {
+      ...quoteFor('up-token', now, { ask: 0.35, bid: 0.34 }),
+      asks: [{ price: 0.35, size: 200 }, { price: 0.36, size: 100 }],
+    },
     DOWN: quoteFor('down-token', now, { ask: 0.95, bid: 0.94 }),
   };
   const schedule = bot.scheduleFor(market);
@@ -225,15 +228,12 @@ test('the signal side uses the $0.35 trigger while the opposite purchase waits f
 
   bot.processPendingSignals(record, market, schedule, now);
   assert.equal(bot.accounts['15m'].positions.length, 0);
-  assert.match(schedule.lastDecision.reason, /keep waiting until it is at or below \$0\.70/i);
+  assert.match(schedule.lastDecision.reason, /full 300-share UP buy is not available at or below \$0\.35/i);
   assert.equal(schedule.pendingSignals.length, 1);
 
-  record.quotes.DOWN = {
-    ...quoteFor('down-token', now, { ask: 0.70, bid: 0.69 }),
-    asks: [
-      { price: 0.70, size: 300 },
-      { price: 0.71, size: 1000 },
-    ],
+  record.quotes.UP = {
+    ...quoteFor('up-token', now, { ask: 0.35, bid: 0.34 }),
+    asks: [{ price: 0.35, size: 300 }, { price: 0.36, size: 1000 }],
   };
   bot.processPendingSignals(record, market, schedule, now);
   assert.equal(schedule.pendingSignals.length, 0);
@@ -241,25 +241,25 @@ test('the signal side uses the $0.35 trigger while the opposite purchase waits f
   assert.equal(outcome.status, 'TRADED');
   assert.equal(outcome.signalSide, 'UP');
   assert.equal(outcome.signalAsk, 0.35);
-  assert.equal(outcome.entrySide, 'DOWN');
-  assert.equal(outcome.entryPriceCap, 0.70);
-  assert.equal(bot.accounts['15m'].positions[0].entryPrice, 0.70);
+  assert.equal(outcome.entrySide, 'UP');
+  assert.equal(outcome.entryPriceCap, 0.35);
+  assert.equal(bot.accounts['15m'].positions[0].entryPrice, 0.35);
   assert.equal(bot.accounts['15m'].positions[0].shares, 300);
-  assert.equal(bot.accounts['15m'].positions[0].entryMaxPrice, 0.70);
+  assert.equal(bot.accounts['15m'].positions[0].entryMaxPrice, 0.35);
   const compact = compactDashboardState(bot.snapshot());
   assert.equal(compact.strategy.signalTriggerMaxAsk, 0.35);
-  assert.equal(compact.strategy.oppositeEntryPriceCap, 0.70);
+  assert.equal(compact.strategy.entryPriceCap, 0.35);
   assert.equal(compact.strategy.entryWindowStartsAfterSecondsElapsed, 120);
   assert.equal(compact.strategy.entryDelaySeconds, 120);
   assert.equal(compact.currentWindow.entryDelaySeconds, 120);
   assert.equal(compact.currentWindow.entryDelayRemainingSeconds, 60);
   assert.equal(compact.currentWindow.entriesAllowed, false);
-  assert.equal(compact.currentWindow.oppositeEntryPriceCap, 0.70);
+  assert.equal(compact.currentWindow.entryPriceCap, 0.35);
   assert.equal(compact.accounts['15m'].positions[0].signalAsk, 0.35);
-  assert.equal(compact.accounts['15m'].positions[0].entrySide, 'DOWN');
+  assert.equal(compact.accounts['15m'].positions[0].entrySide, 'UP');
 });
 
-test('opening-bias waits through the window for full opposite-side depth after the signal ask qualifies', () => {
+test('opening-bias waits through the window for full same-side depth after the signal ask qualifies', () => {
   const marketStart = 1_800_000_900_000;
   let now = marketStart - 1_000;
   const bot = new MacdEma15mBot({ now: () => now, feed: emptyFeed(), marketData: {} });
@@ -298,22 +298,22 @@ test('opening-bias waits through the window for full opposite-side depth after t
 
   assert.equal(bot.accounts['15m'].positions.length, 1);
   assert.equal(bot.accounts['15m'].positions[0].shares, 300);
-  assert.equal(bot.accounts['15m'].positions[0].side, 'DOWN');
-  assert.equal(bot.accounts['15m'].positions[0].entryPrice, 0.58);
+  assert.equal(bot.accounts['15m'].positions[0].side, 'UP');
+  assert.equal(bot.accounts['15m'].positions[0].entryPrice, 0.35);
   assert.equal(schedule.pendingSignals.length, 0);
   assert.equal(schedule.entriesOpened, 1);
   const dashboardState = compactDashboardState(bot.snapshot());
   assert.equal(dashboardState.strategy.signalTriggerMaxAsk, 0.35);
-  assert.equal(dashboardState.strategy.oppositeEntryPriceCap, 0.70);
-  assert.equal(dashboardState.strategy.initialEntryMaxPrice, 0.70);
-  assert.equal(dashboardState.strategy.entryMaxPrice, 0.70);
+  assert.equal(dashboardState.strategy.entryPriceCap, 0.35);
+  assert.equal(dashboardState.strategy.initialEntryMaxPrice, 0.35);
+  assert.equal(dashboardState.strategy.entryMaxPrice, 0.35);
   assert.equal(dashboardState.strategy.exitAfterFilledCrossover, true);
-  assert.equal(dashboardState.accounts['15m'].positions[0].entryMaxPrice, 0.70);
+  assert.equal(dashboardState.accounts['15m'].positions[0].entryMaxPrice, 0.35);
   assert.equal(dashboardState.accounts['15m'].positions[0].signalSide, 'UP');
-  assert.equal(dashboardState.accounts['15m'].positions[0].entrySide, 'DOWN');
+  assert.equal(dashboardState.accounts['15m'].positions[0].entrySide, 'UP');
 });
 
-test('opposite crossover replaces a waiting opening signal and both entry price gates apply', () => {
+test('opposite crossover replaces a waiting opening signal and each entry buys its signal side', () => {
   const marketStart = 1_800_000_900_000;
   let now = marketStart - 1_000;
   const bot = new MacdEma15mBot({ now: () => now, feed: emptyFeed(), marketData: {} });
@@ -359,10 +359,10 @@ test('opposite crossover replaces a waiting opening signal and both entry price 
 
   assert.equal(schedule.pendingSignals.length, 0);
   assert.equal(bot.accounts['15m'].positions.length, 1);
-  assert.equal(bot.accounts['15m'].positions[0].side, 'UP');
+  assert.equal(bot.accounts['15m'].positions[0].side, 'DOWN');
   assert.equal(bot.accounts['15m'].positions[0].signalSide, 'DOWN');
-  assert.equal(bot.accounts['15m'].positions[0].entryPrice, 0.40);
-  assert.equal(bot.accounts['15m'].positions[0].entryMaxPrice, 0.70);
+  assert.equal(bot.accounts['15m'].positions[0].entryPrice, 0.35);
+  assert.equal(bot.accounts['15m'].positions[0].entryMaxPrice, 0.35);
 
   now += 1_000;
   record.quotes.UP = quoteFor('up-token', now, { ask: 0.60, bid: 0.59 });
@@ -370,21 +370,21 @@ test('opposite crossover replaces a waiting opening signal and both entry price 
   const blockedCross = bot.executeSignal(record, market, schedule, makeSignal('UP', now), now);
   assert.equal(blockedCross.waiting, true);
   assert.equal(bot.accounts['15m'].positions.length, 1);
-  assert.equal(bot.accounts['15m'].positions[0].side, 'UP');
+  assert.equal(bot.accounts['15m'].positions[0].side, 'DOWN');
 
   record.quotes.UP = quoteFor('up-token', now, { ask: 0.35, bid: 0.34 });
   const laterCross = bot.executeSignal(record, market, schedule, makeSignal('UP', now), now);
   assert.equal(laterCross.status, 'TRADED');
-  assert.equal(bot.accounts['15m'].positions[0].side, 'DOWN');
+  assert.equal(bot.accounts['15m'].positions[0].side, 'UP');
   assert.equal(bot.accounts['15m'].positions[0].entryPrice, 0.35);
-  assert.equal(bot.accounts['15m'].positions[0].entryMaxPrice, 0.70);
+  assert.equal(bot.accounts['15m'].positions[0].entryMaxPrice, 0.35);
   assert.equal(bot.accounts['15m'].history.length, 1);
-  assert.equal(bot.accounts['15m'].history[0].side, 'UP');
-  assert.equal(bot.accounts['15m'].history[0].pnl, -18);
+  assert.equal(bot.accounts['15m'].history[0].side, 'DOWN');
+  assert.equal(bot.accounts['15m'].history[0].pnl, -3);
   assert.equal(bot.accounts['15m'].history[0].exitReason, 'FULL_DEPTH_EMA_CROSSOVER_AFTER_ENTRY');
 });
 
-test('a held-side bid at or below 30 cents triggers a full-depth stop and retries when depth is short', () => {
+test('a held-side bid at or below 10 cents triggers a full-depth stop and retries when depth is short', () => {
   const marketStart = 1_800_000_900_000;
   let now = marketStart + 1_000;
   const bot = new MacdEma15mBot({ now: () => now, feed: emptyFeed(), marketData: {} });
@@ -402,35 +402,37 @@ test('a held-side bid at or below 30 cents triggers a full-depth stop and retrie
   const schedule = bot.scheduleFor(market);
   const entry = bot.executeSignal(record, market, schedule, makeSignal('UP', now), now);
   assert.equal(entry.status, 'TRADED');
-  assert.equal(bot.accounts['15m'].positions[0].side, 'DOWN');
-  assert.equal(bot.accounts['15m'].positions[0].stopLossBid, 0.30);
+  assert.equal(bot.accounts['15m'].positions[0].side, 'UP');
+  assert.equal(bot.accounts['15m'].positions[0].stopLossBid, 0.10);
 
   now += 1_000;
-  record.quotes.DOWN = quoteFor('down-token', now, { ask: 0.32, bid: 0.31, bidSize: 300 });
+  record.quotes.UP = quoteFor('up-token', now, { ask: 0.12, bid: 0.11, bidSize: 300 });
   bot.consider('15m', now);
   assert.equal(bot.accounts['15m'].positions.length, 1);
   assert.equal(bot.accounts['15m'].positions[0].stopLossTriggeredAt, null);
 
   now += 1_000;
-  record.quotes.DOWN = quoteFor('down-token', now, { ask: 0.31, bid: 0.30, bidSize: 100 });
+  record.quotes.UP = quoteFor('up-token', now, { ask: 0.11, bid: 0.10, bidSize: 100 });
   bot.consider('15m', now);
   assert.equal(bot.accounts['15m'].positions.length, 1);
   assert.equal(bot.accounts['15m'].positions[0].stopLossState, 'WAITING_FOR_FULL_DEPTH');
-  assert.equal(bot.accounts['15m'].positions[0].stopLossTriggerBid, 0.30);
+  assert.equal(bot.accounts['15m'].positions[0].stopLossTriggerBid, 0.10);
 
   now += 1_000;
-  record.quotes.DOWN = quoteFor('down-token', now, { ask: 0.29, bid: 0.28, bidSize: 300 });
+  record.quotes.UP = quoteFor('up-token', now, { ask: 0.09, bid: 0.08, bidSize: 300 });
   bot.consider('15m', now);
   assert.equal(bot.accounts['15m'].positions.length, 0);
   assert.equal(bot.accounts['15m'].history.length, 1);
   assert.equal(bot.accounts['15m'].history[0].status, 'STOPPED');
-  assert.equal(bot.accounts['15m'].history[0].exitReason, 'STOP_LOSS_BID_AT_OR_BELOW_0_30');
-  assert.equal(bot.accounts['15m'].history[0].exitPrice, 0.28);
-  assert.equal(bot.accounts['15m'].history[0].pnl, -114);
+  assert.equal(bot.accounts['15m'].history[0].exitReason, 'STOP_LOSS_BID_AT_OR_BELOW_0_10');
+  assert.equal(bot.accounts['15m'].history[0].exitPrice, 0.08);
+  assert.equal(bot.accounts['15m'].history[0].pnl, -81);
   assert.equal(bot.accounts['15m'].history[0].stopLossState, 'FILLED');
 
   const compact = compactDashboardState(bot.snapshot());
-  assert.equal(compact.strategy.stopLossBid, 0.30);
+  assert.equal(compact.strategy.stopLossBid, 0.10);
+  assert.equal(compact.accounts['15m'].wins, 0);
+  assert.equal(compact.accounts['15m'].losses, 1);
   assert.equal(compact.accounts['15m'].history[0].stopLossState, 'FILLED');
 });
 
@@ -459,7 +461,7 @@ test('a boundary crossover is counted as the opening entry only once', () => {
   bot.consider('15m', now);
   const schedule = bot.windowSchedules[String(marketStart)];
   assert.equal(bot.accounts['15m'].positions.length, 1);
-  assert.equal(bot.accounts['15m'].positions[0].side, 'DOWN');
+  assert.equal(bot.accounts['15m'].positions[0].side, 'UP');
   assert.equal(schedule.entriesOpened, 1);
   assert.equal(schedule.signalEvents.filter(event => event.outcome?.status === 'TRADED').length, 1);
   assert.equal(schedule.signalEvents.filter(event => event.entryType === 'CROSSOVER').length, 0);
@@ -669,7 +671,7 @@ test('EMA crossover ignores forming candles and does not create a cross across a
   assert.equal(rows.at(-1).signal, null);
 });
 
-test('a filled opposite-side crossover entry closes positions on the other side even at a loss', () => {
+test('a filled crossover-side entry closes positions on the other side even at a loss', () => {
   const now = 1_800_000_900_000;
   const bot = new MacdEma15mBot({ now: () => now, feed: emptyFeed(), marketData: {} });
   const market = makeMarket(now);
@@ -683,21 +685,21 @@ test('a filled opposite-side crossover entry closes positions on the other side 
 
   const first = bot.executeSignal(record, market, schedule, makeSignal('UP', now), now);
   assert.equal(first.status, 'TRADED');
-  assert.equal(bot.accounts['15m'].positions[0].side, 'DOWN');
+  assert.equal(bot.accounts['15m'].positions[0].side, 'UP');
   assert.equal(bot.accounts['15m'].positions[0].shares, 300);
   assert.equal(bot.accounts['15m'].positions[0].signalCandle.source, 'BINANCE_SPOT_1M');
 
   const reversal = bot.executeSignal(record, market, schedule, makeSignal('DOWN', now + 1), now);
   assert.equal(reversal.status, 'TRADED');
   assert.equal(bot.accounts['15m'].history.length, 1);
-  assert.equal(bot.accounts['15m'].history[0].side, 'DOWN');
-  assert.equal(bot.accounts['15m'].history[0].pnl, -3);
+  assert.equal(bot.accounts['15m'].history[0].side, 'UP');
+  assert.equal(bot.accounts['15m'].history[0].pnl, -15);
   assert.equal(bot.accounts['15m'].history[0].exitReason, 'FULL_DEPTH_EMA_CROSSOVER_AFTER_ENTRY');
-  assert.equal(bot.accounts['15m'].positions[0].side, 'UP');
+  assert.equal(bot.accounts['15m'].positions[0].side, 'DOWN');
   assert.equal(bot.accounts['15m'].positions[0].shares, 300);
 });
 
-test('a crossover does not exit the old position if the full opposite-side buy cannot fill', () => {
+test('a crossover does not exit the old position if the full same-side buy cannot fill', () => {
   const now = 1_800_000_900_000;
   const bot = new MacdEma15mBot({ now: () => now, feed: emptyFeed(), marketData: {} });
   const market = makeMarket(now);
@@ -710,16 +712,15 @@ test('a crossover does not exit the old position if the full opposite-side buy c
   const schedule = bot.scheduleFor(market);
   const first = bot.executeSignal(record, market, schedule, makeSignal('UP', now), now);
   assert.equal(first.status, 'TRADED');
-  assert.equal(bot.accounts['15m'].positions[0].side, 'DOWN');
+  assert.equal(bot.accounts['15m'].positions[0].side, 'UP');
 
-  record.quotes.DOWN = quoteFor('down-token', now, { ask: 0.35, bid: 0.34 });
-  record.quotes.UP = {
-    ...quoteFor('up-token', now, { ask: 0.60, bid: 0.59 }),
-    asks: [{ price: 0.60, size: 299 }],
+  record.quotes.DOWN = {
+    ...quoteFor('down-token', now, { ask: 0.35, bid: 0.34 }),
+    asks: [{ price: 0.35, size: 299 }],
   };
   const reversal = bot.executeSignal(record, market, schedule, makeSignal('DOWN', now + 1), now);
   assert.equal(reversal.waiting, true);
-  assert.deepEqual(bot.accounts['15m'].positions.map(position => position.side), ['DOWN']);
+  assert.deepEqual(bot.accounts['15m'].positions.map(position => position.side), ['UP']);
   assert.equal(bot.accounts['15m'].history.length, 0);
 });
 
@@ -730,8 +731,8 @@ test('every crossover still enters when visible bid depth cannot close the oppos
   const record = bot.records['15m'];
   record.market = market;
   record.quotes = {
-    UP: quoteFor('up-token', now, { ask: 0.35, bid: 0.34 }),
-    DOWN: quoteFor('down-token', now, { ask: 0.35, bid: 0.34 }),
+    UP: quoteFor('up-token', now, { ask: 0.35, bid: 0.34, bidSize: 299 }),
+    DOWN: quoteFor('down-token', now, { ask: 0.35, bid: 0.34, bidSize: 299 }),
   };
   const schedule = bot.scheduleFor(market);
   bot.executeSignal(record, market, schedule, makeSignal('UP', now), now);
@@ -760,8 +761,8 @@ test('repeated crossovers can accumulate same-side opposite entries', () => {
 
   const repeatedUp = bot.executeSignal(record, market, schedule, makeSignal('UP', now + 2), now);
   assert.equal(repeatedUp.status, 'TRADED');
-  assert.equal(bot.accounts['15m'].positions.filter(position => position.side === 'DOWN').length, 2);
-  assert.equal(bot.accounts['15m'].positions.filter(position => position.side === 'UP').length, 1);
+  assert.equal(bot.accounts['15m'].positions.filter(position => position.side === 'UP').length, 2);
+  assert.equal(bot.accounts['15m'].positions.filter(position => position.side === 'DOWN').length, 1);
   assert.equal(bot.accounts['15m'].positions.reduce((sum, position) => sum + position.shares, 0), 900);
 });
 
