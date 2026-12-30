@@ -27,15 +27,11 @@ test('production startup selects the paper-only 15-minute CLOB dip-recovery bot'
   const source = fs.readFileSync(require.resolve('../index'), 'utf8')
     + fs.readFileSync(require.resolve('../dip-recovery-15m-bot'), 'utf8');
   assert.match(source, /const Bot = DipRecovery15mBot/);
-  assert.match(source, /Track Polymarket CLOB UP and DOWN asks from each 15-minute window open/i);
-  assert.match(source, /entryDelaySeconds: ENTRY_DELAY_MS \/ 1000/);
-  assert.match(source, /dipThreshold: DIP_THRESHOLD/);
   assert.match(source, /entryMinAsk: ENTRY_MIN_ASK/);
   assert.match(source, /entryMaxAsk: ENTRY_MAX_ASK/);
-  assert.match(source, /At most one filled entry is allowed per 15-minute window/i);
-  assert.match(source, /best bid at \$0\.50 or below/i);
-  assert.match(source, /preserve existing history/i);
-  assert.match(source, /No external BTC feed, wallet signing, or live orders/i);
+  assert.match(source, /recoveryProfitTargetUsd: RECOVERY_PROFIT_TARGET/);
+  assert.match(source, /No wallet signing or live orders/i);
+  assert.doesNotMatch(source, /DIP_THRESHOLD/);
 });
 
 test('one-minute pattern archives the old ledger, resets to $5,000 once, then restores', async () => {

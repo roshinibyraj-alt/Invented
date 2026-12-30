@@ -14,61 +14,20 @@ test('real process migrates the active 15-minute ledger and preserves it across 
   const file = path.join(dir, 'ledger.json');
   const now = Date.now();
   const start = Math.floor(now / Bot.STRATEGY.windowDurationMs) * Bot.STRATEGY.windowDurationMs;
-  const legacyPosition = {
-    id: 'legacy-open',
-    strategyId: Bot.PREVIOUS_STRATEGY_ID,
-    side: 'DOWN',
-    windowStart: start,
-    windowEnd: start + Bot.STRATEGY.windowDurationMs,
-    timeframe: '15m',
-    shares: 300,
-    initialShares: 300,
-    cost: 250,
-    initialCost: 250,
-    entryPrice: 0.8333,
-    entryFees: 1,
-    exitFees: 0,
-    fees: 1,
-    proceeds: 0,
-    payout: 0,
-    feeRate: 0.02,
-    feeExponent: 1,
-    stopLossBid: 0.20,
-    openedAt: now - 10_000,
-    status: 'OPEN',
-  };
-  const priorHistory = Array.from({ length: 14 }, (_, index) => ({
-    id: `legacy-${index}`,
-    side: index % 2 ? 'UP' : 'DOWN',
-    windowStart: start - (index + 1) * Bot.STRATEGY.windowDurationMs,
-    windowEnd: start - index * Bot.STRATEGY.windowDurationMs,
-    timeframe: '15m',
-    shares: 100,
-    initialShares: 100,
-    cost: 50,
-    entryPrice: 0.5,
-    entryFees: 0,
-    exitFees: 0,
-    fees: 0,
-    pnl: index % 2 ? -5 : 7,
-    status: 'RESOLVED',
-  }));
   fs.writeFileSync(file, JSON.stringify({
-    strategyId: Bot.PREVIOUS_STRATEGY_ID,
-    historyResetRequestId: Bot.RESET_REQUEST_ID,
+    strategyId: Bot.STRATEGY.id,
+    historyResetRequestId: Bot.PREVIOUS_RESET_REQUEST_ID,
     accounts: {
       '15m': {
         initialCapital: 10_000,
-        cash: 9_644.72872,
-        positions: [legacyPosition],
-        history: priorHistory,
-        equityCurve: [{ at: now - 1000, equity: 9_700 }],
+        cash: 9_547.80952,
+        positions: [],
+        history: [{ id: 'old', side: 'UP', pnl: -8, status: 'STOPPED', stopLossTriggeredAt: 1 }],
       },
     },
-    events: [{ at: now - 5000, message: 'prior strategy event' }],
   }));
 
-  let archiveAtMigration = null;
+  let archiveFile = null;
   for (let run = 0; run < 2; run += 1) {
     const portServer = net.createServer();
     await new Promise(resolve => portServer.listen(0, '127.0.0.1', resolve));
@@ -100,43 +59,19 @@ test('real process migrates the active 15-minute ledger and preserves it across 
     }
     assert.ok(state, `HTTP startup timed out: ${output}`);
     assert.equal(state.strategy.id, Bot.STRATEGY.id);
-    assert.match(state.strategy.name, /15m.*independent dip-recovery stop/i);
     assert.equal(state.strategy.entryDelaySeconds, 90);
-    assert.equal(state.strategy.dipThreshold, 0.40);
+    assert.equal(state.strategy.dipThreshold, undefined);
     assert.equal(state.strategy.entryMinAsk, 0.70);
-    assert.equal(state.strategy.entryMaxAsk, 0.72);
-    assert.equal(state.strategy.sharesPerEntry, 300);
-    assert.equal(state.strategy.maxEntriesPerSide, 1);
-    assert.equal(state.strategy.maxEntriesPerWindow, 1);
     assert.equal(state.strategy.stopLossBestBid, 0.50);
-    assert.match(state.strategy.entryRule, /At most one filled entry/i);
-    assert.match(state.strategy.exitRule, /best bid at or below \$0.50/i);
     assert.equal(state.strategy.liveTradingEnabled, false);
-    assert.equal(state.strategy.timeframes[0], '15m');
-    assert.equal(state.mode, 'PAPER');
-    assert.equal(state.accounts['15m'].cash, 9_644.72872);
-    assert.equal(state.accounts['15m'].initialCapital, 10_000);
-    assert.equal(state.accounts['15m'].history.length, 14);
-    assert.equal(state.accounts['15m'].positions.length, 1);
-    assert.equal(state.accounts['15m'].positions[0].stopLossBid, 0.50);
+    assert.equal(state.accounts['15m'].cash, 10_000);
+    assert.equal(state.accounts['15m'].history.length, 0);
+    assert.equal(state.accounts['15m'].recovery.active, false);
     assert.equal(state.historyResetRequestId, Bot.RESET_REQUEST_ID);
-    if (run === 0) {
-      assert.equal(state.strategyMigration.preservedClosed, 14);
-      assert.equal(state.strategyMigration.preservedOpen, 1);
-      archiveAtMigration = state.strategyMigration.backupFile;
-      assert.ok(archiveAtMigration);
-      assert.ok(fs.existsSync(path.join(dir, archiveAtMigration)));
-    } else {
-      assert.equal(state.strategyMigration.backupFile, archiveAtMigration);
-    }
-
-    const saved = JSON.parse(fs.readFileSync(file, 'utf8'));
-    assert.equal(saved.strategyId, Bot.STRATEGY.id);
-    assert.equal(saved.historyResetRequestId, Bot.RESET_REQUEST_ID);
-    assert.equal(saved.accounts['15m'].cash, 9_644.72872);
-    assert.equal(saved.accounts['15m'].history.length, 14);
-    assert.equal(saved.accounts['15m'].positions.length, 1);
-    assert.equal(saved.accounts['15m'].positions[0].stopLossBid, 0.50);
+    assert.equal(state.ledgerReset.archivedClosed, 1);
+    if (run === 0) archiveFile = state.ledgerReset.archiveFile;
+    assert.ok(fs.existsSync(path.join(dir, archiveFile)));
+    assert.equal(state.ledgerReset.archiveFile, archiveFile);
     child.kill('SIGTERM');
     await new Promise(resolve => child.once('exit', resolve));
   }

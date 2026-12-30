@@ -84,7 +84,7 @@ function compactDashboardState(state) {
       'knownPositionValue', 'valuationComplete', 'unrealizedPnl', 'fees',
       'wins', 'losses', 'totalClosed', 'provisionalLossCount', 'provisionalLossPnl',
       'reservedCash', 'availableCash',
-      'activeOrders', 'entryWinRates',
+      'activeOrders', 'entryWinRates', 'recovery',
     ]),
     positions: (sourceAccount.positions || []).map(position => pick(position, [
       'id', 'side', 'signalSide', 'entrySide', 'signalAsk', 'entryAsk', 'triggerPrice', 'rungId', 'dipLevel', 'dipLevelShares', 'orderId',

@@ -47,18 +47,6 @@ async function restoreOrResetLedger(bot, savedLedger, strategyId) {
     if (savedLedger && savedStrategyId === DipRecovery15mBot.STRATEGY.id) {
       throw new Error('The current 15-minute paper ledger has an unexpected reset marker; history was left untouched.');
     }
-    if (savedLedger && savedStrategyId === DipRecovery15mBot.PREVIOUS_STRATEGY_ID) {
-      if (!bot.ledgerStore?.archive) {
-        throw new Error('Cannot preserve the existing 15-minute paper history without first backing up the complete ledger.');
-      }
-      const archivePath = await bot.ledgerStore.archive(savedLedger);
-      bot.migrateLedger(
-        savedLedger,
-        archivePath ? require('node:path').basename(archivePath) : null,
-      );
-      await bot.flushLedger();
-      return 'migrated';
-    }
     if (savedLedger) {
       throw new Error(`Cannot preserve the unexpected paper ledger (${savedStrategyId || 'unknown strategy'}); the ledger was left untouched.`);
     }
@@ -515,7 +503,7 @@ async function main() {
   bot.start();
   const server = startServer(bot, process.env.PORT || 3000);
 
-  console.log('MODE: PAPER ONLY -- Track Polymarket CLOB UP and DOWN asks from each 15-minute window open. Arm a side after it dips below $0.40. After 90 seconds, buy 300 shares when that side ask is from $0.70 through $0.72 inclusive, with full visible depth and fees available; do not record partial buys. Allow one entry per side (two total per window). A fresh best bid at $0.50 or below triggers a marketable paper sell; any unsold shares remain under the stop, otherwise positions settle at official resolution. Preserve existing history when restoring the prior strategy. No external BTC feed, wallet signing, or live orders.');
+  console.log('MODE: PAPER ONLY -- BTC 15m: after 90 seconds buy the first side with an ask from $0.70 through $0.72; stop at a $0.50 best bid; after a stop, recover losses plus $10 with no size limit. No wallet signing or live orders.');
 
   let stopping = false;
   const shutdown = async () => {

@@ -6,39 +6,41 @@ const TIMEFRAME = '15m';
 const STARTING_CAPITAL = 10_000;
 const WINDOW_DURATION_MS = 15 * 60_000;
 const ENTRY_DELAY_MS = 90_000;
-const DIP_THRESHOLD = 0.40;
 const ENTRY_MIN_ASK = 0.70;
 const ENTRY_MAX_ASK = 0.72;
 const TARGET_SHARES = 300;
 const STOP_LOSS_BID = 0.50;
-const PREVIOUS_RESET_REQUEST_ID = 'invented-btc15m-independent-dip-recovery-stop-050-reset-20261230-v1';
-const RESET_REQUEST_ID = 'invented-btc15m-first-entry-only-reset-20261230-v1';
+const PREVIOUS_RESET_REQUEST_ID = 'invented-btc15m-first-entry-only-reset-20261230-v1';
+const RESET_REQUEST_ID = 'invented-btc15m-no-dip-recovery-reset-20261231-v1';
+const RECOVERY_PROFIT_TARGET = 10;
 const MAX_QUOTE_AGE_MS = 3_000;
 const MAX_SCHEDULES = 600;
 const EPS = 1e-7;
 const SIDES = Object.freeze(['UP', 'DOWN']);
 const STRATEGY = Object.freeze({
   id: 'invented-btc15m-independent-dip-recovery-stop-050-paper-v1',
-  name: 'BTC 15m · independent dip-recovery stop',
+  name: 'BTC 15m · $0.70 entry with loss recovery',
   mode: 'PAPER',
   liveTradingEnabled: false,
   timeframes: Object.freeze([TIMEFRAME]),
   windowDurationMs: WINDOW_DURATION_MS,
   startingCapital: STARTING_CAPITAL,
   entryDelaySeconds: ENTRY_DELAY_MS / 1000,
-  dipThreshold: DIP_THRESHOLD,
   entryMinAsk: ENTRY_MIN_ASK,
   entryMaxAsk: ENTRY_MAX_ASK,
   sharesPerEntry: TARGET_SHARES,
-  maxEntriesPerSide: 1,
-  maxEntriesPerWindow: 1,
+  recoveryProfitTargetUsd: RECOVERY_PROFIT_TARGET,
   stopLossBestBid: STOP_LOSS_BID,
-  entryBehavior: 'Watch UP and DOWN independently from each window open. Arm a side only after its best ask falls strictly below $0.40. After 90 seconds, the first side with an ask from $0.70 through $0.72 and a complete executable fill gets the only 300-share entry for that 15-minute window.',
-  entryRule: 'At most one filled entry is allowed per 15-minute window. The first side to complete its entry takes the only slot; the other side cannot enter that window. A dip signal does not carry into another window.',
-  execution: 'Paper-only. Require a fresh matching CLOB book, full visible ask depth for all 300 shares at or below $0.72, and enough cash including market fees. Do not record partial buys.',
+  entryBehavior: 'After the first 90 seconds, buy the first side with an ask from $0.70 through $0.72. The normal size is 300 shares. After a stop, the bot can buy again in the same window.',
+  entryRule: 'One position at a time and one trade per window unless a stop starts recovery. A recovery buy is sized so that a $1 win repays all stopped losses plus $10 after fees, with no size limit. An unfinished recovery carries into later windows.',
+  execution: 'Paper-only. Require a fresh matching CLOB book, full visible ask depth for the whole order at or below $0.72, and enough cash including market fees. Do not record partial buys.',
   exitRule: 'A fresh same-side best bid at or below $0.50 activates a marketable paper sell through visible bids. Sell available depth at recorded prices and fees; leave any remainder open with the stop active. Unstopped shares settle against the official Polymarket result.',
   warning: 'This is a paper simulation, not a profitability guarantee. The $0.50 stop is a trigger, not a guaranteed fill price; thin bid depth can leave shares open.',
 });
+
+function emptyRecovery() {
+  return { active: false, netPnl: 0, stopCount: 0 };
+}
 
 function emptyAccount() {
   return {
@@ -47,6 +49,7 @@ function emptyAccount() {
     positions: [],
     history: [],
     equityCurve: [],
+    recovery: emptyRecovery(),
   };
 }
 
@@ -70,9 +73,6 @@ function normalizePosition(position, defaultStatus = 'OPEN') {
 
 function blankSideState() {
   return {
-    armed: false,
-    dippedAt: null,
-    lowestAsk: null,
     entered: false,
     entryNumberInWindow: null,
     enteredAt: null,
@@ -86,6 +86,26 @@ function blankSideStates() {
   return Object.fromEntries(SIDES.map(side => [side, blankSideState()]));
 }
 
+// Shares whose $1 win nets targetProfit after buying up the visible asks.
+function recoveryShares(quote, market, targetProfit) {
+  const rate = market?.feesEnabled === false ? 0 : Number(market?.feeSchedule?.rate);
+  const exponent = market?.feesEnabled === false ? 1 : Number(market?.feeSchedule?.exponent);
+  let shares = 0;
+  let needed = targetProfit;
+  for (const level of [...(quote.asks || [])].sort((a, b) => Number(a.price) - Number(b.price))) {
+    const price = Number(level.price);
+    const depth = Number(level.size);
+    if (price > ENTRY_MAX_ASK + EPS) break;
+    if (!(price > 0 && price < 1) || !(depth > 0)) continue;
+    const edge = 1 - price - rate * Math.pow(price * (1 - price), exponent);
+    const take = Math.min(depth, needed / edge);
+    shares += take;
+    needed -= take * edge;
+    if (needed <= EPS) return Math.ceil(shares * 100 - 1e-6) / 100;
+  }
+  return null;
+}
+
 function entryWinRates(history) {
   const result = {
     first: { closedTrades: 0, wins: 0, losses: 0, breakeven: 0, winRate: null },
@@ -93,7 +113,7 @@ function entryWinRates(history) {
   };
   for (const trade of history || []) {
     const number = Number(trade.entryNumberInWindow);
-    const key = number === 1 ? 'first' : number === 2 ? 'second' : null;
+    const key = number === 1 ? 'first' : number >= 2 ? 'second' : null;
     if (!key || !Number.isFinite(Number(trade.pnl))) continue;
     const bucket = result[key];
     bucket.closedTrades += 1;
@@ -152,7 +172,6 @@ class DipRecovery15mBot extends CalibratedBot {
     this.windowSchedules = {};
     this.events = [];
     this.ledgerReset = null;
-    this.strategyMigration = null;
     this.historyResetRequestId = null;
   }
 
@@ -174,14 +193,13 @@ class DipRecovery15mBot extends CalibratedBot {
         sideState.entryNumberInWindow = Number(position.entryNumberInWindow)
           || index + 1;
         sideState.enteredAt = Number(position.openedAt) || null;
-        sideState.armed = false;
         sideState.stopLossTriggeredAt = Number(position.stopLossTriggeredAt) || null;
         sideState.stopLossState = position.stopLossState || null;
       });
       const schedule = {
         windowStart: Number(market.start),
         sides,
-        entriesOpened: Math.min(STRATEGY.maxEntriesPerWindow, orderedPositions.length),
+        entriesOpened: orderedPositions.length,
         lastDecision: null,
       };
       this.windowSchedules[key] = schedule;
@@ -215,84 +233,14 @@ class DipRecovery15mBot extends CalibratedBot {
         positions: account.positions.map(normalizePosition),
         history: account.history.map(position => normalizePosition(position, 'RESOLVED')),
         equityCurve: Array.isArray(account.equityCurve) ? account.equityCurve : [],
+        recovery: { ...emptyRecovery(), ...account.recovery },
       },
     };
     this.events = Array.isArray(saved.events) ? JSON.parse(JSON.stringify(saved.events)) : [];
     this.windowSchedules = saved.windowSchedules && typeof saved.windowSchedules === 'object'
       ? JSON.parse(JSON.stringify(saved.windowSchedules)) : {};
     this.ledgerReset = saved.ledgerReset || null;
-    this.strategyMigration = saved.strategyMigration || null;
     this.historyResetRequestId = saved.historyResetRequestId;
-  }
-
-  migrateLedger(saved, backupFile = null) {
-    const fromStrategyId = saved?.strategyId;
-    if (fromStrategyId !== DipRecovery15mBot.PREVIOUS_STRATEGY_ID
-      || ![RESET_REQUEST_ID, PREVIOUS_RESET_REQUEST_ID].includes(saved?.historyResetRequestId)) {
-      throw new Error('Cannot preserve this paper ledger because its strategy version or history marker is unexpected.');
-    }
-
-    this.restoreLedger({
-      ...saved,
-      strategyId: STRATEGY.id,
-      historyResetRequestId: RESET_REQUEST_ID,
-    });
-    const account = this.accounts[TIMEFRAME];
-    let canceledRestingOrders = 0;
-    for (const position of account.positions) {
-      position.stopLossBid = STOP_LOSS_BID;
-      position.stopLossActive = true;
-      if (!position.stopLossTriggeredAt) position.stopLossState = 'ARMED';
-    }
-    for (const schedule of Object.values(this.windowSchedules)) {
-      schedule.sides ||= blankSideStates();
-      const windowStart = Number(schedule.windowStart);
-      const entries = [...account.positions, ...account.history]
-        .filter(position => Number(position.windowStart) === windowStart);
-      const uniqueEntries = [...new Map(entries.map((position, index) => [
-        position.id || `${position.side}-${position.openedAt || index}`,
-        position,
-      ])).values()];
-
-      for (const side of SIDES) {
-        const sideState = { ...blankSideState(), ...schedule.sides[side] };
-        const hadRestingOrder = sideState.limitOrder?.status === 'RESTING';
-        if (hadRestingOrder) {
-          canceledRestingOrders += 1;
-          sideState.limitOrder.status = 'CANCELED';
-          sideState.limitOrder.completedAt = Number(this.now());
-          sideState.limitOrder.reason = 'Canceled because the previous entry strategy was restored.';
-        }
-        sideState.limitOrder = null;
-        const priorEntry = uniqueEntries.find(position => position.side === side);
-        if (priorEntry) {
-          sideState.entered = true;
-          sideState.armed = false;
-          sideState.positionId = priorEntry.id || null;
-          sideState.entryNumberInWindow = Number(priorEntry.entryNumberInWindow) || null;
-          sideState.enteredAt = Number(priorEntry.openedAt) || null;
-        } else {
-          sideState.entered = false;
-          sideState.positionId = null;
-          sideState.entryNumberInWindow = null;
-          sideState.enteredAt = null;
-          if (hadRestingOrder) sideState.armed = true;
-        }
-        schedule.sides[side] = sideState;
-      }
-      schedule.entriesOpened = Math.min(STRATEGY.maxEntriesPerWindow, uniqueEntries.length);
-    }
-    this.strategyMigration = {
-      fromStrategyId,
-      toStrategyId: STRATEGY.id,
-      at: Number(this.now()),
-      preservedClosed: account.history.length,
-      preservedOpen: account.positions.length,
-      updatedOpenStopsTo: STOP_LOSS_BID,
-      canceledRestingOrders,
-      backupFile,
-    };
-    this.dirty = true;
   }
 
   archiveAndResetPaperHistory(savedLedger, archiveFile, requestId = RESET_REQUEST_ID) {
@@ -319,7 +267,6 @@ class DipRecovery15mBot extends CalibratedBot {
       archiveFile: archiveFile || null,
       reason: 'Archived the previous paper ledger and reset the active paper account to $10,000.',
     };
-    this.strategyMigration = null;
     this.historyResetRequestId = requestId;
     this.dirty = true;
     this.log(`Archived ${oldHistory.length} closed trades and ${oldPositions.length} open positions; reset to $${STARTING_CAPITAL.toFixed(2)}.`);
@@ -333,7 +280,6 @@ class DipRecovery15mBot extends CalibratedBot {
       events: this.events,
       windowSchedules: this.windowSchedules,
       ledgerReset: this.ledgerReset,
-      strategyMigration: this.strategyMigration,
       historyResetRequestId: this.historyResetRequestId,
       savedAt: Number(this.now()),
     }));
@@ -358,6 +304,30 @@ class DipRecovery15mBot extends CalibratedBot {
       && Number.isFinite(Number(quote.bestAsk))
       && quote.updatedAt <= now && now - quote.updatedAt <= MAX_QUOTE_AGE_MS
       && quote.exchangeAt <= now && now - quote.exchangeAt <= MAX_QUOTE_AGE_MS);
+  }
+
+  // Folds each closed trade into the recovery total once. A stopped loss starts
+  // recovery; every later result counts until the total reaches the target.
+  applyRecovery() {
+    const account = this.accounts[TIMEFRAME];
+    const closed = account.history
+      .filter(trade => trade.recoveryEligible && !trade.recoveryApplied
+        && trade.pnl != null && Number.isFinite(Number(trade.pnl)))
+      .sort((a, b) => Number(a.closedAt) - Number(b.closedAt));
+    for (const trade of closed) {
+      trade.recoveryApplied = true;
+      this.dirty = true;
+      const recovery = account.recovery;
+      const pnl = Number(trade.pnl);
+      if (!recovery.active && !(trade.stopLossTriggeredAt && pnl < 0)) continue;
+      recovery.active = true;
+      recovery.netPnl = Number((recovery.netPnl + pnl).toFixed(5));
+      if (trade.stopLossTriggeredAt) recovery.stopCount += 1;
+      if (recovery.netPnl >= RECOVERY_PROFIT_TARGET - EPS) {
+        this.log(`Recovery complete at +$${recovery.netPnl.toFixed(2)}; size returns to ${TARGET_SHARES} shares.`);
+        account.recovery = emptyRecovery();
+      }
+    }
   }
 
   processStopLosses(record, market, schedule, now) {
@@ -487,29 +457,10 @@ class DipRecovery15mBot extends CalibratedBot {
     const entryDelayRemainingSeconds = Math.max(0,
       Math.ceil((Number(market.start) + ENTRY_DELAY_MS - now) / 1000));
 
-    for (const side of SIDES) {
-      const quote = record.quotes[side];
-      if (!this.freshEntryQuote(record, market, side, now)) continue;
-      const ask = Number(quote.bestAsk);
-      const sideState = schedule.sides[side];
-      if (!sideState.entered && ask < DIP_THRESHOLD - EPS) {
-        sideState.armed = true;
-        sideState.dippedAt ||= now;
-        sideState.lowestAsk = sideState.lowestAsk == null
-          ? ask : Math.min(Number(sideState.lowestAsk), ask);
-        schedule.lastDecision = {
-          status: 'DIP_ARMED',
-          side,
-          dipThreshold: DIP_THRESHOLD,
-          ask,
-          at: now,
-        };
-        this.dirty = true;
-      }
-    }
+    this.applyRecovery();
 
     if (entryDelayRemainingSeconds > 0) {
-      record.status = `Monitoring both sides for dips; entries unlock in ${entryDelayRemainingSeconds}s`;
+      record.status = `Entries unlock in ${entryDelayRemainingSeconds}s`;
       return;
     }
 
@@ -520,14 +471,22 @@ class DipRecovery15mBot extends CalibratedBot {
       const rightOrder = Number.isFinite(rightAt) ? rightAt : Number.POSITIVE_INFINITY;
       return leftOrder - rightOrder || SIDES.indexOf(left) - SIDES.indexOf(right);
     });
+    const account = this.accounts[TIMEFRAME];
+    const windowOpen = () => account.positions
+      .some(position => Number(position.windowStart) === Number(market.start));
+    // A recovery size depends on every earlier result being known.
+    const unsettled = account.recovery.active && account.positions
+      .some(position => Number(position.windowStart) < Number(market.start));
     for (const side of entrySideOrder) {
-      if (schedule.entriesOpened >= STRATEGY.maxEntriesPerWindow) break;
+      if (unsettled || windowOpen()
+        || (schedule.entriesOpened > 0 && !account.recovery.active)) break;
       const sideState = schedule.sides[side];
-      if (sideState.entered || !sideState.armed
-        || !this.freshEntryQuote(record, market, side, now)) continue;
+      if (!this.freshEntryQuote(record, market, side, now)) continue;
       const quote = record.quotes[side];
       const ask = Number(quote.bestAsk);
       if (ask < ENTRY_MIN_ASK - EPS || ask > ENTRY_MAX_ASK + EPS) continue;
+      // Buying with the bid already at the stop would sell straight back.
+      if (quote.bestBid == null || Number(quote.bestBid) <= STOP_LOSS_BID + EPS) continue;
 
       const marketFeesValid = market.feesEnabled === false
         || (Number.isFinite(Number(market.feeSchedule?.rate))
@@ -536,20 +495,23 @@ class DipRecovery15mBot extends CalibratedBot {
         record.status = 'Waiting for the market fee schedule';
         continue;
       }
-      const plan = buildFixedShareBuyPlan(
+      const recoveryTargetProfit = account.recovery.active
+        ? Number((RECOVERY_PROFIT_TARGET - account.recovery.netPnl).toFixed(5)) : null;
+      const targetShares = recoveryTargetProfit == null
+        ? TARGET_SHARES : recoveryShares(quote, market, recoveryTargetProfit);
+      const plan = targetShares && buildFixedShareBuyPlan(
         quote,
         market,
-        Number(this.accounts[TIMEFRAME].cash),
-        TARGET_SHARES,
+        Number(account.cash),
+        targetShares,
         ENTRY_MAX_ASK,
       );
       if (!plan) {
-        record.status = `Waiting for full ${TARGET_SHARES}-share ${side} depth and cash at or below $${ENTRY_MAX_ASK.toFixed(2)}`;
+        record.status = `Waiting for enough ${side} depth and cash at or below $${ENTRY_MAX_ASK.toFixed(2)} for the ${targetShares ? `${targetShares}-share` : 'recovery'} order`;
         schedule.lastDecision = {
           status: 'WAITING_FOR_FULL_FILL',
           side,
-          dipThreshold: DIP_THRESHOLD,
-          shares: TARGET_SHARES,
+          shares: targetShares,
           ask,
           at: now,
         };
@@ -573,7 +535,7 @@ class DipRecovery15mBot extends CalibratedBot {
         windowStart: Number(market.start),
         windowEnd: Number(market.end),
         status: 'OPEN',
-        requestedShares: TARGET_SHARES,
+        requestedShares: targetShares,
         shares: plan.shares,
         remainingShares: plan.shares,
         initialShares: plan.shares,
@@ -583,8 +545,9 @@ class DipRecovery15mBot extends CalibratedBot {
         totalCost: plan.totalCost,
         entryPrice: plan.entryPrice,
         entryAsk: ask,
-        triggerPrice: DIP_THRESHOLD,
-        dipThreshold: DIP_THRESHOLD,
+        recoveryEligible: true,
+        isRecovery: recoveryTargetProfit != null,
+        recoveryTargetProfit,
         feeRate: plan.feeRate,
         feeExponent: plan.feeExponent,
         entryFees: plan.fees,
@@ -601,12 +564,11 @@ class DipRecovery15mBot extends CalibratedBot {
         stopLossState: 'ARMED',
         stopLossTriggeredAt: null,
         stopLossTriggerBid: null,
-        entryModel: '15-minute independent Polymarket CLOB dip-recovery',
-        entryReason: `The ${side} ask dipped below $${DIP_THRESHOLD.toFixed(2)} and recovered into the $${ENTRY_MIN_ASK.toFixed(2)}–$${ENTRY_MAX_ASK.toFixed(2)} entry band after the 90-second delay; bought ${TARGET_SHARES} shares.`,
+        entryModel: '15-minute Polymarket CLOB entry band',
+        entryReason: `The ${side} ask was in the $${ENTRY_MIN_ASK.toFixed(2)}–$${ENTRY_MAX_ASK.toFixed(2)} band; bought ${plan.shares} shares${recoveryTargetProfit == null ? '' : ` to recover $${recoveryTargetProfit.toFixed(2)}`}.`,
         mark: null,
       };
 
-      const account = this.accounts[TIMEFRAME];
       account.cash = Number((account.cash - plan.totalCost).toFixed(5));
       position.mark = this.mark(position, quote, now);
       account.positions.unshift(position);
@@ -614,13 +576,13 @@ class DipRecovery15mBot extends CalibratedBot {
       sideState.entryNumberInWindow = entryNumberInWindow;
       sideState.enteredAt = now;
       sideState.positionId = id;
-      sideState.armed = false;
+      sideState.stopLossTriggeredAt = null;
+      sideState.stopLossState = null;
       schedule.entriesOpened += 1;
       schedule.lastDecision = {
         status: 'TRADED',
         side,
         entryNumberInWindow,
-        dipThreshold: DIP_THRESHOLD,
         shares: plan.shares,
         triggerAsk: ask,
         averageEntryPrice: plan.entryPrice,
@@ -629,21 +591,23 @@ class DipRecovery15mBot extends CalibratedBot {
         at: now,
       };
       this.dirty = true;
-      this.log(`15m ${side} entry ${entryNumberInWindow}: ${TARGET_SHARES} shares after dip below $${DIP_THRESHOLD.toFixed(2)}; average fill $${plan.entryPrice.toFixed(4)} plus $${plan.fees.toFixed(4)} fees.`);
+      this.log(`15m ${side} entry ${entryNumberInWindow}: ${plan.shares} shares; average fill $${plan.entryPrice.toFixed(4)} plus $${plan.fees.toFixed(4)} fees.`);
     }
 
     const openCount = this.accounts[TIMEFRAME].positions
       .filter(position => Number(position.windowStart) === Number(market.start)).length;
     if (pendingStop) {
       record.status = 'Stop triggered; selling visible bids and keeping any unsold shares under the stop';
-    } else if (schedule.entriesOpened >= STRATEGY.maxEntriesPerWindow) {
-      record.status = 'The first side entry used the only slot for this 15-minute window';
     } else if (openCount) {
       record.status = `${openCount} position(s) open; waiting for a stop trigger`;
+    } else if (unsettled) {
+      record.status = 'Waiting for the earlier recovery trade to settle before sizing the next one';
+    } else if (account.recovery.active) {
+      record.status = 'Recovery armed; waiting for an ask from $0.70 to $0.72';
     } else if (schedule.entriesOpened) {
-      record.status = 'The first entry slot is used for this window';
+      record.status = 'This window has had its trade';
     } else {
-      record.status = 'Waiting for an armed side to recover into $0.70–$0.72';
+      record.status = 'Waiting for an ask from $0.70 to $0.72';
     }
   }
 
@@ -671,6 +635,7 @@ class DipRecovery15mBot extends CalibratedBot {
     const account = {
       ...state.accounts[TIMEFRAME],
       entryWinRates: entryWinRates(this.accounts[TIMEFRAME].history),
+      recovery: { ...this.accounts[TIMEFRAME].recovery },
     };
     const sideStates = schedule?.sides || blankSideStates();
     return {
@@ -679,7 +644,6 @@ class DipRecovery15mBot extends CalibratedBot {
       strategy: STRATEGY,
       account,
       accounts: { [TIMEFRAME]: account },
-      strategyMigration: this.strategyMigration,
       ledgerReset: this.ledgerReset,
       historyResetRequestId: this.historyResetRequestId,
       currentWindow: {
@@ -694,9 +658,7 @@ class DipRecovery15mBot extends CalibratedBot {
         quotes,
         entryDelaySeconds: ENTRY_DELAY_MS / 1000,
         entryDelayRemainingSeconds,
-        entriesAllowed: STRATEGY.maxEntriesPerWindow,
         entriesOpened: schedule?.entriesOpened || 0,
-        entriesRemaining: Math.max(0, STRATEGY.maxEntriesPerWindow - (schedule?.entriesOpened || 0)),
         sides: Object.fromEntries(SIDES.map(side => [side, {
           ...blankSideState(),
           ...sideStates[side],
@@ -731,14 +693,12 @@ class DipRecovery15mBot extends CalibratedBot {
       limit: safeLimit,
       history: account.history.slice(safeOffset, safeOffset + safeLimit),
       openPositions: account.positions,
-      strategyMigration: this.strategyMigration,
     };
   }
 }
 
 DipRecovery15mBot.STRATEGY = STRATEGY;
 DipRecovery15mBot.STARTING_CAPITAL = STARTING_CAPITAL;
-DipRecovery15mBot.PREVIOUS_STRATEGY_ID = 'invented-btc15m-independent-dip-recovery-limit-050-stop-020-paper-v2';
 DipRecovery15mBot.PREVIOUS_RESET_REQUEST_ID = PREVIOUS_RESET_REQUEST_ID;
 DipRecovery15mBot.RESET_REQUEST_ID = RESET_REQUEST_ID;
 DipRecovery15mBot.buildFixedShareBuyPlan = buildFixedShareBuyPlan;

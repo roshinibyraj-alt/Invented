@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
   <meta name="theme-color" content="#0a111b">
-  <title>BTC 15m Dip Recovery · Paper Bot</title>
+  <title>BTC 15m Recovery · Paper Bot</title>
   <style>
     :root{color-scheme:dark;--bg:#0a111b;--card:#111c29;--line:#243447;--muted:#9aabbd;--text:#edf4fb;--green:#5cdda9;--red:#ff7f86;--amber:#f4c36a;--blue:#80b8ff}
     *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:14px/1.45 system-ui,-apple-system,Segoe UI,sans-serif}
@@ -29,7 +29,7 @@
 <body>
 <main>
   <header class="top">
-    <div><h1>BTC 15-minute dip-recovery bot</h1><div class="sub">Polymarket CLOB UP/DOWN · paper-only · one first-side entry per window</div></div>
+    <div><h1>BTC 15-minute recovery bot</h1><div class="sub">Polymarket CLOB UP/DOWN · paper-only · buy $0.70–$0.72 · stop $0.50 · recover losses +$10</div></div>
     <span id="status" class="badge warn">CONNECTING</span>
   </header>
 
@@ -39,7 +39,7 @@
     <div class="metric"><label>Realized P&amp;L</label><strong id="pnl">—</strong></div>
     <div class="metric"><label>Closed · wins · losses</label><strong id="record">—</strong></div>
     <div class="metric"><label>First entry win rate</label><strong class="compact" id="firstRate">—</strong></div>
-    <div class="metric"><label>Second entry win rate</label><strong class="compact" id="secondRate">—</strong></div>
+    <div class="metric"><label>Re-entry win rate</label><strong class="compact" id="secondRate">—</strong></div>
   </section>
 
   <section class="card">
@@ -50,16 +50,13 @@
       <div class="side"><div class="sideTop"><h3>POLYMARKET UP</h3><span id="upAge" class="small">—</span></div><div id="upAsk" class="price">—</div><div id="upMeta" class="detail">Ask · bid —</div></div>
       <div class="side"><div class="sideTop"><h3>POLYMARKET DOWN</h3><span id="downAge" class="small">—</span></div><div id="downAsk" class="price">—</div><div id="downMeta" class="detail">Ask · bid —</div></div>
     </div>
-    <div id="decision" class="notice">Watching for a side to dip below $0.40.</div>
+    <div id="decision" class="notice">Waiting for an ask from $0.70 to $0.72.</div>
   </section>
 
   <section class="card">
-    <div class="head"><h2>First-entry qualification</h2><span id="entrySlots" class="badge">0 / 1 entries</span></div>
-    <div id="delay" class="notice warn">The first 90 seconds track dips; entries are blocked.</div>
-    <div class="sideStates">
-      <div class="side"><div class="sideTop"><h3>UP SETUP</h3><span id="upEntryNumber" class="badge">AVAILABLE</span></div><div id="upState" class="stateText">Waiting for UP ask below $0.40.</div><div id="upDip" class="detail">Lowest observed ask —</div></div>
-      <div class="side"><div class="sideTop"><h3>DOWN SETUP</h3><span id="downEntryNumber" class="badge">AVAILABLE</span></div><div id="downState" class="stateText">Waiting for DOWN ask below $0.40.</div><div id="downDip" class="detail">Lowest observed ask —</div></div>
-    </div>
+    <div class="head"><h2>Entries and recovery</h2><span id="entrySlots" class="badge">0 entries</span></div>
+    <div id="delay" class="notice warn">No entries in the first 90 seconds.</div>
+    <div id="recovery" class="notice">No recovery running · next size 300 shares.</div>
   </section>
 
   <section class="card">
@@ -75,11 +72,10 @@
   <section class="card">
       <details><summary>Strategy details</summary>
       <div style="margin-top:9px">
-        <div class="row"><div class="rowMain"><b>First 90 seconds</b><small>Watch both Polymarket CLOB asks and arm each side only if its ask falls strictly below $0.40. Do not enter during this first 90-second period.</small></div></div>
-        <div class="row"><div class="rowMain"><b>Recovery entry</b><small>After 90 seconds, the first side that dipped and returns to a best ask between $0.70 and $0.72 gets the one 300-share entry slot. The opposite side cannot enter that window.</small></div></div>
-        <div class="row"><div class="rowMain"><b>Realistic paper fill</b><small>Require a fresh CLOB book, all 300 visible shares at or below $0.72, and enough cash for the full cost and fees. Insufficient depth does not create a partial buy.</small></div></div>
+        <div class="row"><div class="rowMain"><b>Entry</b><small>After 90 seconds, buy the first side with a best ask from $0.70 to $0.72. Normal size is 300 shares.</small></div></div>
+        <div class="row"><div class="rowMain"><b>Recovery</b><small>After a stop, the bot can buy either side again in the same window. The size is set so a $1 win repays all stopped losses plus $10 after fees, with no size limit. It carries into later windows until complete.</small></div></div>
+        <div class="row"><div class="rowMain"><b>Realistic paper fill</b><small>Require a fresh CLOB book, the whole order visible at or below $0.72, and enough cash for the full cost and fees. Insufficient depth does not create a partial buy.</small></div></div>
         <div class="row"><div class="rowMain"><b>Stop and settlement</b><small>A fresh best bid at or below $0.50 activates a marketable sell. Record available bid fills at actual prices and fees; any unsold shares remain under the active stop. Other shares settle at the official market resolution.</small></div></div>
-        <div class="row"><div class="rowMain"><b>Historical win-rate split</b><small>The first-entry rate continues to update. The second-entry rate only reflects preserved trades from before the one-entry-per-window rule; no new second entries are allowed.</small></div></div>
       </div>
     </details>
   </section>
@@ -140,53 +136,27 @@
     }
     const d = w.decision;
     $('decision').textContent = d
-      ? `${d.status}${d.side ? ` · ${d.side}` : ''}${Number.isFinite(Number(d.dipThreshold)) ? ` · dipped below ${price(d.dipThreshold)}` : ''}${Number.isFinite(Number(d.shares)) ? ` · ${d.shares} shares` : ''}${Number.isFinite(Number(d.limitPrice)) ? ` · limit ${price(d.limitPrice)}` : ''}${Number.isFinite(Number(d.averageEntryPrice)) ? ` · avg fill ${price(d.averageEntryPrice)}` : ''}`
-      : 'Watching for the first side to dip below $0.40.';
-    const remaining = w.entryDelayRemainingSeconds == null
-      ? Number.NaN : Number(w.entryDelayRemainingSeconds);
-    const entrySlotUsed = Number(w.entriesOpened) >= Number(w.entriesAllowed || 1);
-    $('delay').textContent = Number.isFinite(remaining) && remaining > 0
-      ? `Entry delay active · ${remaining}s remaining. UP and DOWN dip tracking continues.`
-      : entrySlotUsed
-        ? 'First entry complete · no additional entries this window.'
-        : 'Entry window open · waiting for the first armed side to recover into $0.70–$0.72.';
-    $('delay').className = `notice ${Number.isFinite(remaining) && remaining > 0 ? 'warn' : 'good'}`;
-    $('entrySlots').textContent = `${Number(w.entriesOpened)||0} / ${Number(w.entriesAllowed)||1} slot used`;
-    const firstEnteredSide = ['UP','DOWN'].find(side => w.sides?.[side]?.entered);
-    for (const side of ['UP','DOWN']) {
-      const key = side.toLowerCase(), setup = w.sides?.[side] || {};
-      const slotBlocked = Number(w.entriesOpened) >= Number(w.entriesAllowed || 1) && !setup.entered;
-      const label = setup.entered
-        ? `FIRST ENTRY${setup.stopLossTriggeredAt ? ` · STOP ${setup.stopLossState || 'ACTIVE'}` : ' · USED'}`
-        : slotBlocked ? 'BLOCKED · SLOT USED' : setup.armed ? 'DIP ARMED' : 'AVAILABLE';
-      $(`${key}EntryNumber`).textContent = label;
-      $(`${key}EntryNumber`).className = `badge ${setup.entered ? 'good' : slotBlocked ? 'bad' : setup.armed ? 'warn' : ''}`;
-      $(`${key}State`).textContent = setup.entered
-        ? `This side used the window's only entry slot. ${setup.stopLossTriggeredAt ? 'Stop remains active until all shares sell or the window resolves.' : 'Watching the $0.50 best-bid stop.'}`
-        : slotBlocked
-          ? `${firstEnteredSide || 'The first side'} entered first; no opposite-side entry is allowed this window.`
-          : setup.armed
-          ? `Dip confirmed at ${ago(setup.dippedAt)}. Waiting for ask in the $0.70–$0.72 band after 90 seconds.`
-          : `Waiting for this side's best ask to fall below $0.40.`;
-      $(`${key}Dip`).textContent = `Lowest observed ask ${price(setup.lowestAsk)} · dipped ${ago(setup.dippedAt)}`;
-    }
+      ? `${d.status}${d.side ? ` · ${d.side}` : ''}${Number.isFinite(Number(d.shares)) ? ` · ${d.shares} shares` : ''}${Number.isFinite(Number(d.averageEntryPrice)) ? ` · avg fill ${price(d.averageEntryPrice)}` : ''}`
+      : 'Waiting for an ask from $0.70 to $0.72.';
+    const remaining = Number(w.entryDelayRemainingSeconds || 0);
+    $('delay').textContent = remaining > 0 ? `Entry delay active · ${remaining}s remaining.` : 'Entry delay passed.';
+    $('delay').className = `notice ${remaining > 0 ? 'warn' : 'good'}`;
+    const count = Number(w.entriesOpened) || 0;
+    $('entrySlots').textContent = `${count} ${count === 1 ? 'entry' : 'entries'} this window`;
+    const rec = a.recovery || {};
+    $('recovery').textContent = rec.active
+      ? `Recovery running · ${rec.stopCount} stop${rec.stopCount === 1 ? '' : 's'} · net ${rec.netPnl < 0 ? '−' : '+'}${money(Math.abs(rec.netPnl))} · next win must make ${money(10 - rec.netPnl)}.`
+      : 'No recovery running · next size 300 shares.';
+    $('recovery').className = `notice ${rec.active ? 'warn' : 'good'}`;
     const positions = a.positions || [];
     $('positionCount').textContent = `${positions.length} open`;
     $('positions').innerHTML = positions.length ? positions.map(p => tradeRow(p,true)).join('') : '<div class="empty">No open positions</div>';
     const history = a.history || [];
     $('tradeCount').textContent = `${a.totalClosed||history.length} total`;
     $('history').innerHTML = history.length ? history.slice(0,10).map(p => tradeRow(p,false)).join('') : '<div class="empty">No closed trades yet</div>';
-    const migration = s.strategyMigration;
     const reset = s.ledgerReset;
-    if (migration?.fromStrategyId) {
-      $('migration').hidden = false;
-      $('migration').textContent = `Previous strategy restored with history preserved: ${Number(migration.preservedClosed)||0} closed trades and ${Number(migration.preservedOpen)||0} open positions retained. Existing open positions now use the $${Number(migration.updatedOpenStopsTo||0.50).toFixed(2)} stop.`;
-    } else if (reset?.requestId) {
-      $('migration').hidden = false;
-      $('migration').textContent = `Active paper history reset to $${Number(reset.initialCapital || 10000).toLocaleString()}. Archived ${Number(reset.archivedClosed)||0} closed trades and ${Number(reset.archivedOpen)||0} open positions.`;
-    } else {
-      $('migration').hidden = true;
-    }
+    $('migration').hidden = !reset?.requestId;
+    if (reset?.requestId) $('migration').textContent = `Paper history reset to $${Number(reset.initialCapital || 10000).toLocaleString()}. Archived ${Number(reset.archivedClosed)||0} closed trades and ${Number(reset.archivedOpen)||0} open positions.`;
   }
   let busy = false;
   async function refresh() {
