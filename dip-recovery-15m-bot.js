@@ -11,7 +11,8 @@ const ENTRY_MIN_ASK = 0.70;
 const ENTRY_MAX_ASK = 0.72;
 const TARGET_SHARES = 300;
 const STOP_LOSS_BID = 0.50;
-const RESET_REQUEST_ID = 'invented-btc15m-independent-dip-recovery-stop-050-reset-20261230-v1';
+const PREVIOUS_RESET_REQUEST_ID = 'invented-btc15m-independent-dip-recovery-stop-050-reset-20261230-v1';
+const RESET_REQUEST_ID = 'invented-btc15m-first-entry-only-reset-20261230-v1';
 const MAX_QUOTE_AGE_MS = 3_000;
 const MAX_SCHEDULES = 600;
 const EPS = 1e-7;
@@ -227,11 +228,15 @@ class DipRecovery15mBot extends CalibratedBot {
   migrateLedger(saved, backupFile = null) {
     const fromStrategyId = saved?.strategyId;
     if (fromStrategyId !== DipRecovery15mBot.PREVIOUS_STRATEGY_ID
-      || saved?.historyResetRequestId !== RESET_REQUEST_ID) {
+      || ![RESET_REQUEST_ID, PREVIOUS_RESET_REQUEST_ID].includes(saved?.historyResetRequestId)) {
       throw new Error('Cannot preserve this paper ledger because its strategy version or history marker is unexpected.');
     }
 
-    this.restoreLedger({ ...saved, strategyId: STRATEGY.id });
+    this.restoreLedger({
+      ...saved,
+      strategyId: STRATEGY.id,
+      historyResetRequestId: RESET_REQUEST_ID,
+    });
     const account = this.accounts[TIMEFRAME];
     let canceledRestingOrders = 0;
     for (const position of account.positions) {
@@ -734,6 +739,7 @@ class DipRecovery15mBot extends CalibratedBot {
 DipRecovery15mBot.STRATEGY = STRATEGY;
 DipRecovery15mBot.STARTING_CAPITAL = STARTING_CAPITAL;
 DipRecovery15mBot.PREVIOUS_STRATEGY_ID = 'invented-btc15m-independent-dip-recovery-limit-050-stop-020-paper-v2';
+DipRecovery15mBot.PREVIOUS_RESET_REQUEST_ID = PREVIOUS_RESET_REQUEST_ID;
 DipRecovery15mBot.RESET_REQUEST_ID = RESET_REQUEST_ID;
 DipRecovery15mBot.buildFixedShareBuyPlan = buildFixedShareBuyPlan;
 

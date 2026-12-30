@@ -30,6 +30,20 @@ async function restoreOrResetLedger(bot, savedLedger, strategyId) {
       await bot.flushLedger();
       return 'restored';
     }
+    if (savedLedger && savedStrategyId === strategyId
+      && savedLedger.historyResetRequestId === DipRecovery15mBot.PREVIOUS_RESET_REQUEST_ID) {
+      if (!bot.ledgerStore?.archive) {
+        throw new Error('Cannot reset the current 15-minute paper history without archiving the complete ledger.');
+      }
+      const archivePath = await bot.ledgerStore.archive(savedLedger);
+      bot.archiveAndResetPaperHistory(
+        savedLedger,
+        archivePath ? require('node:path').basename(archivePath) : null,
+        DipRecovery15mBot.RESET_REQUEST_ID,
+      );
+      await bot.flushLedger();
+      return 'reset';
+    }
     if (savedLedger && savedStrategyId === DipRecovery15mBot.STRATEGY.id) {
       throw new Error('The current 15-minute paper ledger has an unexpected reset marker; history was left untouched.');
     }

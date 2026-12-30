@@ -230,6 +230,63 @@ test('dashboard separates win rates by first and second entries across stop and 
   });
 });
 
+test('the approved reset archives existing history, starts at $10,000, and runs only once', async () => {
+  let archiveCount = 0;
+  let archived = null;
+  let written = null;
+  const store = {
+    async archive(ledger) {
+      archiveCount += 1;
+      archived = structuredClone(ledger);
+      return '/data/paper-ledger.archive-before-first-entry-reset.json';
+    },
+    async save(ledger) { written = structuredClone(ledger); },
+  };
+  const priorLedger = {
+    strategyId: DipRecovery15mBot.STRATEGY.id,
+    historyResetRequestId: DipRecovery15mBot.PREVIOUS_RESET_REQUEST_ID,
+    accounts: {
+      '15m': {
+        initialCapital: 10_000,
+        cash: 10_042.3873,
+        positions: [],
+        history: Array.from({ length: 31 }, (_, index) => ({
+          id: `prior-${index}`,
+          pnl: index ? 1 : 12.38731,
+        })),
+        equityCurve: [{ at: 1, equity: 10_042.3873 }],
+      },
+    },
+    events: [{ type: 'prior-event' }],
+    windowSchedules: { 'prior-window': { windowStart: 1, entriesOpened: 1 } },
+  };
+  const now = 1_800_000_450_000;
+  const bot = new DipRecovery15mBot({ now: () => now, marketData: {}, ledgerStore: store });
+  const outcome = await restoreOrResetLedger(bot, priorLedger, DipRecovery15mBot.STRATEGY.id);
+
+  assert.equal(outcome, 'reset');
+  assert.equal(archiveCount, 1);
+  assert.deepEqual(archived, priorLedger);
+  assert.equal(written.strategyId, DipRecovery15mBot.STRATEGY.id);
+  assert.equal(written.historyResetRequestId, DipRecovery15mBot.RESET_REQUEST_ID);
+  assert.equal(written.accounts['15m'].initialCapital, 10_000);
+  assert.equal(written.accounts['15m'].cash, 10_000);
+  assert.deepEqual(written.accounts['15m'].positions, []);
+  assert.deepEqual(written.accounts['15m'].history, []);
+  assert.deepEqual(written.accounts['15m'].equityCurve, []);
+  assert.equal(written.ledgerReset.archivedClosed, 31);
+  assert.equal(written.ledgerReset.archivedOpen, 0);
+  assert.match(written.ledgerReset.archiveFile, /paper-ledger\.archive-before-first-entry-reset\.json/);
+
+  const restarted = new DipRecovery15mBot({ now: () => now + 1, marketData: {}, ledgerStore: store });
+  const secondOutcome = await restoreOrResetLedger(restarted, written, DipRecovery15mBot.STRATEGY.id);
+  assert.equal(secondOutcome, 'restored');
+  assert.equal(archiveCount, 1);
+  assert.equal(restarted.accounts['15m'].cash, 10_000);
+  assert.equal(restarted.accounts['15m'].history.length, 0);
+  assert.equal(restarted.accounts['15m'].positions.length, 0);
+});
+
 test('restoring the prior strategy archives v2, preserves the ledger, and cancels resting orders', async () => {
   let archiveCount = 0;
   let archivedLedger = null;
@@ -247,8 +304,8 @@ test('restoring the prior strategy archives v2, preserves the ledger, and cancel
     * DipRecovery15mBot.STRATEGY.windowDurationMs;
   const oldLedger = {
     strategyId: DipRecovery15mBot.PREVIOUS_STRATEGY_ID,
-    historyResetRequestId: DipRecovery15mBot.RESET_REQUEST_ID,
-    ledgerReset: { requestId: DipRecovery15mBot.RESET_REQUEST_ID, initialCapital: 10_000 },
+    historyResetRequestId: DipRecovery15mBot.PREVIOUS_RESET_REQUEST_ID,
+    ledgerReset: { requestId: DipRecovery15mBot.PREVIOUS_RESET_REQUEST_ID, initialCapital: 10_000 },
     accounts: {
       '15m': {
         initialCapital: 10_000,
