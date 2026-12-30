@@ -46,7 +46,7 @@ function makeHarness() {
   };
 }
 
-test('tracks a dip during the first 90 seconds and enters only after the delay', () => {
+test('tracks a dip during the first 30 seconds, then rests a limit until it fills', () => {
   const { bot, market, setQuote, setNow } = makeHarness();
   setNow(market.start + 20_000);
   setQuote('UP', 0.39);
@@ -58,20 +58,31 @@ test('tracks a dip during the first 90 seconds and enters only after the delay',
   assert.equal(schedule.sides.UP.lowestAsk, 0.39);
   assert.equal(bot.accounts['15m'].positions.length, 0);
 
-  setNow(market.start + 89_999);
+  setNow(market.start + 29_999);
   setQuote('UP', 0.71);
-  bot.consider('15m', market.start + 89_999);
+  bot.consider('15m', market.start + 29_999);
   assert.equal(bot.accounts['15m'].positions.length, 0);
 
-  setNow(market.start + 90_000);
+  setNow(market.start + 30_000);
   setQuote('UP', 0.71);
-  bot.consider('15m', market.start + 90_000);
+  bot.consider('15m', market.start + 30_000);
+  const order = bot.windowSchedules[String(market.start)].sides.UP.limitOrder;
+  assert.equal(order.status, 'RESTING');
+  assert.equal(order.limitPrice, 0.50);
+  assert.equal(bot.accounts['15m'].positions.length, 0);
+
+  setNow(market.start + 31_000);
+  setQuote('UP', 0.50);
+  bot.consider('15m', market.start + 31_000);
   assert.equal(bot.accounts['15m'].positions.length, 1);
   assert.equal(bot.accounts['15m'].positions[0].shares, 300);
   assert.equal(bot.accounts['15m'].positions[0].entryNumberInWindow, 1);
+  assert.equal(bot.accounts['15m'].positions[0].entryPrice, 0.50);
+  assert.equal(bot.accounts['15m'].positions[0].stopLossBid, 0.20);
+  assert.equal(order.status, 'FILLED');
 });
 
-test('entry requires a prior dip, inclusive recovery band, and all 300 visible shares', () => {
+test('entry requires a prior dip and fills at $0.50 only with all 300 visible shares', () => {
   const { bot, market, setQuote, setNow } = makeHarness();
   setNow(market.start + 100_000);
   setQuote('UP', 0.71);
@@ -82,20 +93,26 @@ test('entry requires a prior dip, inclusive recovery band, and all 300 visible s
   bot.consider('15m', market.start + 100_000);
   setQuote('UP', 0.73);
   bot.consider('15m', market.start + 100_000);
+  let order = bot.windowSchedules[String(market.start)].sides.UP.limitOrder;
+  assert.equal(order.status, 'RESTING');
+  assert.equal(order.triggerAsk, 0.73);
   assert.equal(bot.accounts['15m'].positions.length, 0);
 
-  setQuote('UP', 0.70, 299);
+  setQuote('UP', 0.50, 299);
   bot.consider('15m', market.start + 100_000);
   assert.equal(bot.accounts['15m'].positions.length, 0);
 
-  setQuote('UP', 0.72, 300);
+  setQuote('UP', 0.50, 300);
   bot.consider('15m', market.start + 100_000);
   assert.equal(bot.accounts['15m'].positions.length, 1);
   assert.equal(bot.accounts['15m'].positions[0].requestedShares, 300);
-  assert.equal(bot.accounts['15m'].positions[0].entryAsk, 0.72);
+  assert.equal(bot.accounts['15m'].positions[0].entryAsk, 0.50);
+  assert.equal(bot.accounts['15m'].positions[0].entryPrice, 0.50);
+  order = bot.windowSchedules[String(market.start)].sides.UP.limitOrder;
+  assert.equal(order.fillPrice, 0.50);
 });
 
-test('UP and DOWN enter independently once each; entry numbers are ordered by fills', () => {
+test('UP and DOWN place and fill independent limits once each', () => {
   const { bot, market, setQuote, setNow } = makeHarness();
   setNow(market.start + 100_000);
   setQuote('UP', 0.39);
@@ -104,7 +121,12 @@ test('UP and DOWN enter independently once each; entry numbers are ordered by fi
   setQuote('UP', 0.71);
   setQuote('DOWN', 0.70);
   bot.consider('15m', market.start + 100_000);
+  assert.equal(bot.accounts['15m'].positions.length, 0);
+  assert.equal(bot.windowSchedules[String(market.start)].entriesOpened, 2);
 
+  setQuote('UP', 0.50);
+  setQuote('DOWN', 0.50);
+  bot.consider('15m', market.start + 100_000);
   const positions = bot.accounts['15m'].positions;
   assert.equal(positions.length, 2);
   assert.deepEqual(positions.map(position => position.side), ['DOWN', 'UP']);
@@ -114,44 +136,63 @@ test('UP and DOWN enter independently once each; entry numbers are ordered by fi
   setQuote('UP', 0.39);
   setQuote('DOWN', 0.39);
   bot.consider('15m', market.start + 100_000);
-  assert.equal(bot.accounts['15m'].positions.length, 0);
-  assert.equal(bot.accounts['15m'].history.length, 2);
+  assert.equal(bot.accounts['15m'].positions.length, 2);
+  assert.equal(bot.accounts['15m'].history.length, 0);
   assert.equal(bot.windowSchedules[String(market.start)].entriesOpened, 2);
 });
 
-test('best bid at 0.50 triggers a partial stop and retries remaining shares on a fresh book', () => {
+test('best bid at $0.20 triggers a partial stop and retries remaining shares on a fresh book', () => {
   const { bot, market, setQuote, setNow } = makeHarness();
   setNow(market.start + 100_000);
   setQuote('UP', 0.39);
   bot.consider('15m', market.start + 100_000);
   setQuote('UP', 0.71);
   bot.consider('15m', market.start + 100_000);
+  setQuote('UP', 0.50);
+  bot.consider('15m', market.start + 100_000);
 
   const position = bot.accounts['15m'].positions[0];
   setNow(market.start + 120_000);
-  setQuote('UP', 0.51, 100, 0.50);
+  setQuote('UP', 0.21, 100, 0.20);
   bot.consider('15m', market.start + 120_000);
   assert.equal(position.stopLossTriggeredAt, market.start + 120_000);
   assert.equal(position.shares, 200);
   assert.equal(position.stopLossState, 'WAITING_FOR_REMAINING_DEPTH');
 
   setNow(market.start + 121_000);
-  setQuote('UP', 0.50, 200, 0.49);
+  setQuote('UP', 0.20, 200, 0.19);
   bot.consider('15m', market.start + 121_000);
   assert.equal(bot.accounts['15m'].positions.length, 0);
   assert.equal(bot.accounts['15m'].history.length, 1);
   assert.equal(bot.accounts['15m'].history[0].status, 'STOPPED');
   assert.equal(bot.accounts['15m'].history[0].entryNumberInWindow, 1);
-  assert.equal(bot.accounts['15m'].history[0].pnl, -65);
+  assert.equal(bot.accounts['15m'].history[0].pnl, -92);
 
   delete bot.windowSchedules[String(market.start)];
   setNow(market.start + 122_000);
   setQuote('UP', 0.39);
   bot.consider('15m', market.start + 122_000);
-  setQuote('UP', 0.71);
+  setQuote('UP', 0.90);
   bot.consider('15m', market.start + 122_000);
   assert.equal(bot.accounts['15m'].positions.length, 0);
   assert.equal(bot.accounts['15m'].history.length, 1);
+});
+
+test('a resting order expires at window end without creating a position', () => {
+  const { bot, market, setQuote, setNow } = makeHarness();
+  setNow(market.start + 10_000);
+  setQuote('DOWN', 0.39);
+  bot.consider('15m', market.start + 10_000);
+  setNow(market.start + 30_000);
+  setQuote('DOWN', 0.70);
+  bot.consider('15m', market.start + 30_000);
+
+  const order = bot.windowSchedules[String(market.start)].sides.DOWN.limitOrder;
+  assert.equal(order.status, 'RESTING');
+  setNow(market.end);
+  bot.consider('15m', market.end);
+  assert.equal(order.status, 'EXPIRED');
+  assert.equal(bot.accounts['15m'].positions.length, 0);
 });
 
 test('dashboard separates win rates by first and second entries across stop and settlement closes', () => {
@@ -171,7 +212,7 @@ test('dashboard separates win rates by first and second entries across stop and 
   });
 });
 
-test('startup archives and resets old paper history once, then restores the new $10,000 ledger', async () => {
+test('strategy migration archives a backup but preserves cash, history, and the open position', async () => {
   let archiveCount = 0;
   let archivedLedger = null;
   let written = null;
@@ -185,39 +226,47 @@ test('startup archives and resets old paper history once, then restores the new 
   };
   const oldLedger = {
     strategyId: DipRecovery15mBot.PREVIOUS_STRATEGY_ID,
+    historyResetRequestId: DipRecovery15mBot.RESET_REQUEST_ID,
+    ledgerReset: { requestId: DipRecovery15mBot.RESET_REQUEST_ID, initialCapital: 10_000 },
     accounts: {
       '15m': {
         initialCapital: 10_000,
         cash: 9_644.72872,
-        positions: [{ id: 'legacy-open', shares: 300, side: 'DOWN' }],
+        positions: [{ id: 'legacy-open', shares: 300, side: 'DOWN', stopLossBid: 0.50 }],
         history: Array.from({ length: 14 }, (_, index) => ({
           id: `old-${index}`,
           pnl: index % 2 ? -5 : 7,
         })),
       },
     },
+    events: [],
+    windowSchedules: {},
   };
   const bot = new DipRecovery15mBot({ now: () => 1_800_000_450_000, marketData: {}, ledgerStore: store });
   const outcome = await restoreOrResetLedger(bot, oldLedger, DipRecovery15mBot.STRATEGY.id);
 
-  assert.equal(outcome, 'reset');
+  assert.equal(outcome, 'migrated');
   assert.equal(archiveCount, 1);
   assert.deepEqual(archivedLedger, oldLedger);
   assert.equal(written.strategyId, DipRecovery15mBot.STRATEGY.id);
   assert.equal(written.historyResetRequestId, DipRecovery15mBot.RESET_REQUEST_ID);
   assert.equal(written.accounts['15m'].initialCapital, 10_000);
-  assert.equal(written.accounts['15m'].cash, 10_000);
-  assert.equal(written.accounts['15m'].history.length, 0);
-  assert.equal(written.accounts['15m'].positions.length, 0);
-  assert.equal(written.ledgerReset.archivedClosed, 14);
-  assert.equal(written.ledgerReset.archivedOpen, 1);
-  assert.match(written.ledgerReset.archiveFile, /paper-ledger\.archive-old\.json/);
+  assert.equal(written.accounts['15m'].cash, 9_644.72872);
+  assert.equal(written.accounts['15m'].history.length, 14);
+  assert.equal(written.accounts['15m'].positions.length, 1);
+  assert.equal(written.accounts['15m'].positions[0].stopLossBid, 0.20);
+  assert.equal(written.ledgerReset.initialCapital, 10_000);
+  assert.equal(written.strategyMigration.preservedClosed, 14);
+  assert.equal(written.strategyMigration.preservedOpen, 1);
+  assert.equal(written.strategyMigration.updatedOpenStopsTo, 0.20);
+  assert.match(written.strategyMigration.backupFile, /paper-ledger\.archive-old\.json/);
 
   const restarted = new DipRecovery15mBot({ now: () => 1_800_000_450_001, marketData: {}, ledgerStore: store });
   const secondOutcome = await restoreOrResetLedger(restarted, written, DipRecovery15mBot.STRATEGY.id);
   assert.equal(secondOutcome, 'restored');
   assert.equal(archiveCount, 1);
-  assert.equal(restarted.accounts['15m'].cash, 10_000);
-  assert.equal(restarted.accounts['15m'].history.length, 0);
-  assert.equal(restarted.accounts['15m'].positions.length, 0);
+  assert.equal(restarted.accounts['15m'].cash, 9_644.72872);
+  assert.equal(restarted.accounts['15m'].history.length, 14);
+  assert.equal(restarted.accounts['15m'].positions.length, 1);
+  assert.equal(restarted.accounts['15m'].positions[0].stopLossBid, 0.20);
 });

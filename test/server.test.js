@@ -98,13 +98,19 @@ test('dashboard state route serves the same live strategy snapshot', async t => 
 
 test('compact dashboard keeps CLOB health, independent dip states, and entry win rates', async t => {
   const sides = {
-    UP: { armed: true, dippedAt: 100, lowestAsk: 0.39, entered: false },
+    UP: {
+      armed: false, dippedAt: 100, lowestAsk: 0.39, entered: false,
+      limitOrder: { id: 'up-limit', status: 'RESTING', limitPrice: 0.50 },
+    },
     DOWN: { armed: false, entered: true, entryNumberInWindow: 1, stopLossState: 'ARMED' },
   };
   const server = startServer({ snapshot: () => ({
     mode: 'PAPER',
     status: 'RUNNING',
-    strategy: { id: 'dip-recovery-15m', timeframes: ['15m'], entryDelaySeconds: 90 },
+    strategy: {
+      id: 'dip-recovery-15m', timeframes: ['15m'], entryDelaySeconds: 30,
+      recoveryTriggerAsk: 0.70, limitBuyPrice: 0.50, stopLossBestBid: 0.20,
+    },
     feed: { source: 'POLYMARKET_CLOB_WEBSOCKET', status: 'CONNECTED', lastBookAt: 123, error: null },
     accounts: {
       '15m': {
@@ -131,6 +137,9 @@ test('compact dashboard keeps CLOB health, independent dip states, and entry win
   assert.equal(result.currentWindow.entryDelayRemainingSeconds, 30);
   assert.equal(result.currentWindow.entriesAllowed, 2);
   assert.deepEqual(result.currentWindow.sides, sides);
+  assert.equal(result.strategy.recoveryTriggerAsk, 0.70);
+  assert.equal(result.strategy.limitBuyPrice, 0.50);
+  assert.equal(result.strategy.stopLossBestBid, 0.20);
   assert.deepEqual(result.accounts['15m'].entryWinRates.second, {
     closedTrades: 1, wins: 1, losses: 0, breakeven: 0, winRate: 100,
   });
@@ -565,11 +574,13 @@ test('root and paired routes serve the mobile independent 15-minute dip-recovery
   assert.equal(html, paired);
   assert.match(html, /BTC 15-minute dip-recovery bot/i);
   assert.match(html, /Polymarket CLOB UP\/DOWN/i);
-  assert.match(html, /first 90 seconds/i);
+  assert.match(html, /first 30 seconds/i);
   assert.match(html, /falls strictly below \$0\.40/i);
-  assert.match(html, /ask is between \$0\.70 and \$0\.72/i);
-  assert.match(html, /one UP and one DOWN entry/i);
-  assert.match(html, /best bid at or below \$0\.50/i);
+  assert.match(html, /ask reaches \$0\.70 or higher/i);
+  assert.match(html, /resting \$0\.50 limit/i);
+  assert.match(html, /exactly \$0\.50/i);
+  assert.match(html, /one UP and one DOWN order/i);
+  assert.match(html, /best bid at or below \$0\.20/i);
   assert.match(html, /id="upAsk"/);
   assert.match(html, /id="downAsk"/);
   assert.match(html, /id="upState"/);

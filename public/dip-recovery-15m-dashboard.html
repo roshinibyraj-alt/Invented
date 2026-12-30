@@ -55,7 +55,7 @@
 
   <section class="card">
     <div class="head"><h2>Independent entry states</h2><span id="entrySlots" class="badge">0 / 2 entries</span></div>
-    <div id="delay" class="notice warn">The first 90 seconds track dips; entries are blocked.</div>
+    <div id="delay" class="notice warn">The first 30 seconds track dips; entry orders are blocked.</div>
     <div class="sideStates">
       <div class="side"><div class="sideTop"><h3>UP SETUP</h3><span id="upEntryNumber" class="badge">AVAILABLE</span></div><div id="upState" class="stateText">Waiting for UP ask below $0.40.</div><div id="upDip" class="detail">Lowest observed ask —</div></div>
       <div class="side"><div class="sideTop"><h3>DOWN SETUP</h3><span id="downEntryNumber" class="badge">AVAILABLE</span></div><div id="downState" class="stateText">Waiting for DOWN ask below $0.40.</div><div id="downDip" class="detail">Lowest observed ask —</div></div>
@@ -75,10 +75,10 @@
   <section class="card">
       <details><summary>Strategy details</summary>
       <div style="margin-top:9px">
-        <div class="row"><div class="rowMain"><b>First 90 seconds</b><small>Watch both Polymarket CLOB asks and arm each side only if its ask falls strictly below $0.40. Do not enter during this first 90-second period.</small></div></div>
-        <div class="row"><div class="rowMain"><b>Recovery entry</b><small>After 90 seconds, buy exactly 300 shares on the same side that dipped when its best ask is between $0.70 and $0.72, inclusive. One UP and one DOWN entry are allowed per 15-minute window.</small></div></div>
-        <div class="row"><div class="rowMain"><b>Realistic paper fill</b><small>Require a fresh CLOB book, all 300 visible shares at or below $0.72, and enough cash for the full cost and fees. Insufficient depth does not create a partial buy.</small></div></div>
-        <div class="row"><div class="rowMain"><b>Stop and settlement</b><small>A fresh best bid at or below $0.50 activates a marketable sell. Record available bid fills at actual prices and fees; any unsold shares remain under the active stop. Other shares settle at the official market resolution.</small></div></div>
+        <div class="row"><div class="rowMain"><b>First 30 seconds</b><small>Watch both Polymarket CLOB asks and arm each side only if its ask falls strictly below $0.40. Do not post entry orders during this first 30-second period.</small></div></div>
+        <div class="row"><div class="rowMain"><b>Recovery trigger</b><small>After 30 seconds, when an armed side's ask reaches $0.70 or higher, post a resting $0.50 limit buy for 300 shares. There is no upper trigger-price cap. One UP and one DOWN order are allowed per 15-minute window.</small></div></div>
+        <div class="row"><div class="rowMain"><b>Resting-limit fill</b><small>Fill only after a fresh ask reaches $0.50 or lower and the visible book supports all 300 shares at or below the limit. Record the complete fill at exactly $0.50 plus applicable fees; do not record partial buys. Unfilled orders expire at window end.</small></div></div>
+        <div class="row"><div class="rowMain"><b>Stop and settlement</b><small>For new positions, a fresh best bid at or below $0.20 activates a marketable sell. Record available bid fills at actual prices and fees; any unsold shares remain under the active stop. Other shares settle at the official market resolution.</small></div></div>
         <div class="row"><div class="rowMain"><b>Win-rate split</b><small>First-entry and second-entry rates count resolved or stopped trades separately. No result is shown until that entry slot has a closed trade.</small></div></div>
       </div>
     </details>
@@ -100,7 +100,7 @@
     const status = p.status === 'AWAITING_RESOLUTION' ? 'Awaiting official resolution' : p.status || (open ? 'Open' : 'Closed');
     const entry = Number.isFinite(Number(p.entryNumberInWindow)) ? ` · entry #${p.entryNumberInWindow}` : '';
     const stop = open
-      ? ` · stop $${Number(p.stopLossBid ?? 0.50).toFixed(2)}${p.stopLossTriggeredAt ? ` (${p.stopLossState || 'triggered'})` : ''}`
+      ? ` · stop $${Number(p.stopLossBid ?? 0.20).toFixed(2)}${p.stopLossTriggeredAt ? ` (${p.stopLossState || 'triggered'})` : ''}`
       : ` · ${p.exitReason || 'settlement'}`;
     const detail = open
       ? `${Number(p.shares).toFixed(0)} remaining · entry ${price(p.entryPrice)}${entry}${stop} · ${status}`
@@ -140,26 +140,34 @@
     }
     const d = w.decision;
     $('decision').textContent = d
-      ? `${d.status}${d.side ? ` · ${d.side}` : ''}${Number.isFinite(Number(d.dipThreshold)) ? ` · dipped below ${price(d.dipThreshold)}` : ''}${Number.isFinite(Number(d.shares)) ? ` · ${d.shares} shares` : ''}${Number.isFinite(Number(d.averageEntryPrice)) ? ` · avg fill ${price(d.averageEntryPrice)}` : ''}`
-      : 'Watching for a side to dip below $0.40.';
+      ? `${d.status}${d.side ? ` · ${d.side}` : ''}${Number.isFinite(Number(d.dipThreshold)) ? ` · dipped below ${price(d.dipThreshold)}` : ''}${Number.isFinite(Number(d.shares)) ? ` · ${d.shares} shares` : ''}${Number.isFinite(Number(d.limitPrice)) ? ` · limit ${price(d.limitPrice)}` : ''}${Number.isFinite(Number(d.averageEntryPrice)) ? ` · avg fill ${price(d.averageEntryPrice)}` : ''}`
+      : 'Watching for either side to dip below $0.40.';
     const remaining = w.entryDelayRemainingSeconds == null
       ? Number.NaN : Number(w.entryDelayRemainingSeconds);
     $('delay').textContent = Number.isFinite(remaining) && remaining > 0
       ? `Entry delay active · ${remaining}s remaining. UP and DOWN dip tracking continues.`
-      : 'Entry window open · waiting for an armed side to recover into $0.70–$0.72.';
+      : 'Entry window open · an armed side triggers a resting $0.50 limit at an ask of $0.70 or higher.';
     $('delay').className = `notice ${Number.isFinite(remaining) && remaining > 0 ? 'warn' : 'good'}`;
-    $('entrySlots').textContent = `${Number(w.entriesOpened)||0} / ${Number(w.entriesAllowed)||2} entries`;
+    $('entrySlots').textContent = `${Number(w.entriesOpened)||0} / ${Number(w.entriesAllowed)||2} slots used`;
     for (const side of ['UP','DOWN']) {
       const key = side.toLowerCase(), setup = w.sides?.[side] || {};
+      const order = setup.limitOrder || null;
+      const resting = order?.status === 'RESTING';
       const label = setup.entered
         ? `ENTRY #${setup.entryNumberInWindow || '—'}${setup.stopLossTriggeredAt ? ` · STOP ${setup.stopLossState || 'ACTIVE'}` : ' · USED'}`
-        : setup.armed ? 'DIP ARMED' : 'AVAILABLE';
+        : resting ? `LIMIT RESTING #${order.entryNumberInWindow || '—'}`
+          : order?.status === 'EXPIRED' ? `LIMIT EXPIRED #${order.entryNumberInWindow || '—'}`
+            : setup.armed ? 'DIP ARMED' : 'AVAILABLE';
       $(`${key}EntryNumber`).textContent = label;
-      $(`${key}EntryNumber`).className = `badge ${setup.entered ? 'good' : setup.armed ? 'warn' : ''}`;
+      $(`${key}EntryNumber`).className = `badge ${setup.entered ? 'good' : resting || setup.armed ? 'warn' : ''}`;
       $(`${key}State`).textContent = setup.entered
-        ? `Entry recorded for this side. ${setup.stopLossTriggeredAt ? 'Stop remains active until all shares sell or the window resolves.' : 'Watching the $0.50 best-bid stop.'}`
+        ? `Entry recorded for this side. ${setup.stopLossTriggeredAt ? 'Stop remains active until all shares sell or the window resolves.' : 'Watching the $0.20 best-bid stop.'}`
+        : resting
+          ? `Resting $0.50 limit for ${Number(order.remainingShares || 0)} shares. ${order.fillStatus === 'WAITING_FOR_FULL_DEPTH_OR_CASH' ? 'Waiting for full depth, fees, or cash.' : 'Waiting for ask at or below $0.50 and full visible depth.'}`
+          : order?.status === 'EXPIRED'
+            ? 'The resting order expired unfilled when the 15-minute window ended.'
         : setup.armed
-          ? `Dip confirmed at ${ago(setup.dippedAt)}. Waiting for ask in the $0.70–$0.72 band after 90 seconds.`
+          ? `Dip confirmed at ${ago(setup.dippedAt)}. After 30 seconds, waiting for ask at or above $0.70 to post the $0.50 limit.`
           : `Waiting for this side's best ask to fall below $0.40.`;
       $(`${key}Dip`).textContent = `Lowest observed ask ${price(setup.lowestAsk)} · dipped ${ago(setup.dippedAt)}`;
     }
@@ -169,8 +177,12 @@
     const history = a.history || [];
     $('tradeCount').textContent = `${a.totalClosed||history.length} total`;
     $('history').innerHTML = history.length ? history.slice(0,10).map(p => tradeRow(p,false)).join('') : '<div class="empty">No closed trades yet</div>';
+    const migration = s.strategyMigration;
     const reset = s.ledgerReset;
-    if (reset?.requestId) {
+    if (migration?.fromStrategyId) {
+      $('migration').hidden = false;
+      $('migration').textContent = `Strategy updated with history preserved: ${Number(migration.preservedClosed)||0} closed trades and ${Number(migration.preservedOpen)||0} open positions retained. Existing open positions now use the $${Number(migration.updatedOpenStopsTo||0.20).toFixed(2)} stop.`;
+    } else if (reset?.requestId) {
       $('migration').hidden = false;
       $('migration').textContent = `Active paper history reset to $${Number(reset.initialCapital || 10000).toLocaleString()}. Archived ${Number(reset.archivedClosed)||0} closed trades and ${Number(reset.archivedOpen)||0} open positions.`;
     } else {
