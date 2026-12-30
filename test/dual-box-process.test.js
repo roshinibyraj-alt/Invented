@@ -107,9 +107,9 @@ test('real process migrates the active 15-minute ledger and preserves it across 
     assert.equal(state.strategy.entryMaxAsk, 0.72);
     assert.equal(state.strategy.sharesPerEntry, 300);
     assert.equal(state.strategy.maxEntriesPerSide, 1);
-    assert.equal(state.strategy.maxEntriesPerWindow, 2);
+    assert.equal(state.strategy.maxEntriesPerWindow, 1);
     assert.equal(state.strategy.stopLossBestBid, 0.50);
-    assert.match(state.strategy.entryRule, /one UP and one DOWN/i);
+    assert.match(state.strategy.entryRule, /At most one filled entry/i);
     assert.match(state.strategy.exitRule, /best bid at or below \$0.50/i);
     assert.equal(state.strategy.liveTradingEnabled, false);
     assert.equal(state.strategy.timeframes[0], '15m');

@@ -98,7 +98,39 @@ test('entry requires a prior dip, an ask in the recovery band, and all 300 visib
   assert.equal(bot.accounts['15m'].positions[0].entryAsk, 0.72);
 });
 
-test('UP and DOWN enter independently once each', () => {
+test('the first side entry uses the only slot and blocks the opposite side', () => {
+  const { bot, market, setQuote, setNow } = makeHarness();
+  setNow(market.start + 100_000);
+  setQuote('UP', 0.39);
+  setQuote('DOWN', 0.39);
+  bot.consider('15m', market.start + 100_000);
+  setQuote('DOWN', 0.70);
+  bot.consider('15m', market.start + 100_000);
+  assert.equal(bot.accounts['15m'].positions.length, 1);
+  assert.equal(bot.windowSchedules[String(market.start)].entriesOpened, 1);
+  assert.equal(bot.accounts['15m'].positions[0].side, 'DOWN');
+  assert.equal(bot.accounts['15m'].positions[0].entryNumberInWindow, 1);
+
+  setQuote('UP', 0.71);
+  bot.consider('15m', market.start + 100_000);
+  assert.equal(bot.accounts['15m'].positions.length, 1);
+  assert.equal(bot.accounts['15m'].positions[0].side, 'DOWN');
+  assert.equal(bot.windowSchedules[String(market.start)].entriesOpened, 1);
+  assert.equal(bot.windowSchedules[String(market.start)].sides.UP.entered, false);
+  assert.equal(bot.windowSchedules[String(market.start)].sides.UP.armed, true);
+
+  setQuote('DOWN', 0.71, 5_000, 0.50);
+  bot.consider('15m', market.start + 100_000);
+  assert.equal(bot.accounts['15m'].positions.length, 0);
+  assert.equal(bot.accounts['15m'].history.length, 1);
+  setQuote('UP', 0.71);
+  bot.consider('15m', market.start + 100_000);
+  assert.equal(bot.accounts['15m'].positions.length, 0);
+  assert.equal(bot.accounts['15m'].history.length, 1);
+  assert.equal(bot.windowSchedules[String(market.start)].entriesOpened, 1);
+});
+
+test('when both sides qualify on the same evaluation, only one entry fills', () => {
   const { bot, market, setQuote, setNow } = makeHarness();
   setNow(market.start + 100_000);
   setQuote('UP', 0.39);
@@ -107,21 +139,29 @@ test('UP and DOWN enter independently once each', () => {
   setQuote('UP', 0.71);
   setQuote('DOWN', 0.70);
   bot.consider('15m', market.start + 100_000);
-  assert.equal(bot.accounts['15m'].positions.length, 2);
-  assert.equal(bot.windowSchedules[String(market.start)].entriesOpened, 2);
+  assert.equal(bot.accounts['15m'].positions.length, 1);
+  assert.equal(bot.windowSchedules[String(market.start)].entriesOpened, 1);
+  assert.equal(bot.accounts['15m'].positions[0].side, 'UP');
+  assert.equal(bot.accounts['15m'].positions[0].entryNumberInWindow, 1);
+  assert.equal(bot.windowSchedules[String(market.start)].sides.DOWN.entered, false);
+});
 
-  const positions = bot.accounts['15m'].positions;
-  assert.equal(positions.length, 2);
-  assert.deepEqual(positions.map(position => position.side), ['DOWN', 'UP']);
-  assert.deepEqual(positions.map(position => position.entryNumberInWindow), [2, 1]);
-  assert.equal(bot.windowSchedules[String(market.start)].entriesOpened, 2);
-
+test('when both sides are ready, the earlier fresh quote gets the only entry slot', () => {
+  const { bot, market, setQuote, setNow } = makeHarness();
+  setNow(market.start + 100_000);
   setQuote('UP', 0.39);
   setQuote('DOWN', 0.39);
   bot.consider('15m', market.start + 100_000);
-  assert.equal(bot.accounts['15m'].positions.length, 0);
-  assert.equal(bot.accounts['15m'].history.length, 2);
-  assert.equal(bot.windowSchedules[String(market.start)].entriesOpened, 2);
+
+  setQuote('DOWN', 0.70);
+  setNow(market.start + 100_001);
+  setQuote('UP', 0.71);
+  bot.consider('15m', market.start + 100_001);
+
+  assert.equal(bot.accounts['15m'].positions.length, 1);
+  assert.equal(bot.accounts['15m'].positions[0].side, 'DOWN');
+  assert.equal(bot.accounts['15m'].positions[0].entryNumberInWindow, 1);
+  assert.equal(bot.windowSchedules[String(market.start)].sides.UP.entered, false);
 });
 
 test('best bid at $0.50 triggers a partial stop and retries remaining shares on a fresh book', () => {

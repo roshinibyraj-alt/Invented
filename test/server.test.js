@@ -577,7 +577,7 @@ test('root and paired routes serve the mobile independent 15-minute dip-recovery
   assert.match(html, /falls strictly below \$0\.40/i);
   assert.match(html, /between \$0\.70 and \$0\.72/i);
   assert.match(html, /all 300 visible shares/i);
-  assert.match(html, /one UP and one DOWN entry/i);
+  assert.match(html, /one 300-share entry slot/i);
   assert.match(html, /best bid at or below \$0\.50/i);
   assert.match(html, /id="upAsk"/);
   assert.match(html, /id="downAsk"/);
@@ -586,7 +586,7 @@ test('root and paired routes serve the mobile independent 15-minute dip-recovery
   assert.match(html, /id="firstRate"/);
   assert.match(html, /id="secondRate"/);
   assert.match(html, /id="tradeCount"/);
-  assert.match(html, /First-entry and second-entry rates/i);
+  assert.match(html, /second-entry rate only reflects preserved trades/i);
   assert.match(html, /official market resolution/i);
   assert.match(html, /setInterval\(refresh, 1500\)/);
   assert.doesNotMatch(html, /EMA crossover/i);

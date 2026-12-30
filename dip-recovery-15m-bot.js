@@ -30,10 +30,10 @@ const STRATEGY = Object.freeze({
   entryMaxAsk: ENTRY_MAX_ASK,
   sharesPerEntry: TARGET_SHARES,
   maxEntriesPerSide: 1,
-  maxEntriesPerWindow: 2,
+  maxEntriesPerWindow: 1,
   stopLossBestBid: STOP_LOSS_BID,
-  entryBehavior: 'Watch UP and DOWN independently from each window open. Arm a side only after its best ask falls strictly below $0.40. After 90 seconds, buy 300 shares of that same side when its ask is from $0.70 through $0.72 inclusive.',
-  entryRule: 'One UP and one DOWN entry are allowed per 15-minute window. A dip signal does not carry into another window. Both sides may enter independently.',
+  entryBehavior: 'Watch UP and DOWN independently from each window open. Arm a side only after its best ask falls strictly below $0.40. After 90 seconds, the first side with an ask from $0.70 through $0.72 and a complete executable fill gets the only 300-share entry for that 15-minute window.',
+  entryRule: 'At most one filled entry is allowed per 15-minute window. The first side to complete its entry takes the only slot; the other side cannot enter that window. A dip signal does not carry into another window.',
   execution: 'Paper-only. Require a fresh matching CLOB book, full visible ask depth for all 300 shares at or below $0.72, and enough cash including market fees. Do not record partial buys.',
   exitRule: 'A fresh same-side best bid at or below $0.50 activates a marketable paper sell through visible bids. Sell available depth at recorded prices and fees; leave any remainder open with the stop active. Unstopped shares settle against the official Polymarket result.',
   warning: 'This is a paper simulation, not a profitability guarantee. The $0.50 stop is a trigger, not a guaranteed fill price; thin bid depth can leave shares open.',
@@ -508,7 +508,14 @@ class DipRecovery15mBot extends CalibratedBot {
       return;
     }
 
-    for (const side of SIDES) {
+    const entrySideOrder = [...SIDES].sort((left, right) => {
+      const leftAt = Number(record.quotes[left]?.updatedAt);
+      const rightAt = Number(record.quotes[right]?.updatedAt);
+      const leftOrder = Number.isFinite(leftAt) ? leftAt : Number.POSITIVE_INFINITY;
+      const rightOrder = Number.isFinite(rightAt) ? rightAt : Number.POSITIVE_INFINITY;
+      return leftOrder - rightOrder || SIDES.indexOf(left) - SIDES.indexOf(right);
+    });
+    for (const side of entrySideOrder) {
       if (schedule.entriesOpened >= STRATEGY.maxEntriesPerWindow) break;
       const sideState = schedule.sides[side];
       if (sideState.entered || !sideState.armed
@@ -625,11 +632,11 @@ class DipRecovery15mBot extends CalibratedBot {
     if (pendingStop) {
       record.status = 'Stop triggered; selling visible bids and keeping any unsold shares under the stop';
     } else if (schedule.entriesOpened >= STRATEGY.maxEntriesPerWindow) {
-      record.status = 'Both side entry slots used for this 15-minute window';
+      record.status = 'The first side entry used the only slot for this 15-minute window';
     } else if (openCount) {
-      record.status = `${openCount} position(s) open; waiting for the other side or a stop trigger`;
+      record.status = `${openCount} position(s) open; waiting for a stop trigger`;
     } else if (schedule.entriesOpened) {
-      record.status = 'One side entry used; the other side remains eligible';
+      record.status = 'The first entry slot is used for this window';
     } else {
       record.status = 'Waiting for an armed side to recover into $0.70–$0.72';
     }

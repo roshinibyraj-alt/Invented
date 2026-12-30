@@ -29,7 +29,7 @@
 <body>
 <main>
   <header class="top">
-    <div><h1>BTC 15-minute dip-recovery bot</h1><div class="sub">Polymarket CLOB UP/DOWN · paper-only · independent side entries</div></div>
+    <div><h1>BTC 15-minute dip-recovery bot</h1><div class="sub">Polymarket CLOB UP/DOWN · paper-only · one first-side entry per window</div></div>
     <span id="status" class="badge warn">CONNECTING</span>
   </header>
 
@@ -54,7 +54,7 @@
   </section>
 
   <section class="card">
-    <div class="head"><h2>Independent entry states</h2><span id="entrySlots" class="badge">0 / 2 entries</span></div>
+    <div class="head"><h2>First-entry qualification</h2><span id="entrySlots" class="badge">0 / 1 entries</span></div>
     <div id="delay" class="notice warn">The first 90 seconds track dips; entries are blocked.</div>
     <div class="sideStates">
       <div class="side"><div class="sideTop"><h3>UP SETUP</h3><span id="upEntryNumber" class="badge">AVAILABLE</span></div><div id="upState" class="stateText">Waiting for UP ask below $0.40.</div><div id="upDip" class="detail">Lowest observed ask —</div></div>
@@ -76,10 +76,10 @@
       <details><summary>Strategy details</summary>
       <div style="margin-top:9px">
         <div class="row"><div class="rowMain"><b>First 90 seconds</b><small>Watch both Polymarket CLOB asks and arm each side only if its ask falls strictly below $0.40. Do not enter during this first 90-second period.</small></div></div>
-        <div class="row"><div class="rowMain"><b>Recovery entry</b><small>After 90 seconds, buy exactly 300 shares on the same side that dipped when its best ask is between $0.70 and $0.72, inclusive. One UP and one DOWN entry are allowed per 15-minute window.</small></div></div>
+        <div class="row"><div class="rowMain"><b>Recovery entry</b><small>After 90 seconds, the first side that dipped and returns to a best ask between $0.70 and $0.72 gets the one 300-share entry slot. The opposite side cannot enter that window.</small></div></div>
         <div class="row"><div class="rowMain"><b>Realistic paper fill</b><small>Require a fresh CLOB book, all 300 visible shares at or below $0.72, and enough cash for the full cost and fees. Insufficient depth does not create a partial buy.</small></div></div>
         <div class="row"><div class="rowMain"><b>Stop and settlement</b><small>A fresh best bid at or below $0.50 activates a marketable sell. Record available bid fills at actual prices and fees; any unsold shares remain under the active stop. Other shares settle at the official market resolution.</small></div></div>
-        <div class="row"><div class="rowMain"><b>Win-rate split</b><small>First-entry and second-entry rates count resolved or stopped trades separately. No result is shown until that entry slot has a closed trade.</small></div></div>
+        <div class="row"><div class="rowMain"><b>Historical win-rate split</b><small>The first-entry rate continues to update. The second-entry rate only reflects preserved trades from before the one-entry-per-window rule; no new second entries are allowed.</small></div></div>
       </div>
     </details>
   </section>
@@ -141,24 +141,31 @@
     const d = w.decision;
     $('decision').textContent = d
       ? `${d.status}${d.side ? ` · ${d.side}` : ''}${Number.isFinite(Number(d.dipThreshold)) ? ` · dipped below ${price(d.dipThreshold)}` : ''}${Number.isFinite(Number(d.shares)) ? ` · ${d.shares} shares` : ''}${Number.isFinite(Number(d.limitPrice)) ? ` · limit ${price(d.limitPrice)}` : ''}${Number.isFinite(Number(d.averageEntryPrice)) ? ` · avg fill ${price(d.averageEntryPrice)}` : ''}`
-      : 'Watching for either side to dip below $0.40.';
+      : 'Watching for the first side to dip below $0.40.';
     const remaining = w.entryDelayRemainingSeconds == null
       ? Number.NaN : Number(w.entryDelayRemainingSeconds);
+    const entrySlotUsed = Number(w.entriesOpened) >= Number(w.entriesAllowed || 1);
     $('delay').textContent = Number.isFinite(remaining) && remaining > 0
       ? `Entry delay active · ${remaining}s remaining. UP and DOWN dip tracking continues.`
-      : 'Entry window open · waiting for an armed side to recover into $0.70–$0.72.';
+      : entrySlotUsed
+        ? 'First entry complete · no additional entries this window.'
+        : 'Entry window open · waiting for the first armed side to recover into $0.70–$0.72.';
     $('delay').className = `notice ${Number.isFinite(remaining) && remaining > 0 ? 'warn' : 'good'}`;
-    $('entrySlots').textContent = `${Number(w.entriesOpened)||0} / ${Number(w.entriesAllowed)||2} slots used`;
+    $('entrySlots').textContent = `${Number(w.entriesOpened)||0} / ${Number(w.entriesAllowed)||1} slot used`;
+    const firstEnteredSide = ['UP','DOWN'].find(side => w.sides?.[side]?.entered);
     for (const side of ['UP','DOWN']) {
       const key = side.toLowerCase(), setup = w.sides?.[side] || {};
+      const slotBlocked = Number(w.entriesOpened) >= Number(w.entriesAllowed || 1) && !setup.entered;
       const label = setup.entered
-        ? `ENTRY #${setup.entryNumberInWindow || '—'}${setup.stopLossTriggeredAt ? ` · STOP ${setup.stopLossState || 'ACTIVE'}` : ' · USED'}`
-        : setup.armed ? 'DIP ARMED' : 'AVAILABLE';
+        ? `FIRST ENTRY${setup.stopLossTriggeredAt ? ` · STOP ${setup.stopLossState || 'ACTIVE'}` : ' · USED'}`
+        : slotBlocked ? 'BLOCKED · SLOT USED' : setup.armed ? 'DIP ARMED' : 'AVAILABLE';
       $(`${key}EntryNumber`).textContent = label;
-      $(`${key}EntryNumber`).className = `badge ${setup.entered ? 'good' : setup.armed ? 'warn' : ''}`;
+      $(`${key}EntryNumber`).className = `badge ${setup.entered ? 'good' : slotBlocked ? 'bad' : setup.armed ? 'warn' : ''}`;
       $(`${key}State`).textContent = setup.entered
-        ? `Entry recorded for this side. ${setup.stopLossTriggeredAt ? 'Stop remains active until all shares sell or the window resolves.' : 'Watching the $0.50 best-bid stop.'}`
-        : setup.armed
+        ? `This side used the window's only entry slot. ${setup.stopLossTriggeredAt ? 'Stop remains active until all shares sell or the window resolves.' : 'Watching the $0.50 best-bid stop.'}`
+        : slotBlocked
+          ? `${firstEnteredSide || 'The first side'} entered first; no opposite-side entry is allowed this window.`
+          : setup.armed
           ? `Dip confirmed at ${ago(setup.dippedAt)}. Waiting for ask in the $0.70–$0.72 band after 90 seconds.`
           : `Waiting for this side's best ask to fall below $0.40.`;
       $(`${key}Dip`).textContent = `Lowest observed ask ${price(setup.lowestAsk)} · dipped ${ago(setup.dippedAt)}`;

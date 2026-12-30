@@ -7,12 +7,12 @@ This service paper-trades Polymarket BTC 15-minute UP/DOWN markets using only Po
 - Track UP and DOWN CLOB asks independently from each 15-minute window open. Arm a side only when its best ask falls strictly below `$0.40`.
 - Do not enter during the first 90 seconds. Keep tracking dips during that period.
 - After 90 seconds, buy exactly 300 shares of the same side whose ask dipped when its fresh best ask is between `$0.70` and `$0.72`, inclusive.
-- Allow one UP and one DOWN entry per window; one side does not block the other. A dip does not carry into a later window.
+- Allow at most one filled entry per window. The first side to complete its qualifying entry uses the slot; the opposite side is blocked for the rest of that window. A dip does not carry into a later window.
 - Require a fresh matching book, full visible ask depth for all 300 shares at or below `$0.72`, and enough cash for the complete order plus fees. No partial buy is recorded.
 - Trigger a stop when the held side's fresh best bid reaches `$0.50` or lower. Sell available visible bids at their actual prices and fees; any unsold shares remain open with the stop active and can settle at window end.
-- Split first-entry and second-entry win rates on the dashboard. The displayed counts include stopped or officially resolved trades.
+- Preserve historical first-entry and second-entry win rates on the dashboard. The second-entry bucket only reflects trades recorded before the one-entry-per-window rule; new windows can add only first entries.
 
-The mobile dashboard displays live CLOB prices, WebSocket status, both side states, the 90-second entry delay, first/second-entry win rates, open positions, stop status, recent closed trades, realized P&L, and paper cash. Restoring this strategy archives the newer ledger and preserves its cash, trade history, and open positions while returning active stops to `$0.50`. This simulation is not a profitability guarantee.
+The mobile dashboard displays live CLOB prices, WebSocket status, both side states, the 90-second entry delay, historical first/second-entry win rates, open positions, stop status, recent closed trades, realized P&L, and paper cash. Restoring this strategy archives the newer ledger and preserves its cash, trade history, and open positions while returning active stops to `$0.50`. This simulation is not a profitability guarantee.
 
 ## Run
 
