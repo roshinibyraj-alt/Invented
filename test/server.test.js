@@ -100,7 +100,6 @@ test('compact dashboard keeps CLOB health, independent dip states, and entry win
   const sides = {
     UP: {
       armed: false, dippedAt: 100, lowestAsk: 0.39, entered: false,
-      limitOrder: { id: 'up-limit', status: 'RESTING', limitPrice: 0.50 },
     },
     DOWN: { armed: false, entered: true, entryNumberInWindow: 1, stopLossState: 'ARMED' },
   };
@@ -108,8 +107,8 @@ test('compact dashboard keeps CLOB health, independent dip states, and entry win
     mode: 'PAPER',
     status: 'RUNNING',
     strategy: {
-      id: 'dip-recovery-15m', timeframes: ['15m'], entryDelaySeconds: 30,
-      recoveryTriggerAsk: 0.70, limitBuyPrice: 0.50, stopLossBestBid: 0.20,
+      id: 'dip-recovery-15m', timeframes: ['15m'], entryDelaySeconds: 90,
+      entryMinAsk: 0.70, entryMaxAsk: 0.72, stopLossBestBid: 0.50,
     },
     feed: { source: 'POLYMARKET_CLOB_WEBSOCKET', status: 'CONNECTED', lastBookAt: 123, error: null },
     accounts: {
@@ -124,7 +123,7 @@ test('compact dashboard keeps CLOB health, independent dip states, and entry win
       },
     },
     currentWindow: {
-      entryDelayRemainingSeconds: 30, entriesAllowed: 2, entriesOpened: 1,
+      entryDelayRemainingSeconds: 90, entriesAllowed: 2, entriesOpened: 1,
       entriesRemaining: 1, sides, quotes: {},
     },
   }) }, 0);
@@ -134,12 +133,12 @@ test('compact dashboard keeps CLOB health, independent dip states, and entry win
   assert.equal(result.feed.source, 'POLYMARKET_CLOB_WEBSOCKET');
   assert.equal(result.feed.status, 'CONNECTED');
   assert.equal(result.feed.lastBookAt, 123);
-  assert.equal(result.currentWindow.entryDelayRemainingSeconds, 30);
+  assert.equal(result.currentWindow.entryDelayRemainingSeconds, 90);
   assert.equal(result.currentWindow.entriesAllowed, 2);
   assert.deepEqual(result.currentWindow.sides, sides);
-  assert.equal(result.strategy.recoveryTriggerAsk, 0.70);
-  assert.equal(result.strategy.limitBuyPrice, 0.50);
-  assert.equal(result.strategy.stopLossBestBid, 0.20);
+  assert.equal(result.strategy.entryMinAsk, 0.70);
+  assert.equal(result.strategy.entryMaxAsk, 0.72);
+  assert.equal(result.strategy.stopLossBestBid, 0.50);
   assert.deepEqual(result.accounts['15m'].entryWinRates.second, {
     closedTrades: 1, wins: 1, losses: 0, breakeven: 0, winRate: 100,
   });
@@ -574,13 +573,12 @@ test('root and paired routes serve the mobile independent 15-minute dip-recovery
   assert.equal(html, paired);
   assert.match(html, /BTC 15-minute dip-recovery bot/i);
   assert.match(html, /Polymarket CLOB UP\/DOWN/i);
-  assert.match(html, /first 30 seconds/i);
+  assert.match(html, /first 90 seconds/i);
   assert.match(html, /falls strictly below \$0\.40/i);
-  assert.match(html, /ask reaches \$0\.70 or higher/i);
-  assert.match(html, /resting \$0\.50 limit/i);
-  assert.match(html, /exactly \$0\.50/i);
-  assert.match(html, /one UP and one DOWN order/i);
-  assert.match(html, /best bid at or below \$0\.20/i);
+  assert.match(html, /between \$0\.70 and \$0\.72/i);
+  assert.match(html, /all 300 visible shares/i);
+  assert.match(html, /one UP and one DOWN entry/i);
+  assert.match(html, /best bid at or below \$0\.50/i);
   assert.match(html, /id="upAsk"/);
   assert.match(html, /id="downAsk"/);
   assert.match(html, /id="upState"/);

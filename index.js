@@ -501,7 +501,7 @@ async function main() {
   bot.start();
   const server = startServer(bot, process.env.PORT || 3000);
 
-  console.log('MODE: PAPER ONLY -- Track Polymarket CLOB UP and DOWN asks from each 15-minute window open. After a side dips below $0.40, wait 30 seconds, then post a 300-share resting $0.50 limit when that same side ask reaches $0.70 or higher. Fill only after the ask touches $0.50 with full visible depth and cash; expire unfilled orders at window end. Allow one entry per side (two total per window). New positions stop on a fresh best bid at $0.20 or below and sell available visible bids; any remainder stays under the stop, otherwise positions settle at official resolution. Preserve existing history and migrate the open position to the new stop. No external BTC feed, wallet signing, or live orders.');
+  console.log('MODE: PAPER ONLY -- Track Polymarket CLOB UP and DOWN asks from each 15-minute window open. Arm a side after it dips below $0.40. After 90 seconds, buy 300 shares when that side ask is from $0.70 through $0.72 inclusive, with full visible depth and fees available; do not record partial buys. Allow one entry per side (two total per window). A fresh best bid at $0.50 or below triggers a marketable paper sell; any unsold shares remain under the stop, otherwise positions settle at official resolution. Preserve existing history when restoring the prior strategy. No external BTC feed, wallet signing, or live orders.');
 
   let stopping = false;
   const shutdown = async () => {

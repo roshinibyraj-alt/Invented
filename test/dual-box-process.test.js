@@ -33,7 +33,7 @@ test('real process migrates the active 15-minute ledger and preserves it across 
     payout: 0,
     feeRate: 0.02,
     feeExponent: 1,
-    stopLossBid: 0.50,
+    stopLossBid: 0.20,
     openedAt: now - 10_000,
     status: 'OPEN',
   };
@@ -100,17 +100,17 @@ test('real process migrates the active 15-minute ledger and preserves it across 
     }
     assert.ok(state, `HTTP startup timed out: ${output}`);
     assert.equal(state.strategy.id, Bot.STRATEGY.id);
-    assert.match(state.strategy.name, /15m.*dip-recovery resting limit/i);
-    assert.equal(state.strategy.entryDelaySeconds, 30);
+    assert.match(state.strategy.name, /15m.*independent dip-recovery stop/i);
+    assert.equal(state.strategy.entryDelaySeconds, 90);
     assert.equal(state.strategy.dipThreshold, 0.40);
-    assert.equal(state.strategy.recoveryTriggerAsk, 0.70);
-    assert.equal(state.strategy.limitBuyPrice, 0.50);
+    assert.equal(state.strategy.entryMinAsk, 0.70);
+    assert.equal(state.strategy.entryMaxAsk, 0.72);
     assert.equal(state.strategy.sharesPerEntry, 300);
     assert.equal(state.strategy.maxEntriesPerSide, 1);
     assert.equal(state.strategy.maxEntriesPerWindow, 2);
-    assert.equal(state.strategy.stopLossBestBid, 0.20);
+    assert.equal(state.strategy.stopLossBestBid, 0.50);
     assert.match(state.strategy.entryRule, /one UP and one DOWN/i);
-    assert.match(state.strategy.exitRule, /best bid at or below \$0.20/i);
+    assert.match(state.strategy.exitRule, /best bid at or below \$0.50/i);
     assert.equal(state.strategy.liveTradingEnabled, false);
     assert.equal(state.strategy.timeframes[0], '15m');
     assert.equal(state.mode, 'PAPER');
@@ -118,7 +118,7 @@ test('real process migrates the active 15-minute ledger and preserves it across 
     assert.equal(state.accounts['15m'].initialCapital, 10_000);
     assert.equal(state.accounts['15m'].history.length, 14);
     assert.equal(state.accounts['15m'].positions.length, 1);
-    assert.equal(state.accounts['15m'].positions[0].stopLossBid, 0.20);
+    assert.equal(state.accounts['15m'].positions[0].stopLossBid, 0.50);
     assert.equal(state.historyResetRequestId, Bot.RESET_REQUEST_ID);
     if (run === 0) {
       assert.equal(state.strategyMigration.preservedClosed, 14);
@@ -136,7 +136,7 @@ test('real process migrates the active 15-minute ledger and preserves it across 
     assert.equal(saved.accounts['15m'].cash, 9_644.72872);
     assert.equal(saved.accounts['15m'].history.length, 14);
     assert.equal(saved.accounts['15m'].positions.length, 1);
-    assert.equal(saved.accounts['15m'].positions[0].stopLossBid, 0.20);
+    assert.equal(saved.accounts['15m'].positions[0].stopLossBid, 0.50);
     child.kill('SIGTERM');
     await new Promise(resolve => child.once('exit', resolve));
   }

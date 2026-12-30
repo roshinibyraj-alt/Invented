@@ -231,7 +231,7 @@ function compactDashboardState(state) {
       'entryBehavior', 'entryDelaySeconds', 'signalFreshnessMs', 'emaInitialization',
       'entryWindowStartsAfterSecondsElapsed', 'entryThresholds', 'version',
       'windowDurationMs', 'dipLevels', 'entryMinAsk', 'entryMaxAsk',
-       'dipThreshold', 'recoveryTriggerAsk', 'limitBuyPrice',
+      'dipThreshold',
        'sharesPerEntry', 'maxEntriesPerSide', 'maxEntriesPerWindow',
       'stopLossBestBid',
     ]),

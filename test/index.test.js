@@ -30,10 +30,10 @@ test('production startup selects the paper-only 15-minute CLOB dip-recovery bot'
   assert.match(source, /Track Polymarket CLOB UP and DOWN asks from each 15-minute window open/i);
   assert.match(source, /entryDelaySeconds: ENTRY_DELAY_MS \/ 1000/);
   assert.match(source, /dipThreshold: DIP_THRESHOLD/);
-  assert.match(source, /recoveryTriggerAsk: RECOVERY_TRIGGER_ASK/);
-  assert.match(source, /limitBuyPrice: LIMIT_BUY_PRICE/);
+  assert.match(source, /entryMinAsk: ENTRY_MIN_ASK/);
+  assert.match(source, /entryMaxAsk: ENTRY_MAX_ASK/);
   assert.match(source, /one UP and one DOWN entry/i);
-  assert.match(source, /best bid at or below \$0\.20/i);
+  assert.match(source, /best bid at \$0\.50 or below/i);
   assert.match(source, /preserve existing history/i);
   assert.match(source, /No external BTC feed, wallet signing, or live orders/i);
 });
