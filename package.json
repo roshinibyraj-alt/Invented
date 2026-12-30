@@ -2,7 +2,7 @@
   "name": "invented-btc15m-dip-recovery-paper-bot",
   "version": "10.0.0",
   "private": true,
-  "description": "Paper-only BTC 15-minute Polymarket CLOB dip-recovery ladder.",
+  "description": "Paper-only BTC 15-minute Polymarket CLOB dip-recovery with independent entries and stop.",
   "main": "index.js",
   "scripts": {
     "start": "node index.js",

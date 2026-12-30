@@ -18,18 +18,18 @@
     .quotes{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:10px}.side{border:1px solid var(--line);background:#0d1723;border-radius:11px;padding:10px;min-width:0}
     .price{font-size:24px;font-weight:850;margin:6px 0 2px}.detail{font-size:10px;color:var(--muted);overflow-wrap:anywhere}
     .notice{border-radius:9px;padding:9px 10px;margin-top:9px;font-size:11px;background:#0d1723;border:1px solid var(--line);overflow-wrap:anywhere}.notice.good{color:var(--green)}.notice.warn{color:var(--amber)}
-    .ladder{display:grid;grid-template-columns:1fr;gap:9px;margin-top:10px}.rung{display:flex;justify-content:space-between;gap:7px;padding:6px 7px;border-top:1px solid #1f3042;font-size:10px}.rung:first-child{border-top:0}.rung span:last-child{text-align:right}
+    .sideStates{display:grid;grid-template-columns:1fr;gap:9px;margin-top:10px}.stateText{font-size:11px;margin-top:8px;overflow-wrap:anywhere}.metric strong.compact{font-size:15px}
     .row{align-items:flex-start;padding:9px 0;border-bottom:1px solid #243447}.row:last-child{border-bottom:0}.rowMain{min-width:0}.rowMain b{display:block;overflow-wrap:anywhere}.rowMain small{display:block;color:var(--muted);font-size:10px;margin-top:2px;overflow-wrap:anywhere}
     .empty{color:var(--muted);padding:10px 0;text-align:center;font-size:11px}.green{color:var(--green)}.red{color:var(--red)}.amber{color:var(--amber)}
     details>summary{cursor:pointer;font-weight:800;list-style:none}details>summary::-webkit-details-marker{display:none}details>summary:after{content:"+";float:right;color:var(--muted);font-size:18px}details[open]>summary:after{content:"−"}
     .foot{text-align:center;color:var(--muted);font-size:10px;padding:4px}
-    @media(min-width:700px){main{padding:22px 18px 36px}.metrics{grid-template-columns:repeat(4,minmax(0,1fr))}.card{padding:15px}.metric strong{font-size:20px}.ladder{grid-template-columns:1fr 1fr;gap:14px}}
+    @media(min-width:700px){main{padding:22px 18px 36px}.metrics{grid-template-columns:repeat(3,minmax(0,1fr))}.card{padding:15px}.metric strong{font-size:20px}.metric strong.compact{font-size:17px}.sideStates{grid-template-columns:1fr 1fr;gap:14px}}
   </style>
 </head>
 <body>
 <main>
   <header class="top">
-    <div><h1>BTC 15-minute dip-recovery bot</h1><div class="sub">Polymarket CLOB UP/DOWN prices · paper-only · positions held to settlement</div></div>
+    <div><h1>BTC 15-minute dip-recovery bot</h1><div class="sub">Polymarket CLOB UP/DOWN · paper-only · independent side entries</div></div>
     <span id="status" class="badge warn">CONNECTING</span>
   </header>
 
@@ -38,6 +38,8 @@
     <div class="metric"><label>Paper cash</label><strong id="cash">—</strong></div>
     <div class="metric"><label>Realized P&amp;L</label><strong id="pnl">—</strong></div>
     <div class="metric"><label>Closed · wins · losses</label><strong id="record">—</strong></div>
+    <div class="metric"><label>First entry win rate</label><strong class="compact" id="firstRate">—</strong></div>
+    <div class="metric"><label>Second entry win rate</label><strong class="compact" id="secondRate">—</strong></div>
   </section>
 
   <section class="card">
@@ -48,15 +50,15 @@
       <div class="side"><div class="sideTop"><h3>POLYMARKET UP</h3><span id="upAge" class="small">—</span></div><div id="upAsk" class="price">—</div><div id="upMeta" class="detail">Ask · bid —</div></div>
       <div class="side"><div class="sideTop"><h3>POLYMARKET DOWN</h3><span id="downAge" class="small">—</span></div><div id="downAsk" class="price">—</div><div id="downMeta" class="detail">Ask · bid —</div></div>
     </div>
-    <div id="decision" class="notice">No rung has triggered yet.</div>
+    <div id="decision" class="notice">Watching for a side to dip below $0.40.</div>
   </section>
 
   <section class="card">
-    <div class="head"><h2>Dip levels and recovery entries</h2><span id="lock" class="badge">SIDE NOT LOCKED</span></div>
-    <div class="small" style="margin-top:4px">A rung arms only after its side’s ask dips strictly below the listed price. It buys that same side when ask recovers to $0.55–$0.60.</div>
-    <div class="ladder">
-      <div class="side"><h3>UP RUNG STATUS</h3><div id="upLevels"></div></div>
-      <div class="side"><h3>DOWN RUNG STATUS</h3><div id="downLevels"></div></div>
+    <div class="head"><h2>Independent entry states</h2><span id="entrySlots" class="badge">0 / 2 entries</span></div>
+    <div id="delay" class="notice warn">The first 90 seconds track dips; entries are blocked.</div>
+    <div class="sideStates">
+      <div class="side"><div class="sideTop"><h3>UP SETUP</h3><span id="upEntryNumber" class="badge">AVAILABLE</span></div><div id="upState" class="stateText">Waiting for UP ask below $0.40.</div><div id="upDip" class="detail">Lowest observed ask —</div></div>
+      <div class="side"><div class="sideTop"><h3>DOWN SETUP</h3><span id="downEntryNumber" class="badge">AVAILABLE</span></div><div id="downState" class="stateText">Waiting for DOWN ask below $0.40.</div><div id="downDip" class="detail">Lowest observed ask —</div></div>
     </div>
   </section>
 
@@ -71,13 +73,13 @@
   </section>
 
   <section class="card">
-    <details><summary>Strategy details</summary>
+      <details><summary>Strategy details</summary>
       <div style="margin-top:9px">
-        <div class="row"><div class="rowMain"><b>15-minute market</b><small>Only Polymarket BTC 15-minute UP/DOWN markets are used. Binance and external BTC price feeds do not select a side.</small></div></div>
-        <div class="row"><div class="rowMain"><b>Dip ladder</b><small>Each side independently arms rungs below $0.40, $0.35, $0.30, $0.25, $0.20, $0.15, $0.10, and $0.05. The rung sizes are 100, 200, 300, 400, 500, 600, 700, and 800 shares.</small></div></div>
-        <div class="row"><div class="rowMain"><b>Recovery entry</b><small>After a rung arms, buy the dipped side—not the opposite side—when its best ask is at least $0.55 and no higher than $0.60. Each rung can fill once per window. After the first fill, remaining entries are locked to the purchased side.</small></div></div>
-        <div class="row"><div class="rowMain"><b>Realistic paper fill</b><small>Require a fresh CLOB book with enough visible asks for the complete rung and enough cash for cost plus fees. Simulated fills consume asks only through $0.60; insufficient depth does not create a partial position.</small></div></div>
-        <div class="row"><div class="rowMain"><b>Exit and settlement</b><small>No stop loss or take-profit sale is used. Hold each position to the official market resolution. A winning share pays $1; a losing share pays $0, before accounting for entry cost and fees.</small></div></div>
+        <div class="row"><div class="rowMain"><b>First 90 seconds</b><small>Watch both Polymarket CLOB asks and arm each side only if its ask falls strictly below $0.40. Do not enter during this first 90-second period.</small></div></div>
+        <div class="row"><div class="rowMain"><b>Recovery entry</b><small>After 90 seconds, buy exactly 300 shares on the same side that dipped when its best ask is between $0.70 and $0.72, inclusive. One UP and one DOWN entry are allowed per 15-minute window.</small></div></div>
+        <div class="row"><div class="rowMain"><b>Realistic paper fill</b><small>Require a fresh CLOB book, all 300 visible shares at or below $0.72, and enough cash for the full cost and fees. Insufficient depth does not create a partial buy.</small></div></div>
+        <div class="row"><div class="rowMain"><b>Stop and settlement</b><small>A fresh best bid at or below $0.50 activates a marketable sell. Record available bid fills at actual prices and fees; any unsold shares remain under the active stop. Other shares settle at the official market resolution.</small></div></div>
+        <div class="row"><div class="rowMain"><b>Win-rate split</b><small>First-entry and second-entry rates count resolved or stopped trades separately. No result is shown until that entry slot has a closed trade.</small></div></div>
       </div>
     </details>
   </section>
@@ -90,24 +92,19 @@
   const price = value => Number.isFinite(Number(value)) ? `$${Number(value).toFixed(3)}` : '—';
   const esc = value => String(value ?? '').replace(/[&<>"']/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
   const ago = at => at != null && Number.isFinite(Number(at)) ? `${Math.max(0,Math.floor((Date.now()-Number(at))/1000))}s ago` : '—';
-  function rungList(levels) {
-    if (!Array.isArray(levels) || !levels.length) return '<div class="empty">Waiting for this window</div>';
-    return levels.map(r => {
-      const state = r.filled ? 'FILLED' : r.blocked ? 'LOCKED' : r.armed ? 'ARMED' : 'WAITING';
-      const cls = r.filled ? 'green' : r.blocked ? 'muted' : r.armed ? 'amber' : 'muted';
-      return `<div class="rung"><span>Below ${price(r.dipBelow)} · ${Number(r.shares)||0} shares</span><span class="${cls}">${state}</span></div>`;
-    }).join('');
-  }
   function tradeRow(p, open) {
     const sideClass = p.side === 'UP' ? 'green' : 'red';
     const rawProfit = p.unrealizedPnl ?? p.pnl;
     const profit = rawProfit == null ? Number.NaN : Number(rawProfit);
     const profitText = Number.isFinite(profit) ? `${profit >= 0 ? '+' : '−'}${money(Math.abs(profit))}` : 'P&amp;L pending';
     const status = p.status === 'AWAITING_RESOLUTION' ? 'Awaiting official resolution' : p.status || (open ? 'Open' : 'Closed');
-    const rung = Number.isFinite(Number(p.dipLevel)) ? ` · dip < ${price(p.dipLevel)}` : '';
+    const entry = Number.isFinite(Number(p.entryNumberInWindow)) ? ` · entry #${p.entryNumberInWindow}` : '';
+    const stop = open
+      ? ` · stop $${Number(p.stopLossBid ?? 0.50).toFixed(2)}${p.stopLossTriggeredAt ? ` (${p.stopLossState || 'triggered'})` : ''}`
+      : ` · ${p.exitReason || 'settlement'}`;
     const detail = open
-      ? `${Number(p.shares).toFixed(0)} shares · entry ${price(p.entryPrice)}${rung} · ${status}`
-      : `${Number(p.shares ?? p.initialShares ?? 0).toFixed(0)} shares · entry ${price(p.entryPrice)} · exit ${price(p.exitPrice)} · ${status}`;
+      ? `${Number(p.shares).toFixed(0)} remaining · entry ${price(p.entryPrice)}${entry}${stop} · ${status}`
+      : `${Number(p.initialShares ?? p.shares ?? 0).toFixed(0)} shares · entry ${price(p.entryPrice)}${entry} · exit ${price(p.exitPrice)}${stop} · ${status}`;
     return `<div class="row"><div class="rowMain"><b class="${sideClass}">${esc(p.side||'—')} ${esc(p.title||'')}</b><small>${esc(detail)}</small></div><b class="${profit >= 0 ? 'green' : 'red'}">${profitText}</b></div>`;
   }
   function render(s) {
@@ -120,8 +117,14 @@
     $('pnl').textContent = `${Number(a.realizedPnl)>=0?'+':'−'}${money(Math.abs(Number(a.realizedPnl)||0))}`;
     $('pnl').className = Number(a.realizedPnl)>=0 ? 'green' : 'red';
     $('record').textContent = `${a.totalClosed||0} · ${a.wins||0} · ${a.losses||0}`;
+    const first = a.entryWinRates?.first, second = a.entryWinRates?.second;
+    const rateText = bucket => bucket?.closedTrades
+      ? `${Number(bucket.winRate).toFixed(1)}% · ${bucket.wins}W / ${bucket.losses}L / ${bucket.breakeven}BE (${bucket.closedTrades})`
+      : 'No closed trades yet';
+    $('firstRate').textContent = rateText(first);
+    $('secondRate').textContent = rateText(second);
     $('marketTitle').textContent = w.title || 'Finding current BTC 15-minute market';
-    $('clock').textContent = Number.isFinite(Number(w.secondsElapsed))
+    $('clock').textContent = w.secondsElapsed != null && Number.isFinite(Number(w.secondsElapsed))
       ? `${Math.floor(w.secondsElapsed/60)}:${String(w.secondsElapsed%60).padStart(2,'0')} elapsed · ${w.secondsRemaining||0}s remaining`
       : 'Waiting for market discovery';
     $('marketStatus').textContent = w.status || s.lastError || 'Waiting for Polymarket CLOB books.';
@@ -134,24 +137,42 @@
       $(`${key}Ask`).textContent = price(q.bestAsk);
       $(`${key}Meta`).textContent = `Best ask ${price(q.bestAsk)} · best bid ${price(q.bestBid)}`;
       $(`${key}Age`).textContent = ago(q.exchangeAt);
-      $(`${key}Levels`).innerHTML = rungList(w.levels?.[side]);
     }
-    $('lock').textContent = w.lockedSide ? `${w.lockedSide} SIDE LOCKED` : 'SIDE NOT LOCKED';
-    $('lock').className = `badge ${w.lockedSide ? 'good' : ''}`;
     const d = w.decision;
     $('decision').textContent = d
-      ? `${d.status}${d.side ? ` · ${d.side}` : ''}${Number.isFinite(Number(d.dipBelow)) ? ` · dip below ${price(d.dipBelow)}` : ''}${Number.isFinite(Number(d.shares)) ? ` · ${d.shares} shares` : ''}${Number.isFinite(Number(d.averageEntryPrice)) ? ` · avg fill ${price(d.averageEntryPrice)}` : ''}`
-      : 'No rung has triggered yet.';
+      ? `${d.status}${d.side ? ` · ${d.side}` : ''}${Number.isFinite(Number(d.dipThreshold)) ? ` · dipped below ${price(d.dipThreshold)}` : ''}${Number.isFinite(Number(d.shares)) ? ` · ${d.shares} shares` : ''}${Number.isFinite(Number(d.averageEntryPrice)) ? ` · avg fill ${price(d.averageEntryPrice)}` : ''}`
+      : 'Watching for a side to dip below $0.40.';
+    const remaining = w.entryDelayRemainingSeconds == null
+      ? Number.NaN : Number(w.entryDelayRemainingSeconds);
+    $('delay').textContent = Number.isFinite(remaining) && remaining > 0
+      ? `Entry delay active · ${remaining}s remaining. UP and DOWN dip tracking continues.`
+      : 'Entry window open · waiting for an armed side to recover into $0.70–$0.72.';
+    $('delay').className = `notice ${Number.isFinite(remaining) && remaining > 0 ? 'warn' : 'good'}`;
+    $('entrySlots').textContent = `${Number(w.entriesOpened)||0} / ${Number(w.entriesAllowed)||2} entries`;
+    for (const side of ['UP','DOWN']) {
+      const key = side.toLowerCase(), setup = w.sides?.[side] || {};
+      const label = setup.entered
+        ? `ENTRY #${setup.entryNumberInWindow || '—'}${setup.stopLossTriggeredAt ? ` · STOP ${setup.stopLossState || 'ACTIVE'}` : ' · USED'}`
+        : setup.armed ? 'DIP ARMED' : 'AVAILABLE';
+      $(`${key}EntryNumber`).textContent = label;
+      $(`${key}EntryNumber`).className = `badge ${setup.entered ? 'good' : setup.armed ? 'warn' : ''}`;
+      $(`${key}State`).textContent = setup.entered
+        ? `Entry recorded for this side. ${setup.stopLossTriggeredAt ? 'Stop remains active until all shares sell or the window resolves.' : 'Watching the $0.50 best-bid stop.'}`
+        : setup.armed
+          ? `Dip confirmed at ${ago(setup.dippedAt)}. Waiting for ask in the $0.70–$0.72 band after 90 seconds.`
+          : `Waiting for this side's best ask to fall below $0.40.`;
+      $(`${key}Dip`).textContent = `Lowest observed ask ${price(setup.lowestAsk)} · dipped ${ago(setup.dippedAt)}`;
+    }
     const positions = a.positions || [];
     $('positionCount').textContent = `${positions.length} open`;
     $('positions').innerHTML = positions.length ? positions.map(p => tradeRow(p,true)).join('') : '<div class="empty">No open positions</div>';
     const history = a.history || [];
     $('tradeCount').textContent = `${a.totalClosed||history.length} total`;
     $('history').innerHTML = history.length ? history.slice(0,10).map(p => tradeRow(p,false)).join('') : '<div class="empty">No closed trades yet</div>';
-    const migration = s.strategyMigration;
-    if (migration?.historyPreserved) {
+    const reset = s.ledgerReset;
+    if (reset?.requestId) {
       $('migration').hidden = false;
-      $('migration').textContent = `Strategy replaced; history preserved: ${migration.preservedClosedTrades} closed trades, ${migration.preservedOpenPositions} open positions.`;
+      $('migration').textContent = `Active paper history reset to $${Number(reset.initialCapital || 10000).toLocaleString()}. Archived ${Number(reset.archivedClosed)||0} closed trades and ${Number(reset.archivedOpen)||0} open positions.`;
     } else {
       $('migration').hidden = true;
     }

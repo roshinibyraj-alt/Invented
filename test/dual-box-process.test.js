@@ -8,7 +8,7 @@ const net = require('node:net');
 const { spawn } = require('node:child_process');
 const Bot = require('../dip-recovery-15m-bot');
 
-test('real process migrates the EMA ledger without resetting history and restores it on restart', async t => {
+test('real process archives old history, resets to $10,000, and restores the reset ledger', async t => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dip-recovery-start-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const file = path.join(dir, 'ledger.json');
@@ -98,35 +98,41 @@ test('real process migrates the EMA ledger without resetting history and restore
     }
     assert.ok(state, `HTTP startup timed out: ${output}`);
     assert.equal(state.strategy.id, Bot.STRATEGY.id);
-    assert.match(state.strategy.name, /15m.*CLOB dip recovery/i);
-    assert.equal(state.strategy.entryMinAsk, 0.55);
-    assert.equal(state.strategy.entryMaxAsk, 0.60);
-    assert.deepEqual(state.strategy.dipLevels.map(level => level.shares), [100, 200, 300, 400, 500, 600, 700, 800]);
-    assert.match(state.strategy.entryRule, /dipped-and-recovered side/i);
-    assert.match(state.strategy.exitRule, /official Polymarket market resolution/i);
+    assert.match(state.strategy.name, /15m.*independent dip-recovery/i);
+    assert.equal(state.strategy.entryDelaySeconds, 90);
+    assert.equal(state.strategy.dipThreshold, 0.40);
+    assert.equal(state.strategy.entryMinAsk, 0.70);
+    assert.equal(state.strategy.entryMaxAsk, 0.72);
+    assert.equal(state.strategy.sharesPerEntry, 300);
+    assert.equal(state.strategy.maxEntriesPerSide, 1);
+    assert.equal(state.strategy.maxEntriesPerWindow, 2);
+    assert.equal(state.strategy.stopLossBestBid, 0.50);
+    assert.match(state.strategy.entryRule, /one UP and one DOWN/i);
+    assert.match(state.strategy.exitRule, /best bid at or below \$0.50/i);
     assert.equal(state.strategy.liveTradingEnabled, false);
     assert.equal(state.strategy.timeframes[0], '15m');
     assert.equal(state.mode, 'PAPER');
-    assert.equal(state.accounts['15m'].cash, 9_644.72872);
+    assert.equal(state.accounts['15m'].cash, 10_000);
     assert.equal(state.accounts['15m'].initialCapital, 10_000);
-    assert.equal(state.accounts['15m'].history.length, 14);
-    assert.equal(state.accounts['15m'].positions.length, 1);
-    assert.equal(state.accounts['15m'].positions[0].id, 'legacy-open');
-    assert.equal(state.strategyMigration.historyPreserved, true);
+    assert.equal(state.accounts['15m'].history.length, 0);
+    assert.equal(state.accounts['15m'].positions.length, 0);
+    assert.equal(state.historyResetRequestId, Bot.RESET_REQUEST_ID);
     if (run === 0) {
-      assert.equal(state.strategyMigration.preservedClosedTrades, 14);
-      assert.equal(state.strategyMigration.preservedOpenPositions, 1);
-      archiveAtMigration = state.strategyMigration.archiveFile;
+      assert.equal(state.ledgerReset.archivedClosed, 14);
+      assert.equal(state.ledgerReset.archivedOpen, 1);
+      archiveAtMigration = state.ledgerReset.archiveFile;
       assert.ok(archiveAtMigration);
       assert.ok(fs.existsSync(path.join(dir, archiveAtMigration)));
     } else {
-      assert.equal(state.strategyMigration.archiveFile, archiveAtMigration);
+      assert.equal(state.ledgerReset.archiveFile, archiveAtMigration);
     }
 
     const saved = JSON.parse(fs.readFileSync(file, 'utf8'));
     assert.equal(saved.strategyId, Bot.STRATEGY.id);
-    assert.equal(saved.accounts['15m'].history.length, 14);
-    assert.equal(saved.accounts['15m'].positions[0].id, 'legacy-open');
+    assert.equal(saved.historyResetRequestId, Bot.RESET_REQUEST_ID);
+    assert.equal(saved.accounts['15m'].cash, 10_000);
+    assert.equal(saved.accounts['15m'].history.length, 0);
+    assert.equal(saved.accounts['15m'].positions.length, 0);
     child.kill('SIGTERM');
     await new Promise(resolve => child.once('exit', resolve));
   }

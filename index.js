@@ -24,28 +24,29 @@ const PREVIOUS_PRICE_RECOVERY_STRATEGY_ID = PostOpenThresholdBot.PREVIOUS_STRATE
 async function restoreOrResetLedger(bot, savedLedger, strategyId) {
   const savedStrategyId = savedLedger?.snapshot?.strategy?.id || savedLedger?.strategyId;
   if (strategyId === DipRecovery15mBot.STRATEGY.id) {
-    if (savedLedger && savedStrategyId === strategyId) {
+    if (savedLedger && savedStrategyId === strategyId
+      && savedLedger.historyResetRequestId === DipRecovery15mBot.RESET_REQUEST_ID) {
       bot.restoreLedger(savedLedger);
       await bot.flushLedger();
       return 'restored';
     }
-    if (savedLedger && savedStrategyId !== DipRecovery15mBot.PREVIOUS_STRATEGY_ID) {
-      throw new Error(`Cannot migrate the unexpected paper ledger (${savedStrategyId || 'unknown strategy'}); the ledger was left untouched.`);
+    if (savedLedger && ![
+      strategyId,
+      DipRecovery15mBot.PREVIOUS_STRATEGY_ID,
+    ].includes(savedStrategyId)) {
+      throw new Error(`Cannot reset the unexpected paper ledger (${savedStrategyId || 'unknown strategy'}); the ledger was left untouched.`);
     }
     if (savedLedger && !bot.ledgerStore?.archive) {
-      throw new Error('Cannot change strategy without first preserving a full copy of the paper ledger.');
-    }
-    if (!savedLedger) {
-      await bot.flushLedger();
-      return 'fresh';
+      throw new Error('Cannot reset the paper history without first archiving the complete ledger.');
     }
     const archivePath = savedLedger ? await bot.ledgerStore.archive(savedLedger) : null;
-    bot.migrateLedger(
+    bot.archiveAndResetPaperHistory(
       savedLedger,
       archivePath ? require('node:path').basename(archivePath) : null,
+      DipRecovery15mBot.RESET_REQUEST_ID,
     );
     await bot.flushLedger();
-    return savedLedger ? 'migrated_preserving_history' : 'fresh';
+    return savedLedger ? 'reset' : 'fresh';
   }
   if (strategyId === MacdEma15mBot.STRATEGY.id) {
     if (savedLedger && savedStrategyId === strategyId) {
@@ -496,7 +497,7 @@ async function main() {
   bot.start();
   const server = startServer(bot, process.env.PORT || 3000);
 
-  console.log('MODE: PAPER ONLY -- Polymarket CLOB UP and DOWN asks are watched on 15-minute BTC markets. Arm a 100-to-800-share rung after that side dips strictly below its level ($0.40 down to $0.05), then buy the same side once its ask recovers into $0.55-$0.60. Each rung can fill once per window; after the first fill, new entries are locked to that side. Require a fresh book, full visible depth, and cash including fees; no partial buys. Hold all positions to official settlement. No Binance signal feed, wallet signing, or live orders.');
+  console.log('MODE: PAPER ONLY -- Track Polymarket CLOB UP and DOWN asks from each 15-minute window open. After a side dips below $0.40, wait until 90 seconds after open, then buy exactly 300 shares if that same side ask is $0.70-$0.72. Allow one entry per side (two total per window). Sell available visible bids after a fresh best bid reaches $0.50 or below; leave any remainder under the active stop, otherwise hold to official settlement. Prior history is archived and the active paper balance resets to $10,000. No external BTC feed, wallet signing, or live orders.');
 
   let stopping = false;
   const shutdown = async () => {

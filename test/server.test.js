@@ -96,18 +96,31 @@ test('dashboard state route serves the same live strategy snapshot', async t => 
   assert.equal(response.headers.get('cache-control'), 'no-store');
 });
 
-test('compact dashboard keeps CLOB stream health and the live dip-rung states', async t => {
-  const levels = {
-    UP: [{ dipBelow: 0.4, shares: 100, armed: true, filled: false }],
-    DOWN: [{ dipBelow: 0.4, shares: 100, armed: false, filled: false }],
+test('compact dashboard keeps CLOB health, independent dip states, and entry win rates', async t => {
+  const sides = {
+    UP: { armed: true, dippedAt: 100, lowestAsk: 0.39, entered: false },
+    DOWN: { armed: false, entered: true, entryNumberInWindow: 1, stopLossState: 'ARMED' },
   };
   const server = startServer({ snapshot: () => ({
     mode: 'PAPER',
     status: 'RUNNING',
-    strategy: { id: 'dip-recovery-15m', timeframes: ['15m'] },
+    strategy: { id: 'dip-recovery-15m', timeframes: ['15m'], entryDelaySeconds: 90 },
     feed: { source: 'POLYMARKET_CLOB_WEBSOCKET', status: 'CONNECTED', lastBookAt: 123, error: null },
-    accounts: { '15m': { positions: [], history: [], equityCurve: [] } },
-    currentWindow: { lockedSide: 'UP', levels, quotes: {} },
+    accounts: {
+      '15m': {
+        positions: [{ id: 'up-entry', entryNumberInWindow: 1, stopLossState: 'ARMED' }],
+        history: [],
+        equityCurve: [],
+        entryWinRates: {
+          first: { closedTrades: 2, wins: 1, losses: 1, breakeven: 0, winRate: 50 },
+          second: { closedTrades: 1, wins: 1, losses: 0, breakeven: 0, winRate: 100 },
+        },
+      },
+    },
+    currentWindow: {
+      entryDelayRemainingSeconds: 30, entriesAllowed: 2, entriesOpened: 1,
+      entriesRemaining: 1, sides, quotes: {},
+    },
   }) }, 0);
   await new Promise(resolve => server.once('listening', resolve));
   t.after(() => new Promise(resolve => server.close(resolve)));
@@ -115,8 +128,14 @@ test('compact dashboard keeps CLOB stream health and the live dip-rung states', 
   assert.equal(result.feed.source, 'POLYMARKET_CLOB_WEBSOCKET');
   assert.equal(result.feed.status, 'CONNECTED');
   assert.equal(result.feed.lastBookAt, 123);
-  assert.equal(result.currentWindow.lockedSide, 'UP');
-  assert.deepEqual(result.currentWindow.levels, levels);
+  assert.equal(result.currentWindow.entryDelayRemainingSeconds, 30);
+  assert.equal(result.currentWindow.entriesAllowed, 2);
+  assert.deepEqual(result.currentWindow.sides, sides);
+  assert.deepEqual(result.accounts['15m'].entryWinRates.second, {
+    closedTrades: 1, wins: 1, losses: 0, breakeven: 0, winRate: 100,
+  });
+  assert.equal(result.accounts['15m'].positions[0].entryNumberInWindow, 1);
+  assert.equal(result.accounts['15m'].positions[0].stopLossState, 'ARMED');
 });
 
 test('compact dashboard state exposes persisted recovery sizing without dropping the strategy rule', async t => {
@@ -534,7 +553,7 @@ test('history export requires a bearer token and returns paginated no-cache data
   assert.deepEqual(calls, [{ offset: 100, limit: 10 }]);
 });
 
-test('root and paired routes serve the mobile 15-minute dip-recovery dashboard', async t => {
+test('root and paired routes serve the mobile independent 15-minute dip-recovery dashboard', async t => {
   const server = startServer({ snapshot: () => ({}) }, 0);
   await new Promise(resolve => server.once('listening', resolve));
   t.after(() => new Promise(resolve => server.close(resolve)));
@@ -545,22 +564,24 @@ test('root and paired routes serve the mobile 15-minute dip-recovery dashboard',
   assert.equal(response.status, 200);
   assert.equal(html, paired);
   assert.match(html, /BTC 15-minute dip-recovery bot/i);
-  assert.match(html, /Polymarket CLOB UP\/DOWN prices/i);
-  assert.match(html, /strictly below the listed price/i);
-  assert.match(html, /recovers to \$0\.55–\$0\.60/i);
-  assert.match(html, /100, 200, 300, 400, 500, 600, 700, and 800 shares/i);
-  assert.match(html, /buy the dipped side—not the opposite side/i);
-  assert.match(html, /locked to the purchased side/i);
+  assert.match(html, /Polymarket CLOB UP\/DOWN/i);
+  assert.match(html, /first 90 seconds/i);
+  assert.match(html, /falls strictly below \$0\.40/i);
+  assert.match(html, /ask is between \$0\.70 and \$0\.72/i);
+  assert.match(html, /one UP and one DOWN entry/i);
+  assert.match(html, /best bid at or below \$0\.50/i);
   assert.match(html, /id="upAsk"/);
   assert.match(html, /id="downAsk"/);
-  assert.match(html, /id="upLevels"/);
-  assert.match(html, /id="downLevels"/);
+  assert.match(html, /id="upState"/);
+  assert.match(html, /id="downState"/);
+  assert.match(html, /id="firstRate"/);
+  assert.match(html, /id="secondRate"/);
   assert.match(html, /id="tradeCount"/);
-  assert.match(html, /No stop loss or take-profit sale is used/i);
+  assert.match(html, /First-entry and second-entry rates/i);
   assert.match(html, /official market resolution/i);
   assert.match(html, /setInterval\(refresh, 1500\)/);
   assert.doesNotMatch(html, /EMA crossover/i);
-  assert.match(html, /Binance and external BTC price feeds do not select a side/i);
+  assert.match(html, /not a profitability guarantee/i);
   assert.match(html, /PAPER ONLY/i);
   assert.match(html, /color-scheme:\s*dark/i);
   assert.match(html, /viewport/);

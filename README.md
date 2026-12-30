@@ -4,14 +4,15 @@ This service paper-trades Polymarket BTC 15-minute UP/DOWN markets using only Po
 
 ## Active strategy
 
-- Track UP and DOWN asks independently.
-- Arm the `$0.40` rung after its side's best ask falls strictly below `$0.40`; arm the next rungs below `$0.35`, `$0.30`, `$0.25`, `$0.20`, `$0.15`, `$0.10`, and `$0.05`.
-- After a rung arms, buy that same side when its fresh best ask recovers into the inclusive `$0.55–$0.60` band. The rung sizes are 100, 200, 300, 400, 500, 600, 700, and 800 shares, respectively.
-- Allow each rung to fill once per 15-minute window. After the first fill, lock additional entries to the purchased side.
-- Require a fresh matching order book, full visible ask depth for the rung, and enough paper cash for the full cost and fees. Simulated fills consume asks only through `$0.60`; partial positions are not recorded.
-- Do not sell positions within the window. Hold filled rungs to the official Polymarket market resolution.
+- Track UP and DOWN CLOB asks independently from each 15-minute window open. Arm a side only when its best ask falls strictly below `$0.40`.
+- Do not enter during the first 90 seconds. Keep tracking dips during that period.
+- After 90 seconds, buy exactly 300 shares of the same side whose ask dipped when its fresh best ask is between `$0.70` and `$0.72`, inclusive.
+- Allow one UP and one DOWN entry per window; one side does not block the other. A dip does not carry into a later window.
+- Require a fresh matching book, full visible ask depth for all 300 shares at or below `$0.72`, and enough cash for the complete order plus fees. No partial buy is recorded.
+- Trigger a stop when the held side's fresh best bid reaches `$0.50` or lower. Sell available visible bids at their actual prices and fees; any unsold shares remain open with the stop active and can settle at window end.
+- Split first-entry and second-entry win rates on the dashboard. The displayed counts include stopped or officially resolved trades.
 
-The mobile dashboard displays live CLOB prices, WebSocket status, armed and filled rungs, the side lock, open positions, recent closed trades, realized P&L, and paper cash. Replacing the previous strategy archives the old ledger and carries its full balance, closed history, and open positions forward; it does not reset the paper account. This simulation is not a profitability guarantee.
+The mobile dashboard displays live CLOB prices, WebSocket status, both side states, the 90-second entry delay, first/second-entry win rates, open positions, stop status, recent closed trades, realized P&L, and paper cash. The prior ledger is archived, and the active paper account starts at `$10,000`. This simulation is not a profitability guarantee.
 
 ## Run
 

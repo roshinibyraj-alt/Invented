@@ -27,14 +27,15 @@ test('production startup selects the paper-only 15-minute CLOB dip-recovery bot'
   const source = fs.readFileSync(require.resolve('../index'), 'utf8')
     + fs.readFileSync(require.resolve('../dip-recovery-15m-bot'), 'utf8');
   assert.match(source, /const Bot = DipRecovery15mBot/);
-  assert.match(source, /Polymarket CLOB UP and DOWN asks/i);
-  assert.match(source, /15-minute BTC markets/i);
-  assert.match(source, /dips strictly below its level/i);
-  assert.match(source, /recovers to an ask from \$0\.55 through \$0\.60/i);
-  assert.match(source, /Each rung can fill once per 15-minute window/i);
-  assert.match(source, /lock all further entries in that window to the purchased side/i);
-  assert.match(source, /Hold every filled rung to the official Polymarket market resolution/i);
-  assert.match(source, /No Binance signal feed, wallet signing, or live orders/i);
+  assert.match(source, /Track Polymarket CLOB UP and DOWN asks from each 15-minute window open/i);
+  assert.match(source, /entryDelaySeconds: ENTRY_DELAY_MS \/ 1000/);
+  assert.match(source, /dipThreshold: DIP_THRESHOLD/);
+  assert.match(source, /entryMinAsk: ENTRY_MIN_ASK/);
+  assert.match(source, /entryMaxAsk: ENTRY_MAX_ASK/);
+  assert.match(source, /one UP and one DOWN entry/i);
+  assert.match(source, /best bid reaches \$0\.50 or below/i);
+  assert.match(source, /archived and the active paper balance resets to \$10,000/i);
+  assert.match(source, /No external BTC feed, wallet signing, or live orders/i);
 });
 
 test('one-minute pattern archives the old ledger, resets to $5,000 once, then restores', async () => {
