@@ -146,6 +146,65 @@ test('compact dashboard keeps CLOB health, independent dip states, and entry win
   assert.equal(result.accounts['15m'].positions[0].stopLossState, 'ARMED');
 });
 
+test('compact dashboard exposes the 15-minute opposite-side schedule and filled-entry cap', async t => {
+  const server = startServer({ snapshot: () => ({
+    mode: 'PAPER',
+    status: 'RUNNING',
+    strategy: {
+      id: 'invented-btc15m-opposite-cheap-side-45s-paper-v1',
+      name: 'BTC 15m · opposite cheap-side buys',
+      timeframes: ['15m'],
+      liveTradingEnabled: false,
+      entryDelaySeconds: 540,
+      entryIntervalSeconds: 45,
+      entrySlotsPerWindow: 8,
+      entryMinAsk: 0.20,
+      entryMaxAsk: 0.40,
+      sharesPerEntry: 300,
+      maxFilledEntriesPerWindow: 3,
+      entryRule: 'Buy the opposite side, at most three entries.',
+    },
+    feed: { source: 'POLYMARKET_CLOB_WEBSOCKET', status: 'CONNECTED' },
+    accounts: {
+      '15m': {
+        initialCapital: 10_000, cash: 9_915, settledBalance: 10_000,
+        realizedPnl: 0, fees: 1.25, wins: 0, losses: 0, totalClosed: 0,
+        positions: [{
+          id: 'partial-1', side: 'DOWN', signalSide: 'UP', signalAsk: 0.30,
+          shares: 120, requestedShares: 300, unfilledShares: 180, isPartialFill: true,
+          triggerSlotIndex: 0, signalSlotStartedAt: 1, signalSlotExpiresAt: 2,
+        }],
+        history: [], equityCurve: [],
+      },
+    },
+    currentWindow: {
+      start: 0, end: 900_000, secondsElapsed: 540, secondsRemaining: 360,
+      status: '1/3 filled entries this window',
+      entryDelaySeconds: 540, entryDelayRemainingSeconds: 0,
+      entryIntervalSeconds: 45, entrySlotsPerWindow: 8,
+      entriesOpened: 1, maxFilledEntries: 3, entryCapReached: false,
+      activeEntrySlotIndex: 0, lastEntrySlotIndex: 0,
+      quotes: {},
+      decision: { status: 'FILLED', side: 'DOWN', signalSide: 'UP', signalAsk: 0.30, shares: 120 },
+    },
+  }) }, 0);
+  await new Promise(resolve => server.once('listening', resolve));
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const html = await (await fetch(base)).text();
+  const state = await (await fetch(`${base}/api/dashboard-state`)).json();
+  assert.match(html, /maximum 3 filled entries/i);
+  assert.equal(state.strategy.entryIntervalSeconds, 45);
+  assert.equal(state.strategy.entrySlotsPerWindow, 8);
+  assert.equal(state.strategy.maxFilledEntriesPerWindow, 3);
+  assert.equal(state.currentWindow.entriesOpened, 1);
+  assert.equal(state.currentWindow.maxFilledEntries, 3);
+  assert.equal(state.currentWindow.entryCapReached, false);
+  assert.equal(state.accounts['15m'].positions[0].isPartialFill, true);
+  assert.equal(state.accounts['15m'].positions[0].signalAsk, 0.30);
+  assert.doesNotThrow(() => new vm.Script(html.match(/<script>([\s\S]*?)<\/script>/)[1]));
+});
+
 test('compact dashboard state exposes persisted recovery sizing without dropping the strategy rule', async t => {
   const server = startServer({ snapshot: () => ({
     now: 1000,
@@ -561,7 +620,7 @@ test('history export requires a bearer token and returns paginated no-cache data
   assert.deepEqual(calls, [{ offset: 100, limit: 10 }]);
 });
 
-test('root and paired routes serve the mobile independent 15-minute dip-recovery dashboard', async t => {
+test('root and paired routes serve the mobile 15-minute opposite-cheap-side dashboard', async t => {
   const server = startServer({ snapshot: () => ({}) }, 0);
   await new Promise(resolve => server.once('listening', resolve));
   t.after(() => new Promise(resolve => server.close(resolve)));
@@ -571,18 +630,17 @@ test('root and paired routes serve the mobile independent 15-minute dip-recovery
   const paired = await (await fetch(`${base}/paired`)).text();
   assert.equal(response.status, 200);
   assert.equal(html, paired);
-  assert.match(html, /BTC 15-minute recovery bot/i);
-  assert.match(html, /Polymarket CLOB UP\/DOWN/i);
-  assert.match(html, /After 90 seconds/i);
-  assert.match(html, /from \$0\.70 to \$0\.72/i);
-  assert.match(html, /losses plus \$10/i);
-  assert.match(html, /id="recovery"/);
-  assert.doesNotMatch(html, /\bdip|\$0\.40/i);
-  assert.match(html, /best bid at or below \$0\.50/i);
+  assert.match(html, /BTC 15-minute opposite-side bot/i);
+  assert.match(html, /Polymarket CLOB/i);
+  assert.match(html, /9:00 start/i);
+  assert.match(html, /45-second signal blocks/i);
+  assert.match(html, /strictly above \$0\.20 and below \$0\.40/i);
+  assert.match(html, /maximum 3 filled entries/i);
+  assert.match(html, /partial fill counts once/i);
+  assert.doesNotMatch(html, /losses plus \$10|recovery running|\$0\.50/i);
   assert.match(html, /id="upAsk"/);
   assert.match(html, /id="downAsk"/);
-  assert.match(html, /id="firstRate"/);
-  assert.match(html, /id="secondRate"/);
+  assert.match(html, /id="entryCount"/);
   assert.match(html, /id="tradeCount"/);
   assert.match(html, /official market resolution/i);
   assert.match(html, /setInterval\(refresh, 1500\)/);

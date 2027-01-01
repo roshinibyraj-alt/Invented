@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#0a111b">
+  <title>BTC 15m Opposite-Side · Paper Bot</title>
+  <style>
+    :root{color-scheme:dark;--bg:#0a111b;--card:#111c29;--line:#243447;--muted:#9aabbd;--text:#edf4fb;--green:#5cdda9;--red:#ff7f86;--amber:#f4c36a;--blue:#80b8ff}
+    *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:14px/1.45 system-ui,-apple-system,Segoe UI,sans-serif}
+    main{width:min(980px,100%);margin:auto;padding:14px 12px calc(28px + env(safe-area-inset-bottom));display:grid;gap:12px}
+    .top,.head,.sideTop,.row{display:flex;align-items:center;justify-content:space-between;gap:10px}.top{align-items:flex-start;padding:4px 2px}
+    h1{font-size:19px;line-height:1.2;margin:0 0 5px}h2{font-size:15px;margin:0}h3{font-size:11px;letter-spacing:.08em;margin:0;color:var(--muted)}
+    .sub,.muted,.small{color:var(--muted)}.sub{font-size:11px}.small{font-size:10px}.badge{border:1px solid var(--line);border-radius:999px;padding:4px 8px;font-size:10px;font-weight:800;white-space:nowrap}
+    .good{color:var(--green);border-color:#286c56}.warn{color:var(--amber);border-color:#705b32}.bad{color:var(--red);border-color:#783941}
+    .card{background:var(--card);border:1px solid var(--line);border-radius:13px;padding:13px;min-width:0}.metrics{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+    .metric{background:#0d1723;border:1px solid var(--line);border-radius:11px;padding:10px;min-width:0}.metric label{display:block;color:var(--muted);font-size:10px}.metric strong{display:block;font-size:17px;margin-top:3px;overflow-wrap:anywhere}
+    .quotes{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:10px}.side{border:1px solid var(--line);background:#0d1723;border-radius:11px;padding:10px;min-width:0}
+    .price{font-size:24px;font-weight:850;margin:6px 0 2px}.detail{font-size:10px;color:var(--muted);overflow-wrap:anywhere}
+    .notice{border-radius:9px;padding:9px 10px;margin-top:9px;font-size:11px;background:#0d1723;border:1px solid var(--line);overflow-wrap:anywhere}.notice.good{color:var(--green)}.notice.warn{color:var(--amber)}
+    .row{align-items:flex-start;padding:9px 0;border-bottom:1px solid #243447}.row:last-child{border-bottom:0}.rowMain{min-width:0}.rowMain b{display:block;overflow-wrap:anywhere}.rowMain small{display:block;color:var(--muted);font-size:10px;margin-top:2px;overflow-wrap:anywhere}
+    .empty{color:var(--muted);padding:10px 0;text-align:center;font-size:11px}.green{color:var(--green)}.red{color:var(--red)}
+    details>summary{cursor:pointer;font-weight:800;list-style:none}details>summary::-webkit-details-marker{display:none}details>summary:after{content:"+";float:right;color:var(--muted);font-size:18px}details[open]>summary:after{content:"−"}
+    .foot{text-align:center;color:var(--muted);font-size:10px;padding:4px}
+    @media(min-width:700px){main{padding:22px 18px 36px}.metrics{grid-template-columns:repeat(3,minmax(0,1fr))}.card{padding:15px}.metric strong{font-size:20px}}
+  </style>
+</head>
+<body>
+<main>
+  <header class="top">
+    <div><h1>BTC 15-minute opposite-side bot</h1><div class="sub">Polymarket CLOB · paper-only · 9:00 start · 45-second signal blocks · maximum 3 filled entries</div></div>
+    <span id="status" class="badge warn">CONNECTING</span>
+  </header>
+
+  <section class="metrics">
+    <div class="metric"><label>Settled balance</label><strong id="balance">—</strong></div>
+    <div class="metric"><label>Paper cash</label><strong id="cash">—</strong></div>
+    <div class="metric"><label>Realized P&amp;L</label><strong id="pnl">—</strong></div>
+    <div class="metric"><label>Closed · wins · losses</label><strong id="record">—</strong></div>
+    <div class="metric"><label>Fees</label><strong id="fees">—</strong></div>
+    <div class="metric"><label>Entries this window</label><strong id="entryCount">0 / 3</strong></div>
+  </section>
+
+  <section class="card">
+    <div class="head"><div><h2 id="marketTitle">Finding current BTC 15-minute market</h2><div id="clock" class="sub">Waiting for market data</div></div><span id="ws" class="badge warn">CLOB WS</span></div>
+    <div id="marketStatus" class="notice warn">Connecting to Polymarket market data.</div>
+    <div id="migration" class="notice" hidden></div>
+    <div class="quotes">
+      <div class="side"><div class="sideTop"><h3>POLYMARKET UP</h3><span id="upAge" class="small">—</span></div><div id="upAsk" class="price">—</div><div id="upMeta" class="detail">Ask · bid —</div></div>
+      <div class="side"><div class="sideTop"><h3>POLYMARKET DOWN</h3><span id="downAge" class="small">—</span></div><div id="downAsk" class="price">—</div><div id="downMeta" class="detail">Ask · bid —</div></div>
+    </div>
+    <div id="decision" class="notice">Waiting for the first 9:00 signal block.</div>
+  </section>
+
+  <section class="card">
+    <div class="head"><h2>Open positions</h2><span id="positionCount" class="badge">0</span></div>
+    <div id="positions"><div class="empty">No open positions</div></div>
+  </section>
+
+  <section class="card">
+    <div class="head"><h2>Recent closed trades</h2><span id="tradeCount" class="badge">0</span></div>
+    <div id="history"><div class="empty">No closed trades yet</div></div>
+  </section>
+
+  <section class="card">
+    <details><summary>Strategy details</summary>
+      <div style="margin-top:9px">
+        <div class="row"><div class="rowMain"><b>Signal schedule</b><small>Wait 9 minutes after each 15-minute window opens. Then open eight 45-second blocks, from 9:00 through 14:15. A signal remains active until its block ends.</small></div></div>
+        <div class="row"><div class="rowMain"><b>Entry</b><small>Compare fresh UP and DOWN best asks. When the cheaper ask is strictly above $0.20 and below $0.40, immediately buy up to 300 shares of the opposite side. The bought side may cost more than $0.40.</small></div></div>
+        <div class="row"><div class="rowMain"><b>Entry cap</b><small>Stop after three filled entries in a window. Missed blocks do not count; a partial fill counts once.</small></div></div>
+        <div class="row"><div class="rowMain"><b>Execution and exit</b><small>Paper market buys consume visible asks and include estimated taker fees. There is no take-profit or stop-loss; hold filled shares to official market resolution.</small></div></div>
+      </div>
+    </details>
+  </section>
+  <div class="foot">PAPER ONLY · simulated CLOB fills · not a profitability guarantee</div>
+</main>
+<script>
+(() => {
+  const $ = id => document.getElementById(id);
+  const money = value => Number.isFinite(Number(value)) ? `$${Number(value).toFixed(2)}` : '—';
+  const price = value => Number.isFinite(Number(value)) ? `$${Number(value).toFixed(3)}` : '—';
+  const esc = value => String(value ?? '').replace(/[&<>"']/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
+  const ago = at => at != null && Number.isFinite(Number(at)) ? `${Math.max(0,Math.floor((Date.now()-Number(at))/1000))}s ago` : '—';
+  function tradeRow(position, open) {
+    const color = position.side === 'UP' ? 'green' : 'red';
+    const value = open ? position.unrealizedPnl : position.pnl;
+    const profit = value == null ? 'P&amp;L pending' : `${Number(value) >= 0 ? '+' : '−'}${money(Math.abs(Number(value)))}`;
+    const detail = open
+      ? `${Number(position.shares).toFixed(0)} shares · entry ${price(position.entryPrice)} · signal ${esc(position.signalSide)} ${price(position.signalAsk)} · held to resolution`
+      : `${Number(position.initialShares ?? position.shares ?? 0).toFixed(0)} shares · entry ${price(position.entryPrice)} · signal ${esc(position.signalSide)} ${price(position.signalAsk)} · resolved ${esc(position.winner || 'official result')}`;
+    return `<div class="row"><div class="rowMain"><b class="${color}">${esc(position.side)} ${esc(position.title || '')}</b><small>${detail}</small></div><b class="${value == null ? '' : Number(value) >= 0 ? 'green' : 'red'}">${profit}</b></div>`;
+  }
+  function render(state) {
+    const account = state.accounts?.['15m'] || {};
+    const window = state.currentWindow || {};
+    const positions = account.positions || [];
+    const history = account.history || [];
+    $('status').textContent = state.status || 'UNKNOWN';
+    $('status').className = `badge ${state.status === 'RUNNING' ? 'good' : 'warn'}`;
+    $('balance').textContent = money(account.settledBalance);
+    $('cash').textContent = money(account.cash);
+    const pnl = Number(account.realizedPnl) || 0;
+    $('pnl').textContent = `${pnl >= 0 ? '+' : '−'}${money(Math.abs(pnl))}`;
+    $('pnl').className = pnl >= 0 ? 'green' : 'red';
+    $('record').textContent = `${account.totalClosed || 0} · ${account.wins || 0} · ${account.losses || 0}`;
+    $('fees').textContent = money(account.fees);
+    $('entryCount').textContent = `${Number(window.entriesOpened) || 0} / ${Number(window.maxFilledEntries) || 3}`;
+    $('marketTitle').textContent = window.title || 'Finding current BTC 15-minute market';
+    $('clock').textContent = window.secondsElapsed != null && Number.isFinite(Number(window.secondsElapsed))
+      ? `${Math.floor(window.secondsElapsed/60)}:${String(window.secondsElapsed%60).padStart(2,'0')} elapsed · ${window.secondsRemaining || 0}s remaining`
+      : 'Waiting for market discovery';
+    $('marketStatus').textContent = window.status || state.lastError || 'Waiting for Polymarket CLOB books.';
+    $('marketStatus').className = `notice ${state.lastError ? 'warn' : 'good'}`;
+    const feed = state.feed || {};
+    $('ws').textContent = `CLOB WS ${feed.status || 'WAITING'}`;
+    $('ws').className = `badge ${feed.status === 'CONNECTED' ? 'good' : 'warn'}`;
+    for (const side of ['UP','DOWN']) {
+      const key = side.toLowerCase(), quote = window.quotes?.[side] || {};
+      $(`${key}Ask`).textContent = price(quote.bestAsk);
+      $(`${key}Meta`).textContent = `Best ask ${price(quote.bestAsk)} · best bid ${price(quote.bestBid)}`;
+      $(`${key}Age`).textContent = ago(quote.exchangeAt);
+    }
+    const decision = window.decision;
+    $('decision').textContent = window.entryCapReached
+      ? 'Three filled entries reached; all shares wait for official resolution.'
+      : decision
+        ? `${decision.status}${decision.signalSide ? ` · cheaper ${decision.signalSide} ${price(decision.signalAsk)}` : ''}${decision.side ? ` · bought ${decision.side}` : ''}${Number.isFinite(Number(decision.shares)) ? ` · ${Number(decision.shares).toFixed(0)} shares` : ''}${Number.isFinite(Number(decision.averageEntryPrice)) ? ` · avg ${price(decision.averageEntryPrice)}` : ''}`
+        : 'Waiting for a cheaper ask strictly between $0.20 and $0.40.';
+    $('positionCount').textContent = `${positions.length} open`;
+    $('positions').innerHTML = positions.length ? positions.map(position => tradeRow(position, true)).join('') : '<div class="empty">No open positions</div>';
+    $('tradeCount').textContent = `${account.totalClosed || history.length} total`;
+    $('history').innerHTML = history.length ? history.slice(0,10).map(position => tradeRow(position, false)).join('') : '<div class="empty">No closed trades yet</div>';
+    const reset = state.ledgerReset;
+    $('migration').hidden = !reset?.requestId;
+    if (reset?.requestId) $('migration').textContent = `Paper history reset to $${Number(reset.initialCapital || 10000).toLocaleString()}. Archived ${Number(reset.archivedClosed) || 0} closed trades and ${Number(reset.archivedOpen) || 0} open positions.`;
+  }
+  let busy = false;
+  async function refresh() {
+    if (busy) return;
+    busy = true;
+    try {
+      const response = await fetch('/api/dashboard-state', {cache:'no-store'});
+      if (!response.ok) throw new Error('Dashboard state unavailable');
+      render(await response.json());
+    } catch (error) {
+      $('status').textContent = 'API ERROR';
+      $('status').className = 'badge bad';
+      $('marketStatus').textContent = error.message;
+      $('marketStatus').className = 'notice warn';
+    } finally { busy = false; }
+  }
+  refresh();
+  setInterval(refresh, 1500);
+})();
+</script>
+</body>
+</html>

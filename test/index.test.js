@@ -23,15 +23,17 @@ function makeStubBot() {
   };
 }
 
-test('production startup selects the paper-only 15-minute CLOB dip-recovery bot', () => {
+test('production startup selects the paper-only 15-minute opposite-cheap-side bot', () => {
   const source = fs.readFileSync(require.resolve('../index'), 'utf8')
-    + fs.readFileSync(require.resolve('../dip-recovery-15m-bot'), 'utf8');
-  assert.match(source, /const Bot = DipRecovery15mBot/);
+    + fs.readFileSync(require.resolve('../opposite-cheap-side-15m-bot'), 'utf8');
+  assert.match(source, /const Bot = OppositeCheapSide15mBot/);
   assert.match(source, /entryMinAsk: ENTRY_MIN_ASK/);
   assert.match(source, /entryMaxAsk: ENTRY_MAX_ASK/);
-  assert.match(source, /recoveryProfitTargetUsd: RECOVERY_PROFIT_TARGET/);
-  assert.match(source, /No wallet signing or live orders/i);
-  assert.doesNotMatch(source, /DIP_THRESHOLD/);
+  assert.match(source, /entryDelaySeconds: ENTRY_DELAY_MS \/ 1000/);
+  assert.match(source, /entryIntervalSeconds: ENTRY_INTERVAL_MS \/ 1000/);
+  assert.match(source, /maxFilledEntriesPerWindow: MAX_FILLED_ENTRIES_PER_WINDOW/);
+  assert.match(source, /liveTradingEnabled: false/);
+  assert.doesNotMatch(source, /recoveryProfitTargetUsd/);
 });
 
 test('one-minute pattern archives the old ledger, resets to $5,000 once, then restores', async () => {

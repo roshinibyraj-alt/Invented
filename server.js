@@ -5,7 +5,7 @@ const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 
-const PAIRED_HTML = fs.readFileSync(path.join(__dirname, 'public', 'dip-recovery-15m-dashboard.html'));
+const PAIRED_HTML = fs.readFileSync(path.join(__dirname, 'public', 'opposite-cheap-side-15m-dashboard.html'));
 function hasValidBearerToken(req, expectedToken) {
   const header = req.headers.authorization || '';
   const match = /^Bearer ([^\s]+)$/i.exec(header);
@@ -92,6 +92,8 @@ function compactDashboardState(state) {
       'shares', 'initialShares', 'requestedShares', 'entryPrice', 'entryMaxPrice', 'cost', 'totalCost', 'grossCost',
       'entryFees', 'exitFees', 'unrealizedPnl', 'mark',
       'entryNumberInWindow', 'entryModel', 'dipThreshold', 'remainingShares',
+       'triggerSlotIndex', 'signalSlotStartedAt', 'signalSlotExpiresAt',
+       'isPartialFill', 'unfilledShares',
       'soldShares', 'stopLossBid', 'stopLossActive', 'stopLossState',
       'stopLossTriggeredAt', 'stopLossTriggerBid', 'stopLossLastBookAt',
       'exitReason', 'exitPrice', 'pnl', 'proceeds', 'payout', 'exitFills',
@@ -134,6 +136,8 @@ function compactDashboardState(state) {
       'timeframe', 'marketId', 'marketSlug', 'title', 'tokenId',
        'entryNumberInWindow', 'entryModel', 'dipThreshold', 'remainingShares',
        'soldShares', 'stopLossBid', 'stopLossState', 'stopLossTriggeredAt',
+        'triggerSlotIndex', 'signalSlotStartedAt', 'signalSlotExpiresAt',
+        'isPartialFill', 'unfilledShares',
        'stopLossTriggerBid', 'exitReason', 'exitPrice', 'exitFills',
        'pnl', 'initialShares', 'shares',
        'stopLossBid', 'stopLossActive', 'stopLossState', 'stopLossTriggeredAt', 'stopLossTriggerBid',
@@ -234,6 +238,8 @@ function compactDashboardState(state) {
       'dipThreshold',
        'sharesPerEntry', 'maxEntriesPerSide', 'maxEntriesPerWindow',
       'stopLossBestBid',
+      'signalSource', 'orderType', 'entryIntervalSeconds', 'entrySlotsPerWindow',
+      'maxFilledEntriesPerWindow', 'paperOnly',
     ]),
     feed: state.feed || null,
     model: pick(state.model, [
@@ -287,6 +293,12 @@ function compactDashboardState(state) {
       secondsRemaining: sourceWindow.secondsRemaining,
       entryDelaySeconds: sourceWindow.entryDelaySeconds,
       entryDelayRemainingSeconds: sourceWindow.entryDelayRemainingSeconds,
+      entryIntervalSeconds: sourceWindow.entryIntervalSeconds,
+      entrySlotsPerWindow: sourceWindow.entrySlotsPerWindow,
+      maxFilledEntries: sourceWindow.maxFilledEntries,
+      entryCapReached: sourceWindow.entryCapReached,
+      activeEntrySlotIndex: sourceWindow.activeEntrySlotIndex,
+      lastEntrySlotIndex: sourceWindow.lastEntrySlotIndex,
       entriesAllowed: sourceWindow.entriesAllowed,
       entriesRemaining: sourceWindow.entriesRemaining,
       entryPriceCap: sourceWindow.entryPriceCap,

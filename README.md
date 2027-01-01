@@ -1,18 +1,17 @@
-# BTC 15-minute dip-recovery paper bot
+# BTC 15-minute opposite-cheap-side paper bot
 
 This service paper-trades Polymarket BTC 15-minute UP/DOWN markets using only Polymarket CLOB prices and books. It never connects to a wallet, signs, or submits live orders.
 
 ## Active strategy
 
-- Track UP and DOWN CLOB asks independently from each 15-minute window open. Arm a side only when its best ask falls strictly below `$0.40`.
-- Do not enter during the first 90 seconds. Keep tracking dips during that period.
-- After 90 seconds, buy exactly 300 shares of the same side whose ask dipped when its fresh best ask is between `$0.70` and `$0.72`, inclusive.
-- Allow at most one filled entry per window. The first side to complete its qualifying entry uses the slot; the opposite side is blocked for the rest of that window. A dip does not carry into a later window.
-- Require a fresh matching book, full visible ask depth for all 300 shares at or below `$0.72`, and enough cash for the complete order plus fees. No partial buy is recorded.
-- Trigger a stop when the held side's fresh best bid reaches `$0.50` or lower. Sell available visible bids at their actual prices and fees; any unsold shares remain open with the stop active and can settle at window end.
-- Preserve historical first-entry and second-entry win rates on the dashboard. The second-entry bucket only reflects trades recorded before the one-entry-per-window rule; new windows can add only first entries.
+- Use 15-minute BTC UP/DOWN markets and wait until 9:00 elapsed before opening entry blocks.
+- Open eight 45-second signal blocks from 9:00 through 14:15. A block remains active until its next boundary so a later fresh quote can still trigger it.
+- Compare fresh UP and DOWN best asks. When the cheaper ask is strictly above `$0.20` and strictly below `$0.40`, immediately buy up to 300 shares of the opposite side. The purchased side does not need to be in the signal band.
+- Allow at most three filled entries per window. Missed blocks do not count; a partial fill counts once.
+- Simulate a marketable taker buy against visible asks and apply the market fee schedule. Thin depth or limited cash may result in a partial fill.
+- Do not place take-profit or stop-loss orders. Hold filled shares until official market resolution.
 
-The mobile dashboard displays live CLOB prices, WebSocket status, both side states, the 90-second entry delay, historical first/second-entry win rates, open positions, stop status, recent closed trades, realized P&L, and paper cash. Restoring this strategy archives the newer ledger and preserves its cash, trade history, and open positions while returning active stops to `$0.50`. This simulation is not a profitability guarantee.
+The mobile dashboard displays live CLOB prices, WebSocket status, the active 45-second block, entries used out of three, open positions, recent closed trades, realized P&L, and paper cash. The strategy reset archives the previous ledger and starts a clean `$10,000` paper account. This simulation is not a profitability guarantee.
 
 ## Run
 

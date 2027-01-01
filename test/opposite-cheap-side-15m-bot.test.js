@@ -1,0 +1,227 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const OppositeCheapSide15mBot = require('../opposite-cheap-side-15m-bot');
+const { restoreOrResetLedger } = require('../index');
+
+const WINDOW = 15 * 60_000;
+const START = Math.floor(1_800_000_450_000 / WINDOW) * WINDOW;
+
+function makeHarness({ feeSchedule = null, feesEnabled = false, ledgerStore = null } = {}) {
+  let now = START + 1000;
+  const market = {
+    id: `btc-15m-${START}`,
+    slug: `btc-updown-15m-${START}`,
+    title: 'BTC Up or Down',
+    start: START,
+    end: START + WINDOW,
+    tokens: { UP: 'up-token', DOWN: 'down-token' },
+    feesEnabled,
+    feeSchedule,
+    raw: { acceptingOrders: true, closed: false },
+  };
+  const bot = new OppositeCheapSide15mBot({ now: () => now, marketData: {}, ledgerStore });
+  const record = bot.records['15m'];
+  record.market = market;
+
+  function setQuote(side, ask, {
+    bid = Math.max(0.01, ask - 0.01),
+    depth = 5000,
+    asks = null,
+  } = {}) {
+    record.quotes[side] = {
+      tokenId: market.tokens[side],
+      bestAsk: ask,
+      bestBid: bid,
+      asks: asks || [{ price: ask, size: depth }],
+      bids: [{ price: bid, size: 5000 }],
+      updatedAt: now,
+      exchangeAt: now,
+    };
+  }
+
+  function quoteBoth(offset, upAsk, downAsk, options = {}) {
+    now = START + offset;
+    setQuote('UP', upAsk, options.up || {});
+    setQuote('DOWN', downAsk, options.down || {});
+    bot.consider('15m', now);
+  }
+
+  return {
+    bot,
+    market,
+    record,
+    quoteBoth,
+    setNow(value) { now = value; },
+    setQuote,
+    now: () => now,
+  };
+}
+
+const open = bot => bot.accounts['15m'].positions;
+
+test('uses the 15-minute window with a three-times-scaled entry schedule', () => {
+  const strategy = OppositeCheapSide15mBot.STRATEGY;
+  assert.equal(strategy.windowDurationMs, WINDOW);
+  assert.equal(strategy.entryDelaySeconds, 540);
+  assert.equal(strategy.entryIntervalSeconds, 45);
+  assert.equal(strategy.entrySlotsPerWindow, 8);
+  assert.equal(strategy.maxFilledEntriesPerWindow, 3);
+  assert.equal(strategy.startingCapital, 10_000);
+  assert.equal(strategy.liveTradingEnabled, false);
+});
+
+test('waits until 9:00, signals on the cheaper ask, and buys the opposite side', () => {
+  const h = makeHarness();
+  h.quoteBoth(539_999, 0.30, 0.70);
+  assert.equal(open(h.bot).length, 0);
+
+  h.quoteBoth(540_000, 0.30, 0.70);
+  const position = open(h.bot)[0];
+  assert.equal(position.side, 'DOWN');
+  assert.equal(position.signalSide, 'UP');
+  assert.equal(position.signalAsk, 0.30);
+  assert.equal(position.entryAsk, 0.70, 'the bought side is not restricted to the signal band');
+  assert.equal(position.shares, 300);
+  assert.equal(position.triggerSlotIndex, 0);
+  assert.equal(h.bot.snapshot().currentWindow.entriesOpened, 1);
+});
+
+test('requires a strict signal band and rejects tied asks', () => {
+  for (const [up, down] of [
+    [0.30, 0.30],
+    [0.20, 0.70],
+    [0.40, 0.70],
+    [0.70, 0.40],
+  ]) {
+    const h = makeHarness();
+    h.quoteBoth(540_000, up, down);
+    assert.equal(open(h.bot).length, 0, `${up}/${down}`);
+  }
+});
+
+test('keeps each 45-second signal active until its boundary and caps filled entries at three', () => {
+  const h = makeHarness();
+  h.quoteBoth(540_000, 0.45, 0.70);
+  assert.equal(open(h.bot).length, 0);
+  h.quoteBoth(584_999, 0.39, 0.70);
+  assert.equal(open(h.bot).length, 1);
+  h.quoteBoth(584_999, 0.39, 0.70);
+  assert.equal(open(h.bot).length, 1, 'one slot cannot fill twice');
+
+  h.quoteBoth(585_000, 0.39, 0.70);
+  h.quoteBoth(630_000, 0.39, 0.70);
+  h.quoteBoth(675_000, 0.39, 0.70);
+  assert.equal(open(h.bot).length, 3);
+  const state = h.bot.snapshot();
+  assert.equal(state.currentWindow.entriesOpened, 3);
+  assert.equal(state.currentWindow.maxFilledEntries, 3);
+  assert.equal(state.currentWindow.entryCapReached, true);
+  assert.match(state.currentWindow.status, /Three-trade cap reached/);
+});
+
+test('missed signal blocks do not count toward the cap', () => {
+  const h = makeHarness();
+  h.quoteBoth(540_000, 0.45, 0.70);
+  h.quoteBoth(585_000, 0.45, 0.70);
+  h.quoteBoth(600_000, 0.39, 0.70);
+  assert.equal(open(h.bot).length, 1);
+  assert.equal(open(h.bot)[0].triggerSlotIndex, 1);
+  assert.equal(h.bot.snapshot().currentWindow.entriesOpened, 1);
+});
+
+test('a partial visible-depth fill counts as one entry and records taker fees', () => {
+  const h = makeHarness({
+    feesEnabled: true,
+    feeSchedule: { rate: 0.05, exponent: 1 },
+  });
+  h.quoteBoth(540_000, 0.30, 0.70, {
+    down: { depth: 120 },
+  });
+  const [position] = open(h.bot);
+  assert.equal(position.shares, 120);
+  assert.equal(position.requestedShares, 300);
+  assert.equal(position.unfilledShares, 180);
+  assert.equal(position.isPartialFill, true);
+  assert.equal(position.entryFees, 1.26);
+  assert.equal(h.bot.snapshot().currentWindow.entriesOpened, 1);
+});
+
+test('reset archives the existing 15-minute history and starts a clean $10,000 account', async () => {
+  let archived = null;
+  let saved = null;
+  const store = {
+    async archive(ledger) {
+      archived = structuredClone(ledger);
+      return '/data/paper-ledger.archive-prior-15m-history.json';
+    },
+    async save(ledger) { saved = structuredClone(ledger); },
+  };
+  const previousLedger = {
+    strategyId: 'invented-btc15m-independent-dip-recovery-stop-050-paper-v1',
+    historyResetRequestId: 'invented-btc15m-no-dip-recovery-reset-20261231-v1',
+    accounts: {
+      '15m': {
+        initialCapital: 10_000,
+        cash: 4_862.59,
+        positions: [],
+        history: [{ id: 'old-trade-1', pnl: -100 }, { id: 'old-trade-2', pnl: -50 }],
+        equityCurve: [{ at: START, equity: 4_862.59 }],
+      },
+    },
+  };
+  const bot = new OppositeCheapSide15mBot({ now: () => START, marketData: {}, ledgerStore: store });
+  const result = await restoreOrResetLedger(bot, previousLedger, OppositeCheapSide15mBot.STRATEGY.id);
+  assert.equal(result, 'reset');
+  assert.equal(archived.accounts['15m'].history.length, 2);
+  assert.equal(saved.accounts['15m'].initialCapital, 10_000);
+  assert.equal(saved.accounts['15m'].cash, 10_000);
+  assert.deepEqual(saved.accounts['15m'].positions, []);
+  assert.deepEqual(saved.accounts['15m'].history, []);
+  assert.equal(saved.ledgerReset.archivedClosed, 2);
+  assert.equal(saved.ledgerReset.archiveFile, 'paper-ledger.archive-prior-15m-history.json');
+  assert.equal(saved.historyResetRequestId, OppositeCheapSide15mBot.RESET_REQUEST_ID);
+
+  const restarted = new OppositeCheapSide15mBot({ now: () => START + 1, marketData: {}, ledgerStore: store });
+  assert.equal(
+    await restoreOrResetLedger(restarted, saved, OppositeCheapSide15mBot.STRATEGY.id),
+    'restored',
+  );
+  assert.equal(restarted.accounts['15m'].cash, 10_000);
+  assert.equal(restarted.accounts['15m'].history.length, 0);
+});
+
+test('refuses to archive an unrecognized paper ledger during the strategy replacement', async () => {
+  let archiveCalls = 0;
+  const bot = new OppositeCheapSide15mBot({
+    now: () => START,
+    marketData: {},
+    ledgerStore: { async archive() { archiveCalls += 1; } },
+  });
+  await assert.rejects(
+    restoreOrResetLedger(bot, { strategyId: 'unrecognized-ledger', accounts: {} }, OppositeCheapSide15mBot.STRATEGY.id),
+    /unexpected paper ledger/,
+  );
+  assert.equal(archiveCalls, 0);
+});
+
+test('a restarted window keeps its three-entry cap', async () => {
+  let saved = null;
+  const store = { async save(ledger) { saved = structuredClone(ledger); } };
+  const h = makeHarness({ ledgerStore: store });
+  h.bot.archiveAndResetPaperHistory(null, null, OppositeCheapSide15mBot.RESET_REQUEST_ID);
+  for (let index = 0; index < 3; index += 1) {
+    h.quoteBoth(540_000 + index * 45_000, 0.30, 0.70);
+  }
+  await h.bot.flushLedger();
+
+  const restored = new OppositeCheapSide15mBot({ now: h.now, marketData: {}, ledgerStore: store });
+  restored.restoreLedger(saved);
+  restored.records['15m'].market = h.market;
+  restored.records['15m'].status = 'Restored current market';
+  restored.consider('15m', START + 675_000);
+  assert.equal(open(restored).length, 3);
+  assert.equal(restored.snapshot().currentWindow.entriesOpened, 3);
+  assert.equal(restored.snapshot().currentWindow.entryCapReached, true);
+});

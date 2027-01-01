@@ -16,6 +16,7 @@ const ClobDipStrategyBot = require('./clob-dip-strategy-bot');
 const FairValueEdgeBot = require('./fair-value-edge-bot');
 const MacdEma15mBot = require('./macd-ema-15m-bot');
 const DipRecovery15mBot = require('./dip-recovery-15m-bot');
+const OppositeCheapSide15mBot = require('./opposite-cheap-side-15m-bot');
 const WICK_STRATEGY_ID = WickReclaimBot.STRATEGY.id;
 const WICK_HISTORY_RESET_REQUEST_ID = WickReclaimBot.RESET_REQUEST_ID;
 const PRICE_RECOVERY_STRATEGY_ID = PostOpenThresholdBot.STRATEGY.id;
@@ -23,6 +24,37 @@ const PRICE_RECOVERY_RESET_REQUEST_ID = PostOpenThresholdBot.RESET_REQUEST_ID;
 const PREVIOUS_PRICE_RECOVERY_STRATEGY_ID = PostOpenThresholdBot.PREVIOUS_STRATEGY_ID;
 async function restoreOrResetLedger(bot, savedLedger, strategyId) {
   const savedStrategyId = savedLedger?.snapshot?.strategy?.id || savedLedger?.strategyId;
+  if (strategyId === OppositeCheapSide15mBot.STRATEGY.id) {
+    if (savedLedger && savedStrategyId === strategyId
+      && savedLedger.historyResetRequestId === OppositeCheapSide15mBot.RESET_REQUEST_ID) {
+      bot.restoreLedger(savedLedger);
+      await bot.flushLedger();
+      return 'restored';
+    }
+    if (savedLedger && savedStrategyId === strategyId
+      && savedLedger.historyResetRequestId !== OppositeCheapSide15mBot.PREVIOUS_RESET_REQUEST_ID) {
+      throw new Error('The 15-minute opposite-cheap-side ledger has an unexpected reset marker; history was left untouched.');
+    }
+    if (savedLedger && savedStrategyId !== strategyId
+      && !OppositeCheapSide15mBot.PREVIOUS_STRATEGY_IDS.includes(savedStrategyId)) {
+      throw new Error(`Cannot replace the unexpected paper ledger (${savedStrategyId || 'unknown strategy'}); the ledger was left untouched.`);
+    }
+    let archiveFile = null;
+    if (savedLedger) {
+      if (!bot.ledgerStore?.archive) {
+        throw new Error('Cannot replace the 15-minute strategy without archiving the complete previous ledger.');
+      }
+      const archivePath = await bot.ledgerStore.archive(savedLedger);
+      archiveFile = archivePath ? require('node:path').basename(archivePath) : null;
+    }
+    bot.archiveAndResetPaperHistory(
+      savedLedger,
+      archiveFile,
+      OppositeCheapSide15mBot.RESET_REQUEST_ID,
+    );
+    await bot.flushLedger();
+    return savedLedger ? 'reset' : 'fresh';
+  }
   if (strategyId === DipRecovery15mBot.STRATEGY.id) {
     if (savedLedger && savedStrategyId === strategyId
       && savedLedger.historyResetRequestId === DipRecovery15mBot.RESET_REQUEST_ID) {
@@ -483,7 +515,7 @@ async function main() {
     return;
   }
 
-  const Bot = DipRecovery15mBot;
+  const Bot = OppositeCheapSide15mBot;
   const startServer = require('./server');
   const fs = require('node:fs');
   const path = require('node:path');
@@ -503,7 +535,7 @@ async function main() {
   bot.start();
   const server = startServer(bot, process.env.PORT || 3000);
 
-  console.log('MODE: PAPER ONLY -- BTC 15m: after 90 seconds buy the first side with an ask from $0.70 through $0.72; stop at a $0.50 best bid; after a stop, recover losses plus $10 with no size limit. No wallet signing or live orders.');
+  console.log('MODE: PAPER ONLY -- BTC 15m: from 9:00 in 45-second signal blocks, buy up to 300 shares opposite the cheaper ask when it is strictly between $0.20 and $0.40; stop after three filled entries per window and hold to resolution. No wallet signing or live orders.');
 
   let stopping = false;
   const shutdown = async () => {
@@ -540,4 +572,5 @@ module.exports = {
   CLOB_DIP_STRATEGY_RESET_REQUEST_ID: ClobDipStrategyBot.RESET_REQUEST_ID,
   MACD_EMA_15M_RESET_REQUEST_ID: MacdEma15mBot.RESET_REQUEST_ID,
   DIP_RECOVERY_15M_STRATEGY_ID: DipRecovery15mBot.STRATEGY.id,
+  OPPOSITE_CHEAP_SIDE_15M_STRATEGY_ID: OppositeCheapSide15mBot.STRATEGY.id,
 };
