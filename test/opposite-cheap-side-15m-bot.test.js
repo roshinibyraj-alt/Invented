@@ -8,7 +8,13 @@ const { restoreOrResetLedger } = require('../index');
 const WINDOW = 15 * 60_000;
 const START = Math.floor(1_800_000_450_000 / WINDOW) * WINDOW;
 
-function makeHarness({ feeSchedule = null, feesEnabled = false, ledgerStore = null } = {}) {
+function makeHarness({
+  feeSchedule = null,
+  feesEnabled = false,
+  ledgerStore = null,
+  mode = 'ACTIVE',
+  activeSharesPerEntry = 300,
+} = {}) {
   let now = START + 1000;
   const market = {
     id: `btc-15m-${START}`,
@@ -22,6 +28,8 @@ function makeHarness({ feeSchedule = null, feesEnabled = false, ledgerStore = nu
     raw: { acceptingOrders: true, closed: false },
   };
   const bot = new OppositeCheapSide15mBot({ now: () => now, marketData: {}, ledgerStore });
+  bot.activationState.mode = mode;
+  bot.activationState.activeSharesPerEntry = activeSharesPerEntry;
   const record = bot.records['15m'];
   record.market = market;
 
@@ -70,6 +78,109 @@ test('uses the 15-minute window with a three-times-scaled entry schedule', () =>
   assert.equal(strategy.maxFilledEntriesPerWindow, 3);
   assert.equal(strategy.startingCapital, 10_000);
   assert.equal(strategy.liveTradingEnabled, false);
+  assert.equal(strategy.baseSharesPerEntry, 300);
+  assert.equal(strategy.winningSharesPerEntry, 600);
+  assert.match(strategy.activationRule, /losing shadow window activates the next window/);
+});
+
+test('starts in shadow mode and records qualifying entries without changing the paper account', () => {
+  const h = makeHarness({ mode: 'SHADOW' });
+  h.quoteBoth(540_000, 0.30, 0.70);
+
+  assert.equal(open(h.bot).length, 0);
+  assert.equal(h.bot.shadowPositions.length, 1);
+  assert.equal(h.bot.shadowPositions[0].shares, 300);
+  assert.equal(h.bot.accounts['15m'].cash, 10_000);
+  assert.equal(h.bot.snapshot().activation.mode, 'SHADOW');
+  assert.equal(h.bot.snapshot().currentWindow.executionMode, 'SHADOW');
+});
+
+test('applies the shadow-loss and active 300/600 transitions by window net', () => {
+  const bot = new OppositeCheapSide15mBot({ now: () => START, marketData: {} });
+
+  bot.applyWindowOutcome('SHADOW', START, -40);
+  assert.equal(bot.activationState.mode, 'ACTIVE');
+  assert.equal(bot.activationState.activeSharesPerEntry, 300);
+
+  bot.applyWindowOutcome('ACTIVE', START + WINDOW, 22);
+  assert.equal(bot.activationState.mode, 'ACTIVE');
+  assert.equal(bot.activationState.activeSharesPerEntry, 600);
+
+  bot.applyWindowOutcome('ACTIVE', START + 2 * WINDOW, 18);
+  assert.equal(bot.activationState.activeSharesPerEntry, 600, 'wins do not compound past 600 shares');
+
+  bot.applyWindowOutcome('ACTIVE', START + 3 * WINDOW, -12);
+  assert.equal(bot.activationState.mode, 'SHADOW');
+  assert.equal(bot.activationState.activeSharesPerEntry, 300);
+});
+
+test('a resolved losing shadow window activates the next window', async () => {
+  const h = makeHarness({ mode: 'SHADOW' });
+  h.quoteBoth(540_000, 0.30, 0.70);
+  h.bot.data = {
+    async getMarket(id) { return { id, winner: 'UP' }; },
+    resolvedWinner(market) { return market.winner; },
+  };
+
+  h.setNow(START + WINDOW + 20_000);
+  await h.bot.settle(h.now());
+
+  assert.equal(h.bot.shadowPositions.length, 0);
+  assert.equal(h.bot.shadowHistory.length, 1);
+  assert.equal(h.bot.shadowHistory[0].pnl, -210);
+  assert.equal(h.bot.activationState.mode, 'ACTIVE');
+  assert.equal(h.bot.activationState.activeSharesPerEntry, 300);
+  assert.equal(h.bot.windowSchedules[String(START)].outcomeApplied, true);
+});
+
+test('combines all active fills before deciding whether a window was a win or loss', () => {
+  const h = makeHarness();
+  h.quoteBoth(540_000, 0.30, 0.70);
+  h.quoteBoth(585_000, 0.30, 0.70);
+  const account = h.bot.accounts['15m'];
+  const schedule = h.bot.windowSchedules[String(START)];
+  const [first, second] = account.positions;
+  account.history = [
+    { ...first, pnl: 80 },
+    { ...second, pnl: -25 },
+  ];
+  account.positions = [];
+
+  h.bot.applyCompletedWindowOutcomes();
+
+  assert.equal(schedule.outcomeApplied, true);
+  assert.equal(schedule.outcomePnl, 55);
+  assert.equal(h.bot.activationState.mode, 'ACTIVE');
+  assert.equal(h.bot.activationState.activeSharesPerEntry, 600);
+});
+
+test('persists shadow positions and activation mode through a restart', async () => {
+  let saved = null;
+  const store = { async save(ledger) { saved = structuredClone(ledger); } };
+  const h = makeHarness({ mode: 'SHADOW', ledgerStore: store });
+  h.bot.archiveAndResetPaperHistory(null, null, OppositeCheapSide15mBot.RESET_REQUEST_ID);
+  h.quoteBoth(540_000, 0.30, 0.70);
+  await h.bot.flushLedger();
+
+  const restored = new OppositeCheapSide15mBot({ now: h.now, marketData: {}, ledgerStore: store });
+  restored.restoreLedger(saved);
+  restored.records['15m'].market = h.market;
+  restored.records['15m'].status = 'Restored current market';
+  restored.consider('15m', START + 540_000);
+
+  assert.equal(restored.activationState.mode, 'SHADOW');
+  assert.equal(restored.shadowPositions.length, 1);
+  assert.equal(restored.shadowPositions[0].shares, 300);
+  assert.equal(restored.snapshot().currentWindow.entriesOpened, 1);
+});
+
+test('uses 600 shares per entry after an active winning window', () => {
+  const h = makeHarness({ activeSharesPerEntry: 600 });
+  h.quoteBoth(540_000, 0.30, 0.70);
+
+  const [position] = open(h.bot);
+  assert.equal(position.requestedShares, 600);
+  assert.equal(position.shares, 600);
 });
 
 test('waits until 9:00, signals on the cheaper ask, and buys the opposite side', () => {
@@ -159,8 +270,8 @@ test('reset archives the existing 15-minute history and starts a clean $10,000 a
     async save(ledger) { saved = structuredClone(ledger); },
   };
   const previousLedger = {
-    strategyId: 'invented-btc15m-independent-dip-recovery-stop-050-paper-v1',
-    historyResetRequestId: 'invented-btc15m-no-dip-recovery-reset-20261231-v1',
+    strategyId: 'invented-btc15m-opposite-cheap-side-45s-paper-v1',
+    historyResetRequestId: 'invented-btc15m-opposite-cheap-side-15m-reset-20270101-v1',
     accounts: {
       '15m': {
         initialCapital: 10_000,
@@ -182,6 +293,10 @@ test('reset archives the existing 15-minute history and starts a clean $10,000 a
   assert.equal(saved.ledgerReset.archivedClosed, 2);
   assert.equal(saved.ledgerReset.archiveFile, 'paper-ledger.archive-prior-15m-history.json');
   assert.equal(saved.historyResetRequestId, OppositeCheapSide15mBot.RESET_REQUEST_ID);
+  assert.equal(saved.activationState.mode, 'SHADOW');
+  assert.equal(saved.activationState.activeSharesPerEntry, 300);
+  assert.deepEqual(saved.shadowPositions, []);
+  assert.deepEqual(saved.shadowHistory, []);
 
   const restarted = new OppositeCheapSide15mBot({ now: () => START + 1, marketData: {}, ledgerStore: store });
   assert.equal(
@@ -211,6 +326,7 @@ test('a restarted window keeps its three-entry cap', async () => {
   const store = { async save(ledger) { saved = structuredClone(ledger); } };
   const h = makeHarness({ ledgerStore: store });
   h.bot.archiveAndResetPaperHistory(null, null, OppositeCheapSide15mBot.RESET_REQUEST_ID);
+  h.bot.activationState.mode = 'ACTIVE';
   for (let index = 0; index < 3; index += 1) {
     h.quoteBoth(540_000 + index * 45_000, 0.30, 0.70);
   }

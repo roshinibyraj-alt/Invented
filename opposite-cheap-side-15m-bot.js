@@ -9,7 +9,8 @@ const ENTRY_DELAY_MS = 9 * 60_000;
 const ENTRY_INTERVAL_MS = 45_000;
 const ENTRY_MIN_ASK = 0.20;
 const ENTRY_MAX_ASK = 0.40;
-const SHARES_PER_ENTRY = 300;
+const BASE_SHARES_PER_ENTRY = 300;
+const WIN_SHARES_PER_ENTRY = 600;
 const MAX_FILLED_ENTRIES_PER_WINDOW = 3;
 const MAX_QUOTE_AGE_MS = 3_000;
 const FALLBACK_TAKER_FEE_RATE = 0.05;
@@ -18,13 +19,14 @@ const SIDES = Object.freeze(['UP', 'DOWN']);
 const ENTRY_SLOTS_PER_WINDOW = (WINDOW_DURATION_MS - ENTRY_DELAY_MS) / ENTRY_INTERVAL_MS;
 const PREVIOUS_STRATEGY_IDS = Object.freeze([
   'invented-btc15m-independent-dip-recovery-stop-050-paper-v1',
+  'invented-btc15m-opposite-cheap-side-45s-paper-v1',
 ]);
-const PREVIOUS_RESET_REQUEST_ID = 'invented-btc15m-opposite-cheap-side-reset-20270101-v0';
-const RESET_REQUEST_ID = 'invented-btc15m-opposite-cheap-side-15m-reset-20270101-v1';
+const PREVIOUS_RESET_REQUEST_ID = 'invented-btc15m-opposite-cheap-side-15m-reset-20270101-v1';
+const RESET_REQUEST_ID = 'invented-btc15m-shadow-loss-300-600-reset-20270102-v1';
 
 const STRATEGY = Object.freeze({
-  id: 'invented-btc15m-opposite-cheap-side-45s-paper-v1',
-  name: 'BTC 15m · opposite cheap-side buys',
+  id: 'invented-btc15m-shadow-loss-300-600-paper-v1',
+  name: 'BTC 15m · shadow-loss 300/600',
   mode: 'PAPER',
   liveTradingEnabled: false,
   timeframes: Object.freeze([TIMEFRAME]),
@@ -37,10 +39,13 @@ const STRATEGY = Object.freeze({
   entrySlotsPerWindow: ENTRY_SLOTS_PER_WINDOW,
   entryMinAsk: ENTRY_MIN_ASK,
   entryMaxAsk: ENTRY_MAX_ASK,
-  sharesPerEntry: SHARES_PER_ENTRY,
+  sharesPerEntry: BASE_SHARES_PER_ENTRY,
+  baseSharesPerEntry: BASE_SHARES_PER_ENTRY,
+  winningSharesPerEntry: WIN_SHARES_PER_ENTRY,
+  activationRule: 'Start in shadow mode with 300-share simulated entries. A net losing shadow window activates the next window at 300 shares. After an active winning window, use 600 shares and stay there after wins. The first active losing window returns the bot to shadow mode and resets the next activation to 300 shares.',
   maxFilledEntriesPerWindow: MAX_FILLED_ENTRIES_PER_WINDOW,
   entryBehavior: 'Starting at 9:00 elapsed, open an opposite-side buy signal block every 45 seconds through 14:15.',
-  entryRule: 'During each 45-second block, compare fresh UP and DOWN best asks. If the cheaper ask is strictly above $0.20 and below $0.40, immediately buy up to 300 shares of the opposite side. Allow at most three filled entries per 15-minute window; missed signals do not count, and a partial fill counts once.',
+  entryRule: 'During each 45-second block, compare fresh UP and DOWN best asks. If the cheaper ask is strictly above $0.20 and below $0.40, immediately buy the opposite side. Shadow entries simulate 300 shares. Active entries use 300 shares at activation, then 600 shares after a winning active window; stay at 600 after wins, and return to shadow after an active loss. Allow at most three filled entries per 15-minute window; missed signals do not count, and a partial fill counts once.',
   execution: 'Paper market buys consume visible asks and charge estimated taker fees. The opposite-side ask is not restricted to the signal band. Thin depth or limited cash may cause a partial fill.',
   exitRule: 'No take-profit or stop-loss. Hold all filled shares to official market resolution; a winning share pays $1 and a losing share pays $0.',
   paperOnly: true,
@@ -62,6 +67,20 @@ function emptyAccount() {
   };
 }
 
+function emptyActivationState() {
+  return {
+    mode: 'SHADOW',
+    activeSharesPerEntry: BASE_SHARES_PER_ENTRY,
+    modeSinceAt: null,
+    modeReason: 'Waiting for a losing shadow window.',
+    lastWindowMode: null,
+    lastWindowStart: null,
+    lastWindowPnl: null,
+    lastTransitionAt: null,
+    lastTransitionReason: 'Started in shadow mode.',
+  };
+}
+
 function feeScheduleFor(market) {
   if (market?.feesEnabled === false) return { rate: 0, exponent: 1 };
   const rate = Number(market?.feeSchedule?.rate ?? market?.takerFeeRate);
@@ -72,10 +91,12 @@ function feeScheduleFor(market) {
   };
 }
 
-function planMarketBuy(quote, market, cash) {
+function planMarketBuy(quote, market, cash, requestedShares = BASE_SHARES_PER_ENTRY) {
   if (!quote || !Array.isArray(quote.asks) || quote.bestAsk == null) return null;
+  const targetShares = Number(requestedShares);
+  if (!(targetShares > 0) || !Number.isFinite(targetShares)) return null;
   const schedule = feeScheduleFor(market);
-  let remaining = SHARES_PER_ENTRY;
+  let remaining = targetShares;
   let cost = 0;
   let fees = 0;
   const fills = [];
@@ -97,12 +118,12 @@ function planMarketBuy(quote, market, cash) {
     if (remaining <= EPS) break;
   }
 
-  const shares = SHARES_PER_ENTRY - remaining;
+  const shares = targetShares - remaining;
   const totalCost = cost + fees;
   if (!(shares > EPS) || totalCost > Number(cash) + EPS) return null;
   return {
     shares: round(shares),
-    requestedShares: SHARES_PER_ENTRY,
+    requestedShares: targetShares,
     cost: round(cost),
     fees: round(fees, 5),
     totalCost: round(totalCost),
@@ -131,6 +152,10 @@ class OppositeCheapSide15mBot extends CalibratedBot {
     this.accounts = { [TIMEFRAME]: emptyAccount() };
     this.useClobQuoteStream = true;
     this.windowSchedules = {};
+    this.activationState = emptyActivationState();
+    this.shadowPositions = [];
+    this.shadowHistory = [];
+    this.lastShadowSettlement = 0;
     this.ledgerReset = null;
     this.historyResetRequestId = null;
   }
@@ -142,7 +167,12 @@ class OppositeCheapSide15mBot extends CalibratedBot {
     }
     const account = saved.accounts[TIMEFRAME];
     if (!account || !Number.isFinite(Number(account.cash))
-      || !Array.isArray(account.positions) || !Array.isArray(account.history)) {
+      || !Array.isArray(account.positions) || !Array.isArray(account.history)
+      || !saved.activationState
+      || !['SHADOW', 'ACTIVE'].includes(saved.activationState.mode)
+      || ![BASE_SHARES_PER_ENTRY, WIN_SHARES_PER_ENTRY]
+        .includes(Number(saved.activationState.activeSharesPerEntry))
+      || !Array.isArray(saved.shadowPositions) || !Array.isArray(saved.shadowHistory)) {
       throw new Error('Invalid 15-minute opposite-cheap-side paper account.');
     }
     this.accounts = {
@@ -157,6 +187,10 @@ class OppositeCheapSide15mBot extends CalibratedBot {
     this.events = Array.isArray(saved.events) ? structuredClone(saved.events) : [];
     this.windowSchedules = saved.windowSchedules && typeof saved.windowSchedules === 'object'
       ? structuredClone(saved.windowSchedules) : {};
+    this.activationState = structuredClone(saved.activationState);
+    this.shadowPositions = structuredClone(saved.shadowPositions);
+    this.shadowHistory = structuredClone(saved.shadowHistory);
+    this.lastShadowSettlement = 0;
     this.ledgerReset = saved.ledgerReset || null;
     this.historyResetRequestId = saved.historyResetRequestId;
   }
@@ -172,6 +206,10 @@ class OppositeCheapSide15mBot extends CalibratedBot {
     this.accounts = { [TIMEFRAME]: emptyAccount() };
     this.events = [];
     this.windowSchedules = {};
+    this.activationState = emptyActivationState();
+    this.shadowPositions = [];
+    this.shadowHistory = [];
+    this.lastShadowSettlement = 0;
     this.ledgerReset = {
       requestId,
       at: Number(this.now()),
@@ -196,6 +234,9 @@ class OppositeCheapSide15mBot extends CalibratedBot {
       accounts: this.accounts,
       events: this.events,
       windowSchedules: this.windowSchedules,
+      activationState: this.activationState,
+      shadowPositions: this.shadowPositions,
+      shadowHistory: this.shadowHistory,
       ledgerReset: this.ledgerReset,
       historyResetRequestId: this.historyResetRequestId,
       savedAt: Number(this.now()),
@@ -212,6 +253,103 @@ class OppositeCheapSide15mBot extends CalibratedBot {
     }
   }
 
+  async settle(now) {
+    await super.settle(now);
+    if (now - this.lastShadowSettlement >= 10_000) {
+      this.lastShadowSettlement = now;
+      for (const position of [...this.shadowPositions]) {
+        if (now < Number(position.windowEnd)) continue;
+        position.status = 'AWAITING_RESOLUTION';
+        try {
+          const market = await this.data.getMarket(position.marketId);
+          if (String(market.id) !== String(position.marketId)) {
+            throw new Error('Shadow resolution market mismatch');
+          }
+          const winner = this.data.resolvedWinner(market);
+          if (!winner) continue;
+          const payout = winner === position.side ? Number(position.shares) : 0;
+          position.closedAt = Number(this.now());
+          position.winner = winner;
+          position.payout = payout;
+          position.pnl = payout - Number(position.totalCost);
+          position.status = 'SHADOW_RESOLVED';
+          this.shadowPositions = this.shadowPositions.filter(item => item.id !== position.id);
+          this.shadowHistory.unshift(position);
+          this.shadowHistory = this.shadowHistory.slice(0, 2000);
+          this.dirty = true;
+          this.log(`15m shadow ${position.side} resolved ${winner}: ${position.pnl >= 0 ? '+' : ''}$${position.pnl.toFixed(2)} after fees.`);
+        } catch (error) {
+          this.lastError = `Shadow resolution: ${error.message}`;
+        }
+      }
+    }
+    this.applyCompletedWindowOutcomes();
+  }
+
+  applyCompletedWindowOutcomes() {
+    const accountHistory = this.accounts[TIMEFRAME].history;
+    const schedules = Object.values(this.windowSchedules)
+      .sort((left, right) => Number(left.windowStart) - Number(right.windowStart));
+    for (const schedule of schedules) {
+      const entries = Array.isArray(schedule.entries) ? schedule.entries : [];
+      if (!schedule.executionMode || schedule.outcomeApplied || !entries.length) continue;
+      const source = schedule.executionMode === 'SHADOW' ? this.shadowHistory : accountHistory;
+      const byId = new Map(source.map(position => [position.id, position]));
+      const resolved = entries.map(entry => byId.get(entry.positionId)).filter(Boolean);
+      if (resolved.length < Number(schedule.entriesOpened || entries.length)) continue;
+      const pnl = round(resolved.reduce((total, position) => total + Number(position.pnl || 0), 0), 2);
+      schedule.outcomeApplied = true;
+      schedule.outcomePnl = pnl;
+      this.applyWindowOutcome(schedule.executionMode, Number(schedule.windowStart), pnl);
+      this.dirty = true;
+    }
+  }
+
+  applyWindowOutcome(mode, windowStart, pnl) {
+    const state = this.activationState;
+    const loss = pnl < -EPS;
+    const win = pnl > EPS;
+    state.lastWindowMode = mode;
+    state.lastWindowStart = windowStart;
+    state.lastWindowPnl = round(pnl, 2);
+
+    if (mode === 'SHADOW') {
+      if (loss) {
+        state.mode = 'ACTIVE';
+        state.activeSharesPerEntry = BASE_SHARES_PER_ENTRY;
+        state.modeSinceAt = Number(this.now());
+        state.lastTransitionAt = Number(this.now());
+        state.lastTransitionReason = `Shadow window lost $${Math.abs(pnl).toFixed(2)}; trading starts next window at 300 shares.`;
+        state.modeReason = 'Shadow loss detected; next eligible window starts active at 300 shares.';
+        this.log(`15m shadow window lost $${Math.abs(pnl).toFixed(2)}; activating the next window at 300 shares.`);
+      } else {
+        state.mode = 'SHADOW';
+        state.modeReason = `Shadow window ${win ? 'won' : 'finished flat'}; continue waiting for a losing window.`;
+        this.log(`15m shadow window ${win ? 'won' : 'finished flat'} at ${pnl >= 0 ? '+' : ''}$${pnl.toFixed(2)}; remain in shadow mode.`);
+      }
+      return;
+    }
+
+    if (loss) {
+      state.mode = 'SHADOW';
+      state.activeSharesPerEntry = BASE_SHARES_PER_ENTRY;
+      state.modeSinceAt = Number(this.now());
+      state.lastTransitionAt = Number(this.now());
+      state.lastTransitionReason = `Active window lost $${Math.abs(pnl).toFixed(2)}; returned to shadow mode.`;
+      state.modeReason = 'Active loss detected; waiting for a losing shadow window.';
+      this.log(`15m active window lost $${Math.abs(pnl).toFixed(2)}; returning to shadow mode and resetting to 300 shares.`);
+    } else if (win) {
+      state.mode = 'ACTIVE';
+      state.activeSharesPerEntry = WIN_SHARES_PER_ENTRY;
+      state.modeReason = `Active window won $${pnl.toFixed(2)}; next active window uses 600 shares.`;
+      this.log(`15m active window won $${pnl.toFixed(2)}; remaining active at 600 shares for the next window.`);
+    } else {
+      state.mode = 'ACTIVE';
+      state.modeReason = 'Active window finished flat; keep the current share size and remain active.';
+      this.log('15m active window finished flat; keeping the current share size and remaining active.');
+    }
+  }
+
   entrySlotAt(now, market) {
     const elapsed = now - Number(market.start);
     if (elapsed < ENTRY_DELAY_MS || elapsed >= WINDOW_DURATION_MS) return null;
@@ -225,19 +363,26 @@ class OppositeCheapSide15mBot extends CalibratedBot {
     const key = String(market.start);
     if (!this.windowSchedules[key]) {
       const account = this.accounts[TIMEFRAME];
-      const entries = [...account.positions, ...account.history]
+      const entries = [...account.positions, ...account.history,
+        ...this.shadowPositions, ...this.shadowHistory]
         .filter(position => Number(position.windowStart) === Number(market.start));
       const unique = [...new Map(entries.map(position => [position.id, position])).values()]
         .sort((left, right) => Number(left.openedAt || 0) - Number(right.openedAt || 0));
       this.windowSchedules[key] = {
         windowStart: Number(market.start),
+        executionMode: unique[0]?.paperMode || null,
+        sharesPerEntry: unique[0]?.requestedShares || null,
+        outcomeApplied: false,
+        outcomePnl: null,
         entriesOpened: unique.length,
         entries: unique.map((position, index) => ({
           positionId: position.id,
+          mode: position.paperMode || 'ACTIVE',
           side: position.side,
           signalSide: position.signalSide,
           signalAsk: position.signalAsk,
           shares: position.initialShares ?? position.shares,
+          requestedShares: position.requestedShares ?? position.initialShares ?? position.shares,
           slotIndex: Number.isInteger(position.triggerSlotIndex)
             ? position.triggerSlotIndex : index,
           openedAt: position.openedAt,
@@ -326,7 +471,9 @@ class OppositeCheapSide15mBot extends CalibratedBot {
 
     const entryCount = this.filledEntryCount(schedule);
     if (entryCount >= MAX_FILLED_ENTRIES_PER_WINDOW) {
-      record.status = 'Three-trade cap reached; filled shares wait for official resolution';
+      record.status = schedule.executionMode === 'SHADOW'
+        ? 'Three shadow entries recorded this window; waiting for official resolution'
+        : 'Three-trade cap reached; filled shares wait for official resolution';
       return;
     }
 
@@ -385,18 +532,26 @@ class OppositeCheapSide15mBot extends CalibratedBot {
 
     const side = signalSide === 'UP' ? 'DOWN' : 'UP';
     const executionQuote = record.quotes[side];
-    const plan = planMarketBuy(executionQuote, market, this.accounts[TIMEFRAME].cash);
+    const executionMode = schedule.executionMode || this.activationState.mode;
+    const sharesPerEntry = Number(schedule.sharesPerEntry)
+      || (executionMode === 'ACTIVE'
+        ? Number(this.activationState.activeSharesPerEntry)
+        : BASE_SHARES_PER_ENTRY);
+    const account = this.accounts[TIMEFRAME];
+    const availableCash = executionMode === 'SHADOW' ? Number.MAX_SAFE_INTEGER : account.cash;
+    const plan = planMarketBuy(executionQuote, market, availableCash, sharesPerEntry);
     if (!plan) {
       record.status = `No visible ${side} ask depth or paper cash available for a buy`;
       return;
     }
 
-    const account = this.accounts[TIMEFRAME];
     const entryNumberInWindow = entryCount + 1;
-    const id = `opposite15m-${market.start}-${slot.index}-${side}`;
+    const idPrefix = executionMode === 'SHADOW' ? 'opposite15m-shadow' : 'opposite15m-active';
+    const id = `${idPrefix}-${market.start}-${slot.index}-${side}`;
     const position = {
       id,
       strategyId: STRATEGY.id,
+      paperMode: executionMode,
       timeframe: TIMEFRAME,
       marketId: market.id,
       marketSlug: market.slug,
@@ -435,18 +590,26 @@ class OppositeCheapSide15mBot extends CalibratedBot {
       mark: null,
       isPartialFill: plan.unfilledShares > EPS,
       unfilledShares: plan.unfilledShares,
-      entryReason: `The ${signalSide} ask at $${signalAsk.toFixed(3)} triggered a marketable ${side} buy.`,
+      entryReason: `${executionMode === 'SHADOW' ? 'Shadow' : 'Active'} ${sharesPerEntry}-share paper entry: the ${signalSide} ask at $${signalAsk.toFixed(3)} triggered a marketable ${side} buy.`,
     };
 
-    account.cash = round(account.cash - plan.totalCost);
-    position.mark = this.mark(position, executionQuote, now);
-    account.positions.unshift(position);
+    if (executionMode === 'SHADOW') {
+      this.shadowPositions.unshift(position);
+    } else {
+      account.cash = round(account.cash - plan.totalCost);
+      position.mark = this.mark(position, executionQuote, now);
+      account.positions.unshift(position);
+    }
+    schedule.executionMode = executionMode;
+    schedule.sharesPerEntry = sharesPerEntry;
     schedule.entries.push({
       positionId: id,
+      mode: executionMode,
       side,
       signalSide,
       signalAsk,
       shares: plan.shares,
+      requestedShares: plan.requestedShares,
       slotIndex: slot.index,
       openedAt: now,
     });
@@ -455,7 +618,8 @@ class OppositeCheapSide15mBot extends CalibratedBot {
     schedule.activeEntrySlotStatus = 'FILLED';
     schedule.activeEntrySlotReason = null;
     schedule.lastDecision = {
-      status: 'FILLED',
+      status: executionMode === 'SHADOW' ? 'SHADOW_RECORDED' : 'FILLED',
+      mode: executionMode,
       side,
       signalSide,
       signalAsk,
@@ -471,8 +635,10 @@ class OppositeCheapSide15mBot extends CalibratedBot {
     };
     this.consumeAskDepth(side, plan.fills, now);
     this.dirty = true;
-    record.status = `${entryNumberInWindow}/${MAX_FILLED_ENTRIES_PER_WINDOW} filled entries this window; holding to resolution`;
-    this.log(`15m ${side} entry ${entryNumberInWindow}: ${plan.shares} of 300 shares at average $${plan.entryPrice.toFixed(4)} plus $${plan.fees.toFixed(4)} fees.`);
+    record.status = executionMode === 'SHADOW'
+      ? `${entryNumberInWindow}/${MAX_FILLED_ENTRIES_PER_WINDOW} shadow entries; waiting for resolution`
+      : `${entryNumberInWindow}/${MAX_FILLED_ENTRIES_PER_WINDOW} active entries; holding to resolution`;
+    this.log(`15m ${executionMode.toLowerCase()} ${side} entry ${entryNumberInWindow}: ${plan.shares} of ${sharesPerEntry} shares at average $${plan.entryPrice.toFixed(4)} plus $${plan.fees.toFixed(4)} fees.`);
   }
 
   snapshot() {
@@ -494,6 +660,11 @@ class OppositeCheapSide15mBot extends CalibratedBot {
       } : null];
     }));
     const entryCount = this.filledEntryCount(schedule);
+    const executionMode = schedule?.executionMode || this.activationState.mode;
+    const sharesPerEntry = Number(schedule?.sharesPerEntry)
+      || (executionMode === 'ACTIVE'
+        ? Number(this.activationState.activeSharesPerEntry)
+        : BASE_SHARES_PER_ENTRY);
     const secondsElapsed = market
       ? Math.max(0, Math.floor((now - Number(market.start)) / 1000))
       : null;
@@ -504,6 +675,12 @@ class OppositeCheapSide15mBot extends CalibratedBot {
       ...state,
       mode: 'PAPER',
       strategy: STRATEGY,
+      activation: {
+        ...this.activationState,
+        shadowOpenPositions: this.shadowPositions.length,
+        shadowClosedPositions: this.shadowHistory.length,
+        nextEntryShares: executionMode === 'ACTIVE' ? sharesPerEntry : BASE_SHARES_PER_ENTRY,
+      },
       account,
       accounts: { [TIMEFRAME]: account },
       historyResetRequestId: this.historyResetRequestId,
@@ -523,6 +700,9 @@ class OppositeCheapSide15mBot extends CalibratedBot {
         entryIntervalSeconds: ENTRY_INTERVAL_MS / 1000,
         entrySlotsPerWindow: ENTRY_SLOTS_PER_WINDOW,
         entriesOpened: entryCount,
+        executionMode,
+        sharesPerEntry,
+        shadowEntriesOpened: schedule?.executionMode === 'SHADOW' ? entryCount : 0,
         maxFilledEntries: MAX_FILLED_ENTRIES_PER_WINDOW,
         entryCapReached: entryCount >= MAX_FILLED_ENTRIES_PER_WINDOW,
         activeEntrySlotIndex: schedule?.activeEntrySlotIndex ?? null,
@@ -552,6 +732,9 @@ class OppositeCheapSide15mBot extends CalibratedBot {
       limit: safeLimit,
       history: account.history.slice(safeOffset, safeOffset + safeLimit),
       openPositions: account.positions,
+      activation: this.activationState,
+      shadowHistory: this.shadowHistory.slice(0, safeLimit),
+      shadowPositions: this.shadowPositions,
     };
   }
 }
@@ -562,5 +745,7 @@ OppositeCheapSide15mBot.PREVIOUS_STRATEGY_IDS = PREVIOUS_STRATEGY_IDS;
 OppositeCheapSide15mBot.PREVIOUS_RESET_REQUEST_ID = PREVIOUS_RESET_REQUEST_ID;
 OppositeCheapSide15mBot.RESET_REQUEST_ID = RESET_REQUEST_ID;
 OppositeCheapSide15mBot.planMarketBuy = planMarketBuy;
+OppositeCheapSide15mBot.BASE_SHARES_PER_ENTRY = BASE_SHARES_PER_ENTRY;
+OppositeCheapSide15mBot.WIN_SHARES_PER_ENTRY = WIN_SHARES_PER_ENTRY;
 
 module.exports = OppositeCheapSide15mBot;

@@ -14,7 +14,7 @@
     .sub,.muted,.small{color:var(--muted)}.sub{font-size:11px}.small{font-size:10px}.badge{border:1px solid var(--line);border-radius:999px;padding:4px 8px;font-size:10px;font-weight:800;white-space:nowrap}
     .good{color:var(--green);border-color:#286c56}.warn{color:var(--amber);border-color:#705b32}.bad{color:var(--red);border-color:#783941}
     .card{background:var(--card);border:1px solid var(--line);border-radius:13px;padding:13px;min-width:0}.metrics{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
-    .metric{background:#0d1723;border:1px solid var(--line);border-radius:11px;padding:10px;min-width:0}.metric label{display:block;color:var(--muted);font-size:10px}.metric strong{display:block;font-size:17px;margin-top:3px;overflow-wrap:anywhere}
+    .metric{background:#0d1723;border:1px solid var(--line);border-radius:11px;padding:10px;min-width:0}.metric label{display:block;color:var(--muted);font-size:10px}.metric strong{display:block;font-size:17px;margin-top:3px;overflow-wrap:anywhere}.metric .small{display:block;margin-top:4px;overflow-wrap:anywhere}
     .quotes{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:10px}.side{border:1px solid var(--line);background:#0d1723;border-radius:11px;padding:10px;min-width:0}
     .price{font-size:24px;font-weight:850;margin:6px 0 2px}.detail{font-size:10px;color:var(--muted);overflow-wrap:anywhere}
     .notice{border-radius:9px;padding:9px 10px;margin-top:9px;font-size:11px;background:#0d1723;border:1px solid var(--line);overflow-wrap:anywhere}.notice.good{color:var(--green)}.notice.warn{color:var(--amber)}
@@ -32,7 +32,7 @@
 <body>
 <main>
   <header class="top">
-    <div><h1>BTC 15-minute opposite-side bot</h1><div class="sub">Polymarket CLOB · paper-only · 9:00 start · 45-second signal blocks · maximum 3 filled entries</div></div>
+    <div><h1>BTC 15-minute opposite-side bot</h1><div class="sub">Polymarket CLOB · paper-only · 9:00 start · 45-second signal blocks · shadow-loss activation · 300/600 shares · maximum 3 filled entries</div></div>
     <span id="status" class="badge warn">CONNECTING</span>
   </header>
 
@@ -42,7 +42,8 @@
     <div class="metric"><label>Realized P&amp;L</label><strong id="pnl">—</strong></div>
     <div class="metric"><label>Closed · wins · losses</label><strong id="record">—</strong></div>
     <div class="metric"><label>Fees</label><strong id="fees">—</strong></div>
-    <div class="metric"><label>Entries this window</label><strong id="entryCount">0 / 3</strong></div>
+    <div class="metric"><label>Signals this window</label><strong id="entryCount">0 / 3</strong></div>
+    <div class="metric"><label>Run mode · next entry size</label><strong id="activation">SHADOW · 300 simulated</strong><span id="activationNote" class="small muted">Waiting for a losing shadow window.</span></div>
   </section>
 
   <section class="card" aria-labelledby="equityHeading">
@@ -86,7 +87,8 @@
     <details><summary>Strategy details</summary>
       <div style="margin-top:9px">
         <div class="row"><div class="rowMain"><b>Signal schedule</b><small>Wait 9 minutes after each 15-minute window opens. Then open eight 45-second blocks, from 9:00 through 14:15. A signal remains active until its block ends.</small></div></div>
-        <div class="row"><div class="rowMain"><b>Entry</b><small>Compare fresh UP and DOWN best asks. When the cheaper ask is strictly above $0.20 and below $0.40, immediately buy up to 300 shares of the opposite side. The bought side may cost more than $0.40.</small></div></div>
+        <div class="row"><div class="rowMain"><b>Entry</b><small>Compare fresh UP and DOWN best asks. When the cheaper ask is strictly above $0.20 and below $0.40, simulate a 300-share buy in shadow mode or buy the opposite side while active. The bought side may cost more than $0.40.</small></div></div>
+        <div class="row"><div class="rowMain"><b>Shadow activation and sizing</b><small>Wait for a net losing shadow window, then activate the next window at 300 shares. After a winning active window, use 600 shares and stay at 600 after wins. The first losing active window returns the bot to shadow mode and resets the next activation to 300 shares. Empty windows do not change the mode or share size.</small></div></div>
         <div class="row"><div class="rowMain"><b>Entry cap</b><small>Stop after three filled entries in a window. Missed blocks do not count; a partial fill counts once.</small></div></div>
         <div class="row"><div class="rowMain"><b>Execution and exit</b><small>Paper market buys consume visible asks and include estimated taker fees. There is no take-profit or stop-loss; hold filled shares to official market resolution.</small></div></div>
       </div>
@@ -231,12 +233,20 @@
       $(`${key}Meta`).textContent = `Best ask ${price(quote.bestAsk)} · best bid ${price(quote.bestBid)}`;
       $(`${key}Age`).textContent = ago(quote.exchangeAt);
     }
+    const activation = state.activation || {};
+    const active = activation.mode === 'ACTIVE';
+    const nextShares = Number(activation.nextEntryShares) || 300;
+    $('activation').textContent = active
+      ? `ACTIVE · ${nextShares} shares`
+      : 'SHADOW · 300 simulated';
+    $('activation').className = active ? 'green' : 'warn';
+    $('activationNote').textContent = activation.modeReason || 'Waiting for a losing shadow window.';
     const decision = window.decision;
     $('decision').textContent = window.entryCapReached
-      ? 'Three filled entries reached; all shares wait for official resolution.'
+      ? `Three ${window.executionMode === 'SHADOW' ? 'shadow signals' : 'active entries'} reached for this window.`
       : decision
-        ? `${decision.status}${decision.signalSide ? ` · cheaper ${decision.signalSide} ${price(decision.signalAsk)}` : ''}${decision.side ? ` · bought ${decision.side}` : ''}${Number.isFinite(Number(decision.shares)) ? ` · ${Number(decision.shares).toFixed(0)} shares` : ''}${Number.isFinite(Number(decision.averageEntryPrice)) ? ` · avg ${price(decision.averageEntryPrice)}` : ''}`
-        : 'Waiting for a cheaper ask strictly between $0.20 and $0.40.';
+        ? `${decision.status}${decision.signalSide ? ` · cheaper ${decision.signalSide} ${price(decision.signalAsk)}` : ''}${decision.side ? ` · ${decision.mode === 'SHADOW' ? 'shadow ' : 'bought '}${decision.side}` : ''}${Number.isFinite(Number(decision.shares)) ? ` · ${Number(decision.shares).toFixed(0)} shares` : ''}${Number.isFinite(Number(decision.averageEntryPrice)) ? ` · avg ${price(decision.averageEntryPrice)}` : ''}`
+        : `${window.executionMode === 'SHADOW' ? 'Shadow monitoring' : 'Active trading'} · waiting for a cheaper ask strictly between $0.20 and $0.40.`;
     $('positionCount').textContent = `${positions.length} open`;
     $('positions').innerHTML = positions.length ? positions.map(position => tradeRow(position, true)).join('') : '<div class="empty">No open positions</div>';
     $('tradeCount').textContent = `${account.totalClosed || history.length} total`;

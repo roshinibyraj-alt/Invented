@@ -151,8 +151,8 @@ test('compact dashboard exposes the 15-minute opposite-side schedule and filled-
     mode: 'PAPER',
     status: 'RUNNING',
     strategy: {
-      id: 'invented-btc15m-opposite-cheap-side-45s-paper-v1',
-      name: 'BTC 15m · opposite cheap-side buys',
+      id: 'invented-btc15m-shadow-loss-300-600-paper-v1',
+      name: 'BTC 15m · shadow-loss 300/600',
       timeframes: ['15m'],
       liveTradingEnabled: false,
       entryDelaySeconds: 540,
@@ -161,10 +161,17 @@ test('compact dashboard exposes the 15-minute opposite-side schedule and filled-
       entryMinAsk: 0.20,
       entryMaxAsk: 0.40,
       sharesPerEntry: 300,
+      baseSharesPerEntry: 300,
+      winningSharesPerEntry: 600,
+      activationRule: 'Wait for a shadow loss.',
       maxFilledEntriesPerWindow: 3,
       entryRule: 'Buy the opposite side, at most three entries.',
     },
     feed: { source: 'POLYMARKET_CLOB_WEBSOCKET', status: 'CONNECTED' },
+    activation: {
+      mode: 'ACTIVE', activeSharesPerEntry: 300, modeReason: 'First active window.',
+      shadowOpenPositions: 0, shadowClosedPositions: 1, nextEntryShares: 300,
+    },
     accounts: {
       '15m': {
         initialCapital: 10_000, cash: 9_915, settledBalance: 10_000,
@@ -188,6 +195,7 @@ test('compact dashboard exposes the 15-minute opposite-side schedule and filled-
       entryDelaySeconds: 540, entryDelayRemainingSeconds: 0,
       entryIntervalSeconds: 45, entrySlotsPerWindow: 8,
       entriesOpened: 1, maxFilledEntries: 3, entryCapReached: false,
+      executionMode: 'ACTIVE', sharesPerEntry: 300, shadowEntriesOpened: 0,
       activeEntrySlotIndex: 0, lastEntrySlotIndex: 0,
       quotes: {},
       decision: { status: 'FILLED', side: 'DOWN', signalSide: 'UP', signalAsk: 0.30, shares: 120 },
@@ -203,9 +211,14 @@ test('compact dashboard exposes the 15-minute opposite-side schedule and filled-
   assert.equal(state.strategy.entryIntervalSeconds, 45);
   assert.equal(state.strategy.entrySlotsPerWindow, 8);
   assert.equal(state.strategy.maxFilledEntriesPerWindow, 3);
+  assert.equal(state.strategy.winningSharesPerEntry, 600);
+  assert.equal(state.activation.mode, 'ACTIVE');
+  assert.equal(state.activation.nextEntryShares, 300);
   assert.equal(state.currentWindow.entriesOpened, 1);
   assert.equal(state.currentWindow.maxFilledEntries, 3);
   assert.equal(state.currentWindow.entryCapReached, false);
+  assert.equal(state.currentWindow.executionMode, 'ACTIVE');
+  assert.equal(state.currentWindow.sharesPerEntry, 300);
   assert.equal(state.accounts['15m'].positions[0].isPartialFill, true);
   assert.equal(state.accounts['15m'].positions[0].signalAsk, 0.30);
   assert.deepEqual(state.accounts['15m'].equityCurve, [

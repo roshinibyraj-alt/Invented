@@ -535,7 +535,7 @@ async function main() {
   bot.start();
   const server = startServer(bot, process.env.PORT || 3000);
 
-  console.log('MODE: PAPER ONLY -- BTC 15m: from 9:00 in 45-second signal blocks, buy up to 300 shares opposite the cheaper ask when it is strictly between $0.20 and $0.40; stop after three filled entries per window and hold to resolution. No wallet signing or live orders.');
+  console.log('MODE: PAPER ONLY -- BTC 15m: shadow 300-share entries wait for a net losing window; then trade from 300 shares, use 600 after active wins, and return to shadow after an active loss. Preserve the 9:00 start, 45-second blocks, opposite-side market buys, strict $0.20-$0.40 signal band, three-entry cap, and resolution exits. No wallet signing or live orders.');
 
   let stopping = false;
   const shutdown = async () => {
