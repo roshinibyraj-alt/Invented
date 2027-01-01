@@ -18,10 +18,16 @@ function hasValidBearerToken(req, expectedToken) {
 function compactEquityCurve(points, maxPoints = 400) {
   const valid = (Array.isArray(points) ? points : [])
     .filter(point => point && Number.isFinite(Number(point.at))
-      && (point.equity == null || Number.isFinite(Number(point.equity))))
-    .map(point => ({ at: Number(point.at), equity: point.equity == null ? null : Number(point.equity) }))
+      && (point.equity == null || Number.isFinite(Number(point.equity)))
+      && (point.settledBalance == null || Number.isFinite(Number(point.settledBalance))))
+    .map(point => ({
+      at: Number(point.at),
+      equity: point.equity == null ? null : Number(point.equity),
+      settledBalance: point.settledBalance == null ? null : Number(point.settledBalance),
+    }))
     .filter((point, index, normalized) => point.equity !== null
-      || index === 0 || normalized[index - 1].equity !== null);
+      || index === 0 || normalized[index - 1].equity !== null
+      || point.settledBalance !== normalized[index - 1].settledBalance);
   if (valid.length <= maxPoints) return valid;
 
   const gapIndices = valid.map((point, index) => point.equity === null ? index : -1).filter(index => index >= 0);
@@ -32,6 +38,20 @@ function compactEquityCurve(points, maxPoints = 400) {
   } else if (gapBudget > 0) {
     for (let index = 0; index < gapBudget; index += 1) {
       selected.add(gapIndices[Math.round(index * (gapIndices.length - 1) / (gapBudget - 1))]);
+    }
+  }
+
+  const settledChangeIndices = valid.map((point, index) => index > 0
+    && point.settledBalance !== valid[index - 1].settledBalance ? index : -1)
+    .filter(index => index >= 0);
+  const settledChangeBudget = Math.min(settledChangeIndices.length, Math.floor(maxPoints / 4));
+  if (settledChangeBudget === settledChangeIndices.length) {
+    settledChangeIndices.forEach(index => selected.add(index));
+  } else if (settledChangeBudget > 0) {
+    for (let index = 0; index < settledChangeBudget; index += 1) {
+      selected.add(settledChangeIndices[
+        Math.round(index * (settledChangeIndices.length - 1) / (settledChangeBudget - 1))
+      ]);
     }
   }
 

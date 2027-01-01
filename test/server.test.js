@@ -174,7 +174,12 @@ test('compact dashboard exposes the 15-minute opposite-side schedule and filled-
           shares: 120, requestedShares: 300, unfilledShares: 180, isPartialFill: true,
           triggerSlotIndex: 0, signalSlotStartedAt: 1, signalSlotExpiresAt: 2,
         }],
-        history: [], equityCurve: [],
+        history: [],
+        equityCurve: [
+          { at: 1_700_000_000_000, equity: 10_000, settledBalance: 10_000 },
+          { at: 1_700_000_015_000, equity: null, settledBalance: 10_000 },
+          { at: 1_700_000_030_000, equity: 10_120, settledBalance: 10_000 },
+        ],
       },
     },
     currentWindow: {
@@ -194,6 +199,7 @@ test('compact dashboard exposes the 15-minute opposite-side schedule and filled-
   const html = await (await fetch(base)).text();
   const state = await (await fetch(`${base}/api/dashboard-state`)).json();
   assert.match(html, /maximum 3 filled entries/i);
+  assert.match(html, /<svg id="equityChart"/);
   assert.equal(state.strategy.entryIntervalSeconds, 45);
   assert.equal(state.strategy.entrySlotsPerWindow, 8);
   assert.equal(state.strategy.maxFilledEntriesPerWindow, 3);
@@ -202,7 +208,31 @@ test('compact dashboard exposes the 15-minute opposite-side schedule and filled-
   assert.equal(state.currentWindow.entryCapReached, false);
   assert.equal(state.accounts['15m'].positions[0].isPartialFill, true);
   assert.equal(state.accounts['15m'].positions[0].signalAsk, 0.30);
-  assert.doesNotThrow(() => new vm.Script(html.match(/<script>([\s\S]*?)<\/script>/)[1]));
+  assert.deepEqual(state.accounts['15m'].equityCurve, [
+    { at: 1_700_000_000_000, equity: 10_000, settledBalance: 10_000 },
+    { at: 1_700_000_015_000, equity: null, settledBalance: 10_000 },
+    { at: 1_700_000_030_000, equity: 10_120, settledBalance: 10_000 },
+  ]);
+  const script = html.match(/<script>([\s\S]*?)<\/script>/)[1];
+  assert.doesNotThrow(() => new vm.Script(script));
+  const elements = new Map();
+  const document = {
+    getElementById(id) {
+      if (!elements.has(id)) elements.set(id, { textContent: '', innerHTML: '', className: '', hidden: false });
+      return elements.get(id);
+    },
+  };
+  vm.runInNewContext(script, {
+    document, fetch: async () => ({ ok: true, json: async () => state }),
+    setInterval: () => 0, Date, Intl, Number, Math, String, console,
+  });
+  await new Promise(resolve => setTimeout(resolve, 0));
+  const chart = elements.get('equityChart').innerHTML;
+  assert.equal((chart.match(/class="chartLine"/g) || []).length, 2, 'unknown equity samples split the solid line');
+  assert.match(chart, /class="chartSettled"/);
+  assert.match(elements.get('equityChartStatus').textContent, /2 fully marked · 1 unknown valuation/);
+  assert.match(elements.get('equityNow').textContent, /Current marked equity unavailable · settled balance \$10000\.00/);
+  assert.doesNotMatch(chart, /NaN|Infinity|undefined/);
 });
 
 test('compact dashboard state exposes persisted recovery sizing without dropping the strategy rule', async t => {
@@ -347,6 +377,7 @@ test('compact dashboard state keeps chart extrema and avoids returning the full 
   const equityCurve = Array.from({ length: 1500 }, (_, index) => ({
     at: 1000 + index * 1000,
     equity: 5000 + Math.sin(index / 20) * 10,
+    settledBalance: index >= 900 ? 5125 : 5000,
   }));
   equityCurve[321].equity = 4400;
   equityCurve[977].equity = 5600;
@@ -474,6 +505,7 @@ test('compact dashboard state keeps chart extrema and avoids returning the full 
   assert.ok(account.equityCurve.some(point => point.equity === 4400));
   assert.ok(account.equityCurve.some(point => point.equity === 5600));
   assert.ok(account.equityCurve.some(point => point.equity === null));
+  assert.ok(account.equityCurve.some(point => point.at === equityCurve[900].at && point.settledBalance === 5125));
   assert.ok(!account.equityCurve.some(point => point.equity === 0));
   assert.ok(account.equityCurve.length <= 400);
   assert.equal(account.history.length, 12);
