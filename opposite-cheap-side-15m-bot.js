@@ -42,10 +42,10 @@ const STRATEGY = Object.freeze({
   sharesPerEntry: BASE_SHARES_PER_ENTRY,
   baseSharesPerEntry: BASE_SHARES_PER_ENTRY,
   winningSharesPerEntry: WIN_SHARES_PER_ENTRY,
-  activationRule: 'Start in shadow mode with 300-share simulated entries. A net losing shadow window activates the next window at 300 shares. After an active winning window, use 600 shares and stay there after wins. The first active losing window returns the bot to shadow mode and resets the next activation to 300 shares.',
+  activationRule: 'Start in shadow mode with 300-share simulated entries. A net losing shadow window activates the next window at 300 shares. The first consecutive active win advances the next active window to 600 shares. A flat active window breaks the win streak but keeps the current active size. A second consecutive active win returns the next window to shadow mode. Any active loss also returns to shadow and resets the next activation to 300 shares.',
   maxFilledEntriesPerWindow: MAX_FILLED_ENTRIES_PER_WINDOW,
   entryBehavior: 'Starting at 9:00 elapsed, open an opposite-side buy signal block every 45 seconds through 14:15.',
-  entryRule: 'During each 45-second block, compare fresh UP and DOWN best asks. If the cheaper ask is strictly above $0.20 and below $0.40, immediately buy the opposite side. Shadow entries simulate 300 shares. Active entries use 300 shares at activation, then 600 shares after a winning active window; stay at 600 after wins, and return to shadow after an active loss. Allow at most three filled entries per 15-minute window; missed signals do not count, and a partial fill counts once.',
+  entryRule: 'During each 45-second block, compare fresh UP and DOWN best asks. If the cheaper ask is strictly above $0.20 and below $0.40, immediately buy the opposite side. Shadow entries simulate 300 shares. Active entries start at 300 shares; the first consecutive active win advances the next active window to 600 shares, and a second consecutive active win returns the next window to shadow. A flat active window breaks the win streak but keeps the current active size. Any active loss also returns to shadow and resets the next activation to 300 shares. Allow at most three filled entries per 15-minute window; missed signals do not count, and a partial fill counts once.',
   execution: 'Paper market buys consume visible asks and charge estimated taker fees. The opposite-side ask is not restricted to the signal band. Thin depth or limited cash may cause a partial fill.',
   exitRule: 'No take-profit or stop-loss. Hold all filled shares to official market resolution; a winning share pays $1 and a losing share pays $0.',
   paperOnly: true,
@@ -71,6 +71,7 @@ function emptyActivationState() {
   return {
     mode: 'SHADOW',
     activeSharesPerEntry: BASE_SHARES_PER_ENTRY,
+    consecutiveActiveWins: 0,
     modeSinceAt: null,
     modeReason: 'Waiting for a losing shadow window.',
     lastWindowMode: null,
@@ -188,11 +189,16 @@ class OppositeCheapSide15mBot extends CalibratedBot {
     this.windowSchedules = saved.windowSchedules && typeof saved.windowSchedules === 'object'
       ? structuredClone(saved.windowSchedules) : {};
     this.activationState = structuredClone(saved.activationState);
+    if (!Number.isInteger(this.activationState.consecutiveActiveWins)
+      || this.activationState.consecutiveActiveWins < 0) {
+      this.activationState.consecutiveActiveWins = this.completedActiveWinStreak();
+    }
     this.shadowPositions = structuredClone(saved.shadowPositions);
     this.shadowHistory = structuredClone(saved.shadowHistory);
     this.lastShadowSettlement = 0;
     this.ledgerReset = saved.ledgerReset || null;
     this.historyResetRequestId = saved.historyResetRequestId;
+    this.reconcileCompletedActiveWinStreak();
   }
 
   archiveAndResetPaperHistory(savedLedger, archiveFile, requestId = RESET_REQUEST_ID) {
@@ -300,20 +306,66 @@ class OppositeCheapSide15mBot extends CalibratedBot {
       const pnl = round(resolved.reduce((total, position) => total + Number(position.pnl || 0), 0), 2);
       schedule.outcomeApplied = true;
       schedule.outcomePnl = pnl;
-      this.applyWindowOutcome(schedule.executionMode, Number(schedule.windowStart), pnl);
+      this.applyWindowOutcome(
+        schedule.executionMode,
+        Number(schedule.windowStart),
+        pnl,
+        Number(schedule.sharesPerEntry) || BASE_SHARES_PER_ENTRY,
+      );
       this.dirty = true;
     }
   }
 
-  applyWindowOutcome(mode, windowStart, pnl) {
+  completedActiveWinStreak() {
+    const outcomes = Object.values(this.windowSchedules)
+      .filter((schedule) => schedule.outcomeApplied && schedule.executionMode)
+      .sort((left, right) => Number(right.windowStart) - Number(left.windowStart));
+    let wins = 0;
+    for (const schedule of outcomes) {
+      if (schedule.executionMode !== 'ACTIVE' || Number(schedule.outcomePnl) <= EPS) break;
+      wins += 1;
+    }
+    return wins;
+  }
+
+  reconcileCompletedActiveWinStreak() {
+    const state = this.activationState;
+    if (state.mode !== 'ACTIVE'
+      || state.lastWindowMode !== 'ACTIVE'
+      || Number(state.lastWindowPnl) <= EPS
+      || state.consecutiveActiveWins < 2) return false;
+
+    this.returnToShadowAfterTwoWins(Number(state.lastWindowPnl), Number(this.now()), true);
+    return true;
+  }
+
+  returnToShadowAfterTwoWins(pnl, now, recovered = false) {
+    const state = this.activationState;
+    state.mode = 'SHADOW';
+    state.activeSharesPerEntry = BASE_SHARES_PER_ENTRY;
+    state.consecutiveActiveWins = 0;
+    state.modeSinceAt = now;
+    state.lastTransitionAt = now;
+    state.lastTransitionReason = `Two consecutive active windows won; the latest won $${pnl.toFixed(2)}. Returned to shadow mode.`;
+    state.modeReason = 'Two consecutive active windows won; the next window is shadow.';
+    this.log(recovered
+      ? `Recovered the two-win transition: the latest active window won $${pnl.toFixed(2)}; returning to shadow mode.`
+      : `15m second consecutive active win at $${pnl.toFixed(2)}; returning to shadow mode.`);
+  }
+
+  applyWindowOutcome(mode, windowStart, pnl, sharesPerEntry = null) {
     const state = this.activationState;
     const loss = pnl < -EPS;
     const win = pnl > EPS;
+    const windowShares = Number(sharesPerEntry)
+      || Number(state.activeSharesPerEntry)
+      || BASE_SHARES_PER_ENTRY;
     state.lastWindowMode = mode;
     state.lastWindowStart = windowStart;
     state.lastWindowPnl = round(pnl, 2);
 
     if (mode === 'SHADOW') {
+      state.consecutiveActiveWins = 0;
       if (loss) {
         state.mode = 'ACTIVE';
         state.activeSharesPerEntry = BASE_SHARES_PER_ENTRY;
@@ -333,19 +385,27 @@ class OppositeCheapSide15mBot extends CalibratedBot {
     if (loss) {
       state.mode = 'SHADOW';
       state.activeSharesPerEntry = BASE_SHARES_PER_ENTRY;
+      state.consecutiveActiveWins = 0;
       state.modeSinceAt = Number(this.now());
       state.lastTransitionAt = Number(this.now());
       state.lastTransitionReason = `Active window lost $${Math.abs(pnl).toFixed(2)}; returned to shadow mode.`;
       state.modeReason = 'Active loss detected; waiting for a losing shadow window.';
       this.log(`15m active window lost $${Math.abs(pnl).toFixed(2)}; returning to shadow mode and resetting to 300 shares.`);
     } else if (win) {
-      state.mode = 'ACTIVE';
-      state.activeSharesPerEntry = WIN_SHARES_PER_ENTRY;
-      state.modeReason = `Active window won $${pnl.toFixed(2)}; next active window uses 600 shares.`;
-      this.log(`15m active window won $${pnl.toFixed(2)}; remaining active at 600 shares for the next window.`);
+      state.consecutiveActiveWins += 1;
+      if (state.consecutiveActiveWins >= 2) {
+        this.returnToShadowAfterTwoWins(pnl, Number(this.now()));
+      } else {
+        state.mode = 'ACTIVE';
+        state.activeSharesPerEntry = WIN_SHARES_PER_ENTRY;
+        state.modeReason = `Active window won $${pnl.toFixed(2)}; first of two consecutive wins. Next active window uses 600 shares.`;
+        this.log(`15m first consecutive active win at $${pnl.toFixed(2)}; next active window uses 600 shares.`);
+      }
     } else {
       state.mode = 'ACTIVE';
-      state.modeReason = 'Active window finished flat; keep the current share size and remain active.';
+      state.activeSharesPerEntry = windowShares;
+      state.consecutiveActiveWins = 0;
+      state.modeReason = 'Active window finished flat; win streak reset and current share size remains active.';
       this.log('15m active window finished flat; keeping the current share size and remaining active.');
     }
   }

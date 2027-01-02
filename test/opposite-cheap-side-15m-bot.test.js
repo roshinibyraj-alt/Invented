@@ -95,23 +95,108 @@ test('starts in shadow mode and records qualifying entries without changing the 
   assert.equal(h.bot.snapshot().currentWindow.executionMode, 'SHADOW');
 });
 
-test('applies the shadow-loss and active 300/600 transitions by window net', () => {
+test('returns to shadow after the second consecutive active win', () => {
   const bot = new OppositeCheapSide15mBot({ now: () => START, marketData: {} });
 
   bot.applyWindowOutcome('SHADOW', START, -40);
   assert.equal(bot.activationState.mode, 'ACTIVE');
   assert.equal(bot.activationState.activeSharesPerEntry, 300);
 
-  bot.applyWindowOutcome('ACTIVE', START + WINDOW, 22);
+  bot.applyWindowOutcome('ACTIVE', START + WINDOW, 22, 300);
   assert.equal(bot.activationState.mode, 'ACTIVE');
   assert.equal(bot.activationState.activeSharesPerEntry, 600);
+  assert.equal(bot.activationState.consecutiveActiveWins, 1);
 
-  bot.applyWindowOutcome('ACTIVE', START + 2 * WINDOW, 18);
-  assert.equal(bot.activationState.activeSharesPerEntry, 600, 'wins do not compound past 600 shares');
-
-  bot.applyWindowOutcome('ACTIVE', START + 3 * WINDOW, -12);
+  bot.applyWindowOutcome('ACTIVE', START + 2 * WINDOW, 18, 600);
   assert.equal(bot.activationState.mode, 'SHADOW');
   assert.equal(bot.activationState.activeSharesPerEntry, 300);
+  assert.equal(bot.activationState.consecutiveActiveWins, 0);
+  assert.match(bot.activationState.modeReason, /two consecutive active windows won/i);
+
+  bot.applyWindowOutcome('SHADOW', START + 3 * WINDOW, -12);
+  assert.equal(bot.activationState.mode, 'ACTIVE');
+  assert.equal(bot.activationState.activeSharesPerEntry, 300);
+});
+
+test('a single 600-share active win does not end the cycle, while an active loss returns to shadow', () => {
+  const bot = new OppositeCheapSide15mBot({ now: () => START, marketData: {} });
+  bot.activationState.mode = 'ACTIVE';
+  bot.activationState.activeSharesPerEntry = 600;
+
+  bot.applyWindowOutcome('ACTIVE', START, 18, 600);
+  assert.equal(bot.activationState.mode, 'ACTIVE');
+  assert.equal(bot.activationState.activeSharesPerEntry, 600);
+  assert.equal(bot.activationState.consecutiveActiveWins, 1);
+
+  bot.applyWindowOutcome('ACTIVE', START + WINDOW, -12, 600);
+  assert.equal(bot.activationState.mode, 'SHADOW');
+  assert.equal(bot.activationState.activeSharesPerEntry, 300);
+  assert.equal(bot.activationState.consecutiveActiveWins, 0);
+});
+
+test('a flat active window breaks the consecutive-win streak without changing stake', () => {
+  const bot = new OppositeCheapSide15mBot({ now: () => START, marketData: {} });
+  bot.activationState.mode = 'ACTIVE';
+
+  bot.applyWindowOutcome('ACTIVE', START, 18, 300);
+  bot.applyWindowOutcome('ACTIVE', START + WINDOW, 0, 600);
+  bot.applyWindowOutcome('ACTIVE', START + 2 * WINDOW, 20, 600);
+
+  assert.equal(bot.activationState.mode, 'ACTIVE');
+  assert.equal(bot.activationState.activeSharesPerEntry, 600);
+  assert.equal(bot.activationState.consecutiveActiveWins, 1);
+});
+
+test('restoring two consecutive active wins applies the shadow transition without resetting history', () => {
+  const bot = new OppositeCheapSide15mBot({ now: () => START + 2 * WINDOW, marketData: {} });
+  const savedHistory = [
+    { id: 'active-300', windowStart: START, paperMode: 'ACTIVE', requestedShares: 300, pnl: 22 },
+    { id: 'active-600', windowStart: START + WINDOW, paperMode: 'ACTIVE', requestedShares: 600, pnl: 18 },
+  ];
+  bot.restoreLedger({
+    strategyId: OppositeCheapSide15mBot.STRATEGY.id,
+    historyResetRequestId: OppositeCheapSide15mBot.RESET_REQUEST_ID,
+    accounts: {
+      '15m': {
+        initialCapital: 10_000,
+        cash: 9_000,
+        positions: [],
+        history: savedHistory,
+        equityCurve: [],
+      },
+    },
+    events: [],
+    windowSchedules: {
+      [START]: {
+        windowStart: START, executionMode: 'ACTIVE', sharesPerEntry: 300,
+        outcomeApplied: true, outcomePnl: 22,
+      },
+      [START + WINDOW]: {
+        windowStart: START + WINDOW, executionMode: 'ACTIVE', sharesPerEntry: 600,
+        outcomeApplied: true, outcomePnl: 18,
+      },
+    },
+    activationState: {
+      mode: 'ACTIVE',
+      activeSharesPerEntry: 600,
+      modeSinceAt: START,
+      modeReason: 'Active window won $18.00; next active window uses 600 shares.',
+      lastWindowMode: 'ACTIVE',
+      lastWindowStart: START + WINDOW,
+      lastWindowPnl: 18,
+      lastTransitionAt: START,
+      lastTransitionReason: 'Shadow window lost; activated at 300 shares.',
+    },
+    shadowPositions: [],
+    shadowHistory: [],
+  });
+
+  assert.equal(bot.activationState.mode, 'SHADOW');
+  assert.equal(bot.activationState.activeSharesPerEntry, 300);
+  assert.equal(bot.activationState.consecutiveActiveWins, 0);
+  assert.equal(bot.accounts['15m'].cash, 9_000);
+  assert.deepEqual(bot.accounts['15m'].history, savedHistory);
+  assert.match(bot.activationState.lastTransitionReason, /Two consecutive active windows won/);
 });
 
 test('a resolved losing shadow window activates the next window', async () => {

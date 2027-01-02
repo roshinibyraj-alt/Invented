@@ -207,6 +207,8 @@ test('compact dashboard exposes the 15-minute opposite-side schedule and filled-
   const html = await (await fetch(base)).text();
   const state = await (await fetch(`${base}/api/dashboard-state`)).json();
   assert.match(html, /maximum 3 filled entries/i);
+  assert.match(html, /first consecutive active win/i);
+  assert.match(html, /second consecutive active win returns the following window to shadow mode/i);
   assert.match(html, /<svg id="equityChart"/);
   assert.equal(state.strategy.entryIntervalSeconds, 45);
   assert.equal(state.strategy.entrySlotsPerWindow, 8);
